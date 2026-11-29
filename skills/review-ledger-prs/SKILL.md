@@ -217,7 +217,10 @@ specific evidence that supports LGTM.
 
   Then capture the new `updatedAt`, re-check review threads after the approval
   timestamp, update the same evidence artifact without changing the frozen
-  delivery plan, and run `record` again. The original base and head must still
+  delivery plan, and run `record` again. Set `reviewed_at`,
+  `review_threads.verified_at`, and `review_threads.pr_updated_at` to the
+  post-approval values; `record` stays at `approval_pending_verification`
+  while `reviewed_at` or `verified_at` predates the approval. The original base and head must still
   match. Only the resulting `approved` action completes approval verification.
   The guard uses `gh api` only for this commit-bound mutation; it never uses it
   to retrieve repository content.
