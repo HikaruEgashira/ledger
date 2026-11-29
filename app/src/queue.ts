@@ -1,7 +1,7 @@
 // node:child_process: Bun.spawn cannot detach workers into their own process group.
 import * as store from "./lib/store.ts";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
@@ -40,6 +40,10 @@ export interface Job {
   revivals?: number;
   /** Model override this attempt ran on; "default" means worker_command as configured. */
   model?: string;
+  /** worker.log size when this attempt started, so its exit can read only its own output. */
+  log_offset?: number;
+  /** The attempt died on the account's usage limit, not on the PR: retry after the reset without spending budget. */
+  rate_limited_until?: string;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
@@ -125,6 +129,10 @@ export function plan(
     // A new head, PR activity (e.g. resolved threads) or a CI outcome change is new work with a fresh budget.
     if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) continue;
     if (ownWrite) job.updated = t.updated;
+    if (job.state === "running" && job.exit_code !== 0 && job.rate_limited_until) {
+      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: job.rate_limited_until, rate_limited_until: undefined };
+      continue;
+    }
     if (job.state === "running") {
       // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
       const ok = job.exit_code === 0;
@@ -214,12 +222,86 @@ function argv(root: string, job: Job): string[] {
   ];
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Fallback pause when the CLI's limit message names no parsable reset time. */
+export const RATE_LIMIT_FALLBACK_MS = 60 * 60_000;
+
+/** Wall-clock time in a named zone -> epoch ms (two passes settle DST edges). */
+function zoned(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  const want = Date.UTC(y, mo, d, h, mi);
+  let t = want;
+  for (let i = 0; i < 2; i++) {
+    const p = Object.fromEntries(fmt.formatToParts(t).map((x) => [x.type, x.value]));
+    t += want - Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!);
+  }
+  return t;
+}
+
+/** If worker output shows the account's usage limit (429), when to try again; otherwise null. */
+export function rateLimitUntil(output: string, now: number): number | null {
+  let msg: string | null = null;
+  for (const line of output.split("\n")) {
+    if (!line.includes('"api_error_status":429')) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r.type === "result" && r.api_error_status === 429) msg = String(r.result ?? "");
+    } catch {}
+  }
+  if (msg === null) return null;
+  const m = /resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i.exec(msg);
+  if (!m) return now + RATE_LIMIT_FALLBACK_MS;
+  const tz = m[6] ?? "UTC";
+  const h = (+m[3]! % 12) + (m[5]!.toLowerCase() === "pm" ? 12 : 0);
+  const mi = +(m[4] ?? 0);
+  try {
+    const today = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now).map((x) => [x.type, x.value]));
+    const mo = m[1] ? MONTHS.indexOf(m[1]) : +today.month! - 1;
+    const d = m[2] ? +m[2] : +today.day!;
+    let y = +today.year!;
+    let t = zoned(y, mo, d, h, mi, tz);
+    if (!m[1] && t <= now) t += 24 * 60 * 60_000;
+    if (m[1] && t <= now) t = zoned(++y, mo, d, h, mi, tz);
+    return mo < 0 ? now + RATE_LIMIT_FALLBACK_MS : t;
+  } catch {
+    return now + RATE_LIMIT_FALLBACK_MS;
+  }
+}
+
+export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
+/** Epoch ms until which no worker may start, or 0. */
+export function pausedUntil(root: string): number {
+  const until = Date.parse(store.readJson<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
+  return Number.isFinite(until) ? until : 0;
+}
+
+function readFrom(path: string, offset: number): string {
+  try {
+    const buf = readFileSync(path);
+    return buf.subarray(Math.min(offset, buf.length)).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
 function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
   const q = readQueue(root);
   const job = q[url];
   if (!job || job.pid !== pid) return;
   job.exit_code = code;
+  if (code !== 0) {
+    // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
+    const until = rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
+    if (until) {
+      job.rate_limited_until = new Date(until).toISOString();
+      if (until > pausedUntil(root)) {
+        store.writeJson(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString() }, 2);
+        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url }));
+      }
+    }
+  }
   writeQueue(root, q);
+  if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.kind && GATED_KINDS.has(job.kind))
     record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
@@ -256,13 +338,17 @@ const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?;
 
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
-  const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q));
-  const log = openSync(join(root, "logs/review-poller/worker.log"), "a");
+  // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
+  const paused = now < pausedUntil(root);
+  const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : CONCURRENCY);
+  const logPath = join(root, "logs/review-poller/worker.log");
+  const log = openSync(logPath, "a");
   let failure: Error | null = null;
   try {
     for (const job of start) {
       try {
         const exit = exitPath(root, job.url);
+        job.log_offset = existsSync(logPath) ? statSync(logPath).size : 0;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
         const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...argv(root, job)], {

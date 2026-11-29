@@ -47,7 +47,7 @@ describe("loadScopes", () => {
   });
   it("lets a scope claim PRs requesting an excluded reviewer", () => {
     const c = structuredClone(config);
-    c.scopes[0].claim_reviewed = true;
+    (c.scopes[0] as { claim_reviewed?: boolean }).claim_reviewed = true;
     const s = loadScopes({ ...c, exclude_reviewers: ["bot"] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
