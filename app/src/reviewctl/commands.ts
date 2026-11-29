@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
   approvalBody,
@@ -1101,7 +1102,16 @@ export function monitorTick(ledger: string): Event[] {
   const marker = join(dirname(resolve(ledger)), "logs", "sync-outage.json");
   const prior = existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : null;
   const now = Date.now();
-  const apply = outageProbeDue(prior, now) ? prefetchSync(readLedger(ledger), (url) => ghView(url, 15)) : () => [];
+  const cachePath = join(dirname(resolve(ledger)), "logs", "monitor-view-cache.json");
+  const viewed: Cache = {};
+  let apply: (rows: Obj[]) => Event[] = () => [];
+  if (outageProbeDue(prior, now)) {
+    const snapshot = readLedger(ledger);
+    const viewer = cachedViewer(readCache(cachePath), viewed, snapshot.map((r) => r.url), (url) => ghView(url, 15), undefined, now);
+    apply = prefetchSync(snapshot, viewer);
+    // Only rows viewed this tick stay cached, so finished rows drop out.
+    writeCache(cachePath, viewed);
+  }
   return withLedgerLock(ledger, () => {
     const rows = readLedger(ledger);
     const { events, outage } = monitorWithOutage(prior, now, () => apply(rows));
