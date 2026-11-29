@@ -36,8 +36,9 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
     if (!existsSync(join(root, s.profile))) throw new PollerExit(`${where}: scope ${s.name} profile not found`);
     // review_required alone selects every org PR that branch rules block on a review.
     if (s.authors?.length && s.repo) throw new PollerExit(`${where}: scope ${s.name} needs exactly one of authors or repo`);
-    if (!s.authors?.length && !s.repo && !s.review_required)
-      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo or review_required`);
+    // stale_hours alone selects every org PR nobody has touched for that long.
+    if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours)
+      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo, review_required or stale_hours`);
     if (s.repo && !s.repo.startsWith(`${orgName}/`))
       throw new PollerExit(`${where}: scope ${s.name} repo must be under ${orgName}`);
     if (s.repos?.length && (!s.authors?.length || !s.repos.every((r) => r.startsWith(`${orgName}/`))))
@@ -66,8 +67,8 @@ export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
   }
   if (s.review_required) base += " review:required";
   if (s.title) base += ` in:title "${s.title}"`;
-  // stale_hours: only PRs nobody has touched for that long. Incremental polls see recent updates only, so the
-  // full sweeps (every FULL_SWEEP_MS) are what pick these up.
+  // stale_hours: only ready PRs nobody has touched for that long (fetchOpenPrs searches these on every poll).
+  if (s.stale_hours) base += " draft:false";
   if (s.stale_hours) base += ` updated:<${new Date(now.getTime() - s.stale_hours * 3_600_000).toISOString().slice(0, 19)}Z`;
   return [
     base,
@@ -103,7 +104,8 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
 export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = runGh, orgName = org()): Map<string, [string, string]> {
   const found = new Map<string, [string, string]>();
   for (const s of scopes)
-    for (const [url, head] of fetchScope(qualifier(s, orgName), since, gh, orgName))
+    // A stale PR is by definition not updated since the last poll, so its scope ignores the incremental cursor.
+    for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName))
       if (!found.has(url)) found.set(url, [head, s.name]);
   return found;
 }
