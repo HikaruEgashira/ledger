@@ -46,6 +46,16 @@ async function monitorTick(): Promise<void> {
     console.error(`error: ${(e as Error).message}`);
   }
 }
+// Merges PRs whose approval this ledger verified (opt-in: approved_merge = true; the command checks it).
+async function mergeTick(): Promise<void> {
+  try {
+    await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "merge-approved"], {
+      stdio: ["ignore", "inherit", "inherit"],
+    }).exited;
+  } catch (e) {
+    console.error(`error: merge-approved: ${(e as Error).message}`);
+  }
+}
 // Advances merged rows: completes not_applicable deliveries and records GitHub Actions releases.
 async function deliveryTick(): Promise<void> {
   try {
@@ -128,6 +138,7 @@ async function queueLoop() {
 async function loop() {
   for (;;) {
     await monitorTick();
+    await mergeTick();
     await deliveryTick();
     try {
       for (const u of nudgeTick(readLedger(args.ledger))) console.log(`nudged\t${u}`);
