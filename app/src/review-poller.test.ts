@@ -55,6 +55,14 @@ describe("loadScopes", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
   });
+  it("selects only PRs untouched for stale_hours", () => {
+    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00.500Z"))).toBe(`org:${ORG} author:bot updated:<2026-11-29T12:00:00Z`);
+  });
+  it("rejects a non-positive stale_hours", () => {
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 0, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg"))
+      .toThrow("cfg: scope a stale_hours must be a positive integer");
+  });
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
     [{ scopes: [{ name: "a", repo: `${ORG}/r`, profile: "missing.md" }] }, "cfg: scope a profile not found"],
