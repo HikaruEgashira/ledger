@@ -148,6 +148,22 @@ specific evidence that supports LGTM.
 - Do not post a separate review comment when no author code change is requested
   (for example, while only waiting for CI).
 
+## GitHub API budget
+
+Every worker shares one user's GitHub rate limit (5000 REST and 5000 GraphQL
+points per hour) with every other session on the same token. Spend it once:
+
+- Repository metadata changes rarely. Read it with `gh api --cache 1h`:
+  rulesets (`rules/branches/<b>`, `rulesets`), branch protection, `CODEOWNERS`,
+  collaborators, workflow files, and `repos/<o>/<r>`. Never re-read it within a run.
+- Fetch PR state once per step with `gh pr view <url> --json <every field you
+  need>`. Do not repeat it field by field. Use one `gh api graphql` query
+  rather than several REST calls for reviews, threads and checks.
+- Read logs with `gh run view <id> --log-failed`, not `--log`, and only for a failed
+  required check.
+- On `API rate limit exceeded`, stop and exit non-zero. Do not retry in a loop.
+  The queue waits for the reset before starting workers again.
+
 ## Process the queue
 
 1. Validate the current ledger, run direct-request sync first, validate the
