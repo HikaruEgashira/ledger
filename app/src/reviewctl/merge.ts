@@ -19,7 +19,9 @@ export function mergeCandidate(row: Obj, live: Obj): string | null {
 
 export function mergeRows(rows: Obj[], viewer: View = (r, n) => mergeView(r, n), lander: Land = land): Obj[] {
   const out: Obj[] = [];
-  for (const row of rows.filter((r) => r.status === "approved")) {
+  // A sync can drop a landed approval's row back to queued ("review evidence is missing") while the verified approval
+  // still matches the live head; the queue then never re-reviews it, so it would sit approved and unmerged.
+  for (const row of rows.filter((r) => r.status === "approved" || (r.status === "queued" && r.approval))) {
     try {
       const [repository, number] = parsePrUrl(row.url);
       const { live, defaultMethod } = viewer(repository, number);
