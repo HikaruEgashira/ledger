@@ -1035,10 +1035,18 @@ export function applyLive(
     else events.push({ event: "DRAFTED", url: row.url });
     if (row.approval) row.approval.verification = "pending";
   }
+  // GitHub can serve the pre-approval updatedAt during post-approval verification; the bump that then
+  // arrives is this ledger's own approval, and anything up to it preceded that verification.
+  const ownApprovalUpdate =
+    hasConfirmedApproval(row, live) &&
+    !isBlank(live.updatedAt) &&
+    !isBlank(row.approval?.approved_at) &&
+    parseTime(live.updatedAt) <= parseTime(row.approval.approved_at);
   if (
     !isBlank(previous) &&
     DECIDED.has(previousStatus) &&
     !sameValue(previous.updatedAt, live.updatedAt) &&
+    !ownApprovalUpdate &&
     !baseChanged &&
     !headChanged
   )
