@@ -1,59 +1,43 @@
-// Merges PRs this ledger approved: a row whose approval was verified against the live head and base, on an open,
-// non-draft PR that GitHub reports as mergeable now. Opt-in with approved_merge = true in config.toml.
+// Lands PRs this ledger approved through the same path as own PRs (authored-prs land): merge now when GitHub reports
+// the PR ready, otherwise enable GitHub auto-merge so it lands once the remaining checks pass. Only a row whose approval
+// was verified against the live head and base qualifies, and the merge is pinned to that head.
+// Opt-in with approved_merge = true; reviewctl-serve runs it with GHTKN_APP = authored_auto_merge_app.
+import { land, landPlan, mergeView } from "../authored-prs.ts";
 import { localConfig } from "../lib/org.ts";
-import { type GhResult, ghView, hasConfirmedApproval, printJson, readLedger, runGh } from "./core.ts";
+import { hasConfirmedApproval, parsePrUrl, printJson, readLedger } from "./core.ts";
 
 type Obj = Record<string, any>;
-export type Merger = (url: string, method: string, head: string) => GhResult | "timeout";
-
-// CLEAN: every requirement met. HAS_HOOKS: mergeable, with pre-receive hooks. Anything else (BLOCKED, BEHIND, DIRTY,
-// UNSTABLE, UNKNOWN) waits for the next tick; the review loop handles what changes there.
-const READY = new Set(["CLEAN", "HAS_HOOKS"]);
-// Tried in order; a repository that disallows one rejects it and the next is tried.
-const METHODS = ["--squash", "--rebase", "--merge"];
-
-const ghMerge: Merger = (url, method, head) =>
-  runGh(["pr", "merge", url, method, "--match-head-commit", head], { timeoutSec: 120 });
+export type View = (repository: string, number: number) => { live: Obj; defaultMethod: string };
+export type Land = (url: string, head: string, method: string, now: boolean) => void;
 
 export function mergeCandidate(row: Obj, live: Obj): string | null {
   if (live.state !== "OPEN") return `state ${live.state}`;
   if (live.isDraft) return "draft";
   if (!hasConfirmedApproval(row, live)) return "approval not verified for the live head";
-  if (!READY.has(live.mergeStateStatus)) return `mergeStateStatus ${live.mergeStateStatus}`;
   return null;
 }
 
-export function mergeRows(
-  rows: Obj[],
-  viewer: (url: string) => Obj = (u) => ghView(u),
-  merger: Merger = ghMerge,
-): Obj[] {
+export function mergeRows(rows: Obj[], viewer: View = (r, n) => mergeView(r, n), lander: Land = land): Obj[] {
   const out: Obj[] = [];
   for (const row of rows.filter((r) => r.status === "approved")) {
-    let live: Obj;
     try {
-      live = viewer(row.url);
-    } catch (e) {
-      out.push({ url: row.url, result: "skip", reason: (e as Error).message });
-      continue;
-    }
-    const skip = mergeCandidate(row, live);
-    if (skip) {
-      out.push({ url: row.url, result: "skip", reason: skip });
-      continue;
-    }
-    let last = "";
-    let merged: string | null = null;
-    for (const method of METHODS) {
-      const r = merger(row.url, method, live.headRefOid);
-      if (r !== "timeout" && r.returncode === 0) {
-        merged = method.slice(2);
-        break;
+      const [repository, number] = parsePrUrl(row.url);
+      const { live, defaultMethod } = viewer(repository, number);
+      const skip = mergeCandidate(row, live);
+      if (skip) {
+        out.push({ url: row.url, result: "skip", reason: skip });
+        continue;
       }
-      last = r === "timeout" ? "gh pr merge timed out" : (r.stderr || r.stdout).trim();
-      if (!/not allowed|disabled|not enabled/i.test(last)) break;
+      const plan = landPlan(live, defaultMethod);
+      if (!plan.ok || "close" in plan) {
+        out.push({ url: row.url, result: "skip", reason: plan.ok ? "empty diff" : plan.reason });
+        continue;
+      }
+      lander(row.url, live.headRefOid, plan.method, plan.now);
+      out.push({ url: row.url, result: plan.now ? "merged" : "auto-merge", method: plan.method.slice(2) });
+    } catch (e) {
+      out.push({ url: row.url, result: "fail", reason: (e as Error).message });
     }
-    out.push(merged ? { url: row.url, result: "merged", method: merged } : { url: row.url, result: "fail", reason: last });
   }
   return out;
 }

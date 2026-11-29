@@ -9,7 +9,7 @@ import type { Queue } from "./queue.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs.jsonl");
 const PR_FIELDS = `
-  url number title isDraft createdAt updatedAt headRefOid state changedFiles baseRefName headRefName
+  url number title isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
   author { login }
   repository { nameWithOwner defaultBranchRef { name } }
   mergeable mergeStateStatus reviewDecision
@@ -385,12 +385,35 @@ export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultM
   if (live.isDraft) return { ok: false, reason: "draft" };
   // An empty diff (e.g. base already absorbed the change) has nothing left to merge.
   if (live.changedFiles === 0) return { ok: true, close: true };
+  return landPlan(live, defaultMethod);
+}
+
+/** Merge now when ready, otherwise enable GitHub auto-merge; shared by own PRs and PRs this ledger approved. */
+export function landPlan(live: any, defaultMethod: string): MergeCheck {
   // Ready PRs merge directly so repos without auto-merge (or a stuck auto-merge) still land.
   const now = live.mergeable === "MERGEABLE" && ["CLEAN", "HAS_HOOKS"].includes(live.mergeStateStatus);
   if (live.autoMergeRequest && !now) return { ok: false, reason: "auto-merge already enabled" };
   const method = METHOD[defaultMethod];
   if (!method) return { ok: false, reason: `unknown merge method ${defaultMethod}` };
   return { ok: true, method, now };
+}
+
+/** The PR, the viewer and the repository's default merge method, as landPlan needs them. */
+export function mergeView(repository: string, number: number, run: (args: string[]) => string = gh): { live: any; viewer: string; defaultMethod: string } {
+  const [owner, repo] = repository.split("/");
+  const d = JSON.parse(run(["api", "graphql", "-f", `query=${VIEW}`, "-F", `owner=${owner}`, "-F", `repo=${repo}`, "-F", `n=${number}`])).data;
+  return { live: d.repository.pullRequest, viewer: d.viewer.login, defaultMethod: d.repository.viewerDefaultMergeMethod };
+}
+
+/** gh pr merge pinned to head: now, or --auto; merge-queue branches reject an explicit strategy, so enqueue there. */
+export function land(url: string, head: string, method: string, now: boolean, run: (args: string[]) => string = gh): void {
+  try {
+    run(["pr", "merge", url, ...(now ? [] : ["--auto"]), method, "--match-head-commit", head]);
+  } catch (e) {
+    if (!now || !/merge queue/i.test((e as Error).message)) throw e;
+    const id = run(["pr", "view", url, "--json", "id", "-q", ".id"]).trim();
+    run(["api", "graphql", "-f", "query=mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { clientMutationId } }", "-F", `id=${id}`, "-F", `sha=${head}`]);
+  }
 }
 
 // Own PRs chained by base->head in one repo, bottom first; a lone PR on the default branch is a stack of one.
@@ -467,16 +490,15 @@ function merge(path: string, urls: string[], yes: boolean): number {
       console.log(`skip\t${row.url}\t${plan.reason}`);
       continue;
     }
-    const [owner, repo] = row.repository.split("/");
-    let d: any;
+    let v: ReturnType<typeof mergeView>;
     try {
-      d = JSON.parse(gh(["api", "graphql", "-f", `query=${VIEW}`, "-F", `owner=${owner}`, "-F", `repo=${repo}`, "-F", `n=${row.pr_number}`])).data;
+      v = mergeView(row.repository, row.pr_number);
     } catch (e) {
       console.log(`skip\t${row.url}\t${(e as Error).message}`);
       failed++;
       continue;
     }
-    const c = mergeCheck(row, d.repository.pullRequest, d.viewer.login, d.repository.viewerDefaultMergeMethod);
+    const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod);
     if (!c.ok) {
       console.log(`skip\t${row.url}\t${c.reason}`);
       failed++;
@@ -525,14 +547,7 @@ function merge(path: string, urls: string[], yes: boolean): number {
       continue;
     }
     try {
-      try {
-        gh(["pr", "merge", row.url, ...(c.now ? [] : ["--auto"]), c.method, "--match-head-commit", row.head_sha]);
-      } catch (e) {
-        // Merge-queue branches reject an explicit strategy; enqueue instead.
-        if (!c.now || !/merge queue/i.test((e as Error).message)) throw e;
-        const id = gh(["pr", "view", row.url, "--json", "id", "-q", ".id"]).trim();
-        gh(["api", "graphql", "-f", "query=mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { clientMutationId } }", "-F", `id=${id}`, "-F", `sha=${row.head_sha}`]);
-      }
+      land(row.url, row.head_sha, c.method, c.now);
       console.log(`${c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
     } catch (e) {
       console.log(`fail\t${row.url}\t${(e as Error).message}`);
