@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { type Gh, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
+import { fetchOpenPrs, type Gh, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
 
 const ORG = "example-org";
 const url = (n: number) => `https://github.com/${ORG}/repo/pull/${n}`;
@@ -57,7 +57,21 @@ describe("loadScopes", () => {
   });
   it("selects only PRs untouched for stale_hours", () => {
     const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
-    expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00.500Z"))).toBe(`org:${ORG} author:bot updated:<2026-11-29T12:00:00Z`);
+    expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00.500Z"))).toBe(`org:${ORG} author:bot draft:false updated:<2026-11-29T12:00:00Z`);
+  });
+  it("selects every waiting org PR with stale_hours alone", () => {
+    const s = loadScopes({ scopes: [{ name: "a", stale_hours: 2, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00Z"))).toBe(`org:${ORG} draft:false updated:<2026-11-30T10:00:00Z`);
+  });
+  it("searches stale scopes without the incremental cursor", () => {
+    const qs: string[] = [];
+    const gh: Gh = (args) => {
+      qs.push(args.find((a) => a.startsWith("q="))!);
+      return JSON.stringify({ data: { rateLimit: { remaining: 5000 }, search: { nodes: [], pageInfo: { hasNextPage: false } } } });
+    };
+    fetchOpenPrs([{ name: "s", profile: "", stale_hours: 2 }, { name: "r", profile: "", repo: `${ORG}/repo` }], "2026-11-30T00:00:00Z", gh, ORG);
+    expect(qs[0]).not.toContain("updated:>=");
+    expect(qs[1]).toContain("updated:>=2026-11-30T00:00:00Z");
   });
   it("rejects a non-positive stale_hours", () => {
     expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 0, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg"))
@@ -66,7 +80,7 @@ describe("loadScopes", () => {
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
     [{ scopes: [{ name: "a", repo: `${ORG}/r`, profile: "missing.md" }] }, "cfg: scope a profile not found"],
-    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo or review_required"],
+    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
     [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r`, profile: "profiles/p.md" }] }, "cfg: scope a needs exactly one of authors or repo"],
     [{ scopes: [{ name: "a", repo: "other/r", profile: "profiles/p.md" }] }, `cfg: scope a repo must be under ${ORG}`],
     [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"], profile: "profiles/p.md" }] }, `cfg: scope a repos needs authors and ${ORG} repos`],

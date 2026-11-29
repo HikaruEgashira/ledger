@@ -9,7 +9,12 @@ import { oneShot } from "./lib/worker.ts";
 import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 
-export const CONCURRENCY = 50;
+/** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
+export function concurrency(cfg: Record<string, any> = localConfig()): number {
+  const n = cfg.concurrency;
+  return Number.isInteger(n) && n > 0 ? n : 50;
+}
+export const CONCURRENCY = concurrency();
 /** Own-PR responders share the host's GitHub access with reviewers; keep them from crowding it out. */
 export const AUTHORED_CONCURRENCY = 5;
 export const MAX_ATTEMPTS = 3;
