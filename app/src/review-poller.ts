@@ -24,7 +24,7 @@ query($q: String!, $cursor: String) {
 }
 `;
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -42,6 +42,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
       throw new PollerExit(`${where}: scope ${s.name} repo must be under ${orgName}`);
     if (s.repos?.length && (!s.authors?.length || !s.repos.every((r) => r.startsWith(`${orgName}/`))))
       throw new PollerExit(`${where}: scope ${s.name} repos needs authors and ${orgName} repos`);
+    if (s.stale_hours !== undefined && !(Number.isInteger(s.stale_hours) && s.stale_hours > 0))
+      throw new PollerExit(`${where}: scope ${s.name} stale_hours must be a positive integer`);
     if (s.title !== undefined && (!s.title.trim() || s.title.includes('"')))
       throw new PollerExit(`${where}: scope ${s.name} title must be non-empty without double quotes`);
     s.exclude_authors = [...(config.exclude_authors ?? []), ...(s.exclude_authors ?? [])];
@@ -55,7 +57,7 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
   return scopes;
 }
 
-export function qualifier(s: Scope, orgName = org()): string {
+export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
   let base: string;
   if (s.repo) base = `repo:${s.repo}`;
   else {
@@ -64,6 +66,9 @@ export function qualifier(s: Scope, orgName = org()): string {
   }
   if (s.review_required) base += " review:required";
   if (s.title) base += ` in:title "${s.title}"`;
+  // stale_hours: only PRs nobody has touched for that long. Incremental polls see recent updates only, so the
+  // full sweeps (every FULL_SWEEP_MS) are what pick these up.
+  if (s.stale_hours) base += ` updated:<${new Date(now.getTime() - s.stale_hours * 3_600_000).toISOString().slice(0, 19)}Z`;
   return [
     base,
     ...(s.exclude_authors ?? []).map((a) => `-author:${a}`),
