@@ -70,14 +70,11 @@ authors = ["teammate-login"]
 repos = ["example-org/another-repo"]
 profile = "skills/review-ledger-prs/references/team-review-profile.md"
 
-# Claude accounts the queue may run workers on; each worker start rotates to the next usable one. Before starting workers the queue reads each
+# Claude accounts the queue may run workers on, tried in order. Before starting workers the queue reads each
 # account's /api/oauth/usage (cached 5 min) and skips one whose five-hour or weekly window is at >= 95%; when every
 # account is over, nothing starts until the earliest reset. Omit to use only the local Claude Code login (keychain).
 # [[claude_accounts]]
 # name = "main"                                   # no token_file: the local login
-# [[claude_accounts]]
-# name = "pool2"
-# cswap = 2                                       # a claude-swap account: runs `cswap run 2 --`, usage from `cswap list --json`
 # [[claude_accounts]]
 # name = "sub"
 # token_file = "/Users/me/.config/claude-accounts/sub"   # an OAuth token from `claude setup-token`

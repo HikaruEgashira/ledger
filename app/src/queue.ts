@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
-import { accountArgv, pickAccount, type Account } from "./lib/quota.ts";
+import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 
 export const CONCURRENCY = 50;
@@ -345,7 +345,6 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   // Check quota before starting, not after a worker dies on it: skip accounts at the threshold, stop when none is left.
   const accounts: Account[] = localConfig(join(root, "config/config.toml")).claude_accounts ?? [{ name: "default" }];
   const pick = paused ? null : pickAccount(accounts, now);
-  const configured = !!localConfig(join(root, "config/config.toml")).claude_accounts;
   if (pick && !pick.account) {
     paused = true;
     const until = new Date(pick.until!).toISOString();
@@ -363,17 +362,13 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.log_offset = existsSync(logPath) ? statSync(logPath).size : 0;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
-        // Each start takes the next usable pool, so concurrent workers spread across accounts.
-        const p = configured && job !== start[0] ? pickAccount(accounts, now) : pick;
-        const run = accountArgv(argv(root, job), p?.account ?? null);
-        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...run.argv], {
+        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...argv(root, job)], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
           env: {
             ...process.env,
-            ...(p?.token ? { CLAUDE_CODE_OAUTH_TOKEN: p.token } : {}),
-            ...(run.path ? { PATH: `${run.path}:${process.env.PATH ?? ""}` } : {}),
+            ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
             QUEUE_EXIT_FILE: exit,
             QUEUE_URL: job.url,
             QUEUE_BUN: process.execPath,
@@ -386,7 +381,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
-        console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, account: p?.account?.name, at: new Date(now).toISOString() }));
+        console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.
         Object.assign(job, { state: "waiting", attempts: job.attempts - 1, started_at: undefined });
