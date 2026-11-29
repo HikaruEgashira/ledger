@@ -7,6 +7,9 @@ launchd_label_prefix = "com.example"
 notify_slack_user = "U00000000"
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
+# Optional: admin-merge (bypass branch protection) own PRs left only on a required review: mergeable, green CI,
+# reviewDecision REVIEW_REQUIRED and not updated for this many hours. The write app must be allowed to bypass.
+# authored_admin_merge_after_hours = 6
 # Optional: queue your own PRs whose ball is with you (CI failed, conflicts, reviewer responded, no reviewer)
 # and answer them with skills/respond-authored-prs/SKILL.md using worker_command.
 # authored_respond = true

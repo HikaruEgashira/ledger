@@ -3,7 +3,7 @@
 import * as store from "./lib/store.ts";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { org } from "./lib/org.ts";
+import { localConfig, org } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
 import type { Queue } from "./queue.ts";
 
@@ -205,7 +205,8 @@ export function readDispatched(path = AUTHORED_LEDGER): Record<string, Dispatch>
   return store.readJson(dispatchPath(path), {});
 }
 
-export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => d[row.url]?.head === row.head_sha;
+// A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
+export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && d[row.url]?.head === row.head_sha;
 
 /** The response is complete once the ball is with the reviewers (or a human took it over). */
 export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) =>
@@ -359,7 +360,7 @@ export function escalateStuck(path: string, q: Queue): string[] {
   for (const r of readAuthored(path)) {
     const j = q[r.url];
     if (j?.kind !== "authored" || j.state !== "exhausted" || j.head !== r.head_sha) continue;
-    if (r.status !== "mine_changes_requested" || r.reason === "draft" || isDispatched(r, d)) continue;
+    if (r.status !== "mine_changes_requested" || r.reason === "draft" || d[r.url]?.head === r.head_sha) continue;
     dispatch(path, r.url, `自動対応を${j.attempts}回試しましたが ${r.reason} が解消しません。どうしますか？`, ["手元で対応する"]);
     out.push(r.url);
   }
@@ -376,16 +377,38 @@ query($owner: String!, $repo: String!, $n: Int!) {
 }`;
 const METHOD: Record<string, string> = { MERGE: "--merge", SQUASH: "--squash", REBASE: "--rebase" };
 
-export type MergeCheck = { ok: true; method: string; now: boolean } | { ok: true; close: true } | { ok: false; reason: string };
+export type MergeCheck = { ok: true; method: string; now: boolean; admin?: boolean } | { ok: true; close: true } | { ok: false; reason: string };
 // Enable auto-merge only on the user's own open, non-draft PR at the exact head recorded in the list.
-export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultMethod: string): MergeCheck {
+export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultMethod: string, adminAfterHours?: number, nowMs = Date.now()): MergeCheck {
   if (!live || live.state !== "OPEN") return { ok: false, reason: `not open (${live?.state ?? "missing"})` };
   if (live.author?.login !== viewer) return { ok: false, reason: "not authored by viewer" };
   if (live.headRefOid !== row.head_sha) return { ok: false, reason: "head changed since sync" };
   if (live.isDraft) return { ok: false, reason: "draft" };
   // An empty diff (e.g. base already absorbed the change) has nothing left to merge.
   if (live.changedFiles === 0) return { ok: true, close: true };
+  if (adminEligible(live, adminAfterHours, nowMs)) {
+    const method = METHOD[defaultMethod];
+    if (method) return { ok: true, method, now: true, admin: true };
+  }
   return landPlan(live, defaultMethod);
+}
+
+/**
+ * An own PR left waiting only on a required review: mergeable, green CI, review required, untouched for adminAfterHours.
+ * Opt-in via authored_admin_merge_after_hours; lands with --admin (bypassing branch protection).
+ */
+export function adminEligible(
+  pr: { mergeable?: string; mergeStateStatus?: string; merge_state?: string; reviewDecision?: string | null; review_decision?: string | null; updatedAt?: string; updated_at?: string; checks?: string | null; commits?: any },
+  adminAfterHours: number | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!adminAfterHours || adminAfterHours <= 0) return false;
+  const state = pr.mergeStateStatus ?? pr.merge_state;
+  const decision = pr.reviewDecision ?? pr.review_decision;
+  const checks = pr.checks ?? pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
+  const updated = Date.parse(pr.updatedAt ?? pr.updated_at ?? "");
+  return pr.mergeable === "MERGEABLE" && state === "BLOCKED" && decision === "REVIEW_REQUIRED" && checks === "SUCCESS"
+    && Number.isFinite(updated) && nowMs - updated >= adminAfterHours * 3_600_000;
 }
 
 /** Merge now when ready, otherwise enable GitHub auto-merge; shared by own PRs and PRs this ledger approved. */
@@ -406,9 +429,9 @@ export function mergeView(repository: string, number: number, run: (args: string
 }
 
 /** gh pr merge pinned to head: now, or --auto; merge-queue branches reject an explicit strategy, so enqueue there. */
-export function land(url: string, head: string, method: string, now: boolean, run: (args: string[]) => string = gh): void {
+export function land(url: string, head: string, method: string, now: boolean, run: (args: string[]) => string = gh, admin = false): void {
   try {
-    run(["pr", "merge", url, ...(now ? [] : ["--auto"]), method, "--match-head-commit", head]);
+    run(["pr", "merge", url, ...(admin ? ["--admin"] : now ? [] : ["--auto"]), method, "--match-head-commit", head]);
   } catch (e) {
     if (!now || !/merge queue/i.test((e as Error).message)) throw e;
     const id = run(["pr", "view", url, "--json", "id", "-q", ".id"]).trim();
@@ -468,9 +491,10 @@ function gh(args: string[]): string {
 function merge(path: string, urls: string[], yes: boolean): number {
   const all = readAuthored(path);
   const failedHeads = readFailed(path);
+  const after = Number(localConfig().authored_admin_merge_after_hours) || undefined;
   const targets = urls.length
     ? urls.map((u) => all.find((r) => r.url === u) ?? ({ url: u } as AuthoredRow))
-    : all.filter((r) => r.reason === "mergeable" || (r.reason !== "draft" && (r.changed_files === 0 || (!r.auto_merge && failedHeads[r.url] !== r.head_sha))));
+    : all.filter((r) => r.reason === "mergeable" || (r.reason !== "draft" && (r.changed_files === 0 || adminEligible(r, after) || (!r.auto_merge && failedHeads[r.url] !== r.head_sha))));
   // Any stacked target is resolved to its top member so the stack is evaluated once.
   const queue: AuthoredRow[] = [];
   for (const r of targets) {
@@ -498,7 +522,7 @@ function merge(path: string, urls: string[], yes: boolean): number {
       failed++;
       continue;
     }
-    const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod);
+    const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod, plan.kind === "single" ? after : undefined);
     if (!c.ok) {
       console.log(`skip\t${row.url}\t${c.reason}`);
       failed++;
@@ -543,12 +567,12 @@ function merge(path: string, urls: string[], yes: boolean): number {
       continue;
     }
     if (!yes) {
-      console.log(`${c.now ? "would-merge" : "would-enable"}\t${row.url}\t${c.method}\t${row.title}`);
+      console.log(`${c.admin ? "would-admin-merge" : c.now ? "would-merge" : "would-enable"}\t${row.url}\t${c.method}\t${row.title}`);
       continue;
     }
     try {
-      land(row.url, row.head_sha, c.method, c.now);
-      console.log(`${c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
+      land(row.url, row.head_sha, c.method, c.now, gh, c.admin);
+      console.log(`${c.admin ? "admin-merged" : c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
     } catch (e) {
       console.log(`fail\t${row.url}\t${(e as Error).message}`);
       if (!c.now) failedHeads[row.url] = row.head_sha;
