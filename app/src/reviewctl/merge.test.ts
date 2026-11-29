@@ -29,9 +29,14 @@ describe("mergeCandidate", () => {
 describe("mergeRows", () => {
   it("merges a ready approved PR now, pinned to the approved head", () => {
     const calls: unknown[][] = [];
-    const out = mergeRows([row(), { ...row(), url: "x", status: "queued" }], viewOf(live()), (...a) => void calls.push(a));
+    const out = mergeRows([row(), { url: "x", status: "queued" }], viewOf(live()), (...a) => void calls.push(a));
     expect(calls).toEqual([[url, HEAD, "--squash", true]]);
     expect(out).toEqual([{ url, result: "merged", method: "squash" }]);
+  });
+  it("lands a queued row whose verified approval still matches the live head", () => {
+    const calls: unknown[][] = [];
+    mergeRows([{ ...row(), status: "queued" }, { ...row("c".repeat(40)), url: "y", status: "queued" }], viewOf(live()), (...a) => void calls.push(a));
+    expect(calls).toEqual([[url, HEAD, "--squash", true]]);
   });
   it("enables auto-merge while checks are pending", () => {
     const calls: unknown[][] = [];
