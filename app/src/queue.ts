@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
+import { githubBudget } from "./lib/github-budget.ts";
 import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 
@@ -343,6 +344,9 @@ const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" &&
 const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
 let lastQuotaBlock: string | null = null;
+let lastGithubBlock: string | null = null;
+const runningCount = (q: Queue) => Object.values(q).filter((j) => j.state === "running").length;
+
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
@@ -356,7 +360,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     if (lastQuotaBlock !== until) console.log(JSON.stringify({ event: "QUOTA_BLOCKED", reason: pick.reason, until }));
     lastQuotaBlock = until;
   } else if (pick) lastQuotaBlock = null;
-  const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : CONCURRENCY);
+  // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
+  const gh = paused ? null : githubBudget(runningCount(q), now);
+  if (gh && gh.starts === 0) {
+    const until = gh.until ? new Date(gh.until).toISOString() : "";
+    if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
+    lastGithubBlock = until;
+  } else lastGithubBlock = null;
+  const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
   const logPath = join(root, "logs/review-poller/worker.log");
   const log = openSync(logPath, "a");
   let failure: Error | null = null;
