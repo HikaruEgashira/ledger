@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BACKOFF_MS, ciKey, MAX_ATTEMPTS, MAX_REVIVALS, plan, settleExits, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -198,5 +198,31 @@ describe("authored done verdicts", () => {
   it("keeps a done review job done at the same key", () => {
     const done: Queue = { [T(8).url]: { ...T(8), state: "done", attempts: 1, enqueued_at: "" } };
     expect(plan(done, [T(8)], 0, dead).queue[T(8).url].state).toBe("done");
+  });
+});
+
+describe("usage limit", () => {
+  const line = (result: string) => JSON.stringify({ type: "result", is_error: true, api_error_status: 429, result });
+  it("parses the reset time in the named zone", () => {
+    const now = Date.parse("2026-11-29T01:58:00Z");
+    expect(new Date(rateLimitUntil(`x\n${line("You've hit your weekly limit · resets Dec 1 at 10pm (Asia/Tokyo)")}\n`, now)!).toISOString()).toBe("2026-12-01T13:00:00.000Z");
+    expect(new Date(rateLimitUntil(line("You've hit your limit · resets 3am (Asia/Tokyo)"), now)!).toISOString()).toBe("2026-11-29T18:00:00.000Z");
+  });
+  it("falls back without a reset time and ignores other output", () => {
+    expect(rateLimitUntil(line("rate limited"), 0)).toBe(RATE_LIMIT_FALLBACK_MS);
+    expect(rateLimitUntil(JSON.stringify({ type: "result", api_error_status: 500 }), 0)).toBeNull();
+    expect(rateLimitUntil("", 0)).toBeNull();
+  });
+  it("retries a rate-limited run at the reset without spending budget", () => {
+    const r = plan({}, [T(1)], 0, dead);
+    const job = r.queue[T(1).url];
+    Object.assign(job, { pid: 9, exit_code: 1, rate_limited_until: new Date(5000).toISOString() });
+    const s = plan(r.queue, [T(1)], 1, dead);
+    expect(s.start).toEqual([]);
+    expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0, next_at: new Date(5000).toISOString() });
+    expect(plan(s.queue, [T(1)], 5000, dead).start.length).toBe(1);
+  });
+  it("starts nothing while paused", () => {
+    expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);
   });
 });
