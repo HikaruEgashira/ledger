@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
+import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 
 export const CONCURRENCY = 50;
@@ -336,10 +337,20 @@ const SCRIPT = '"$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
+let lastQuotaBlock: string | null = null;
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
-  const paused = now < pausedUntil(root);
+  let paused = now < pausedUntil(root);
+  // Check quota before starting, not after a worker dies on it: skip accounts at the threshold, stop when none is left.
+  const accounts: Account[] = localConfig(join(root, "config/config.toml")).claude_accounts ?? [{ name: "default" }];
+  const pick = paused ? null : pickAccount(accounts, now);
+  if (pick && !pick.account) {
+    paused = true;
+    const until = new Date(pick.until!).toISOString();
+    if (lastQuotaBlock !== until) console.log(JSON.stringify({ event: "QUOTA_BLOCKED", reason: pick.reason, until }));
+    lastQuotaBlock = until;
+  } else if (pick) lastQuotaBlock = null;
   const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : CONCURRENCY);
   const logPath = join(root, "logs/review-poller/worker.log");
   const log = openSync(logPath, "a");
@@ -357,6 +368,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           detached: true,
           env: {
             ...process.env,
+            ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
             QUEUE_EXIT_FILE: exit,
             QUEUE_URL: job.url,
             QUEUE_BUN: process.execPath,
