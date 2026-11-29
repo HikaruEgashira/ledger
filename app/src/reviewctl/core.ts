@@ -471,13 +471,11 @@ export function approvalBody(artifact: Obj, _live: Obj): string {
     throw new ReviewCtlError(
       "approval evidence needs a concise Japanese notes summary of the change",
     );
-  let summary = compactReviewText(notes, 240);
-  for (const delimiter of ["。", ". "]) {
-    if (summary.includes(delimiter)) {
-      summary = summary.split(delimiter)[0].replace(/。+$/, "");
-      break;
-    }
-  }
+  // Cut the first sentence before truncating, so a long first sentence is
+  // shortened with an ellipsis instead of being cut at a later ". ". A ". "
+  // that follows another "." (as in "a path with .. in it") ends no sentence.
+  const first = compactReviewText(notes, Number.MAX_SAFE_INTEGER).split(/。|(?<!\.)\. /)[0];
+  const summary = compactReviewText(first, 240);
   const coverage = artifact.coverage;
   const evidence = ((coverage.test_evidence || []) as string[])
     .filter((item) => !item.startsWith("GitHub current-head checks:"))
