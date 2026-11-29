@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BACKOFF_MS, ciKey, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -224,5 +224,14 @@ describe("usage limit", () => {
   });
   it("starts nothing while paused", () => {
     expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);
+  });
+});
+
+describe("concurrency", () => {
+  it("reads config.toml concurrency and falls back to 50", () => {
+    expect(concurrency({ concurrency: 100 })).toBe(100);
+    expect(concurrency({})).toBe(50);
+    expect(concurrency({ concurrency: 0 })).toBe(50);
+    expect(concurrency({ concurrency: "100" })).toBe(50);
   });
 });
