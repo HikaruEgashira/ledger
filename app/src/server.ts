@@ -46,10 +46,12 @@ async function monitorTick(): Promise<void> {
     console.error(`error: ${(e as Error).message}`);
   }
 }
-// Merges PRs whose approval this ledger verified (opt-in: approved_merge = true; the command checks it).
+// Lands PRs whose approval this ledger verified: merge now or enable auto-merge (opt-in: approved_merge = true).
 async function mergeTick(): Promise<void> {
   try {
     await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "merge-approved"], {
+      // Same write identity that lands own PRs (authored-prs merge).
+      env: typeof AUTO_MERGE_APP === "string" && AUTO_MERGE_APP ? { ...process.env, GHTKN_APP: AUTO_MERGE_APP } : process.env,
       stdio: ["ignore", "inherit", "inherit"],
     }).exited;
   } catch (e) {

@@ -3,7 +3,7 @@ import { mergeCandidate, mergeRows } from "./merge.ts";
 
 const BASE = "a".repeat(40);
 const HEAD = "b".repeat(40);
-const url = "https://github.com/o/r/pull/1";
+const url = "https://github.com/example-org/r/pull/1";
 const row = (head = HEAD) => ({
   url,
   status: "approved",
@@ -11,13 +11,13 @@ const row = (head = HEAD) => ({
   approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
 });
 const live = (over: Record<string, unknown> = {}) => ({
-  state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, mergeStateStatus: "CLEAN", ...over,
+  state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, changedFiles: 1,
+  mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, ...over,
 });
-const ok = { returncode: 0, stdout: "", stderr: "" };
+const viewOf = (l: Record<string, unknown>) => () => ({ live: l, defaultMethod: "SQUASH" });
 
 describe("mergeCandidate", () => {
-  it("accepts a verified approval on a clean PR", () => expect(mergeCandidate(row(), live())).toBeNull());
-  it("waits on a blocked PR", () => expect(mergeCandidate(row(), live({ mergeStateStatus: "BLOCKED" }))).toBe("mergeStateStatus BLOCKED"));
+  it("accepts a verified approval", () => expect(mergeCandidate(row(), live())).toBeNull());
   it("refuses a head pushed after approval", () =>
     expect(mergeCandidate(row("c".repeat(40)), live())).toBe("approval not verified for the live head"));
   it("skips drafts and closed PRs", () => {
@@ -27,26 +27,28 @@ describe("mergeCandidate", () => {
 });
 
 describe("mergeRows", () => {
-  it("merges only approved rows, pinned to the approved head", () => {
-    const calls: string[][] = [];
-    const out = mergeRows([row(), { ...row(), url: "x", status: "queued" }], () => live(), (u, m, h) => {
-      calls.push([u, m, h]);
-      return ok;
-    });
-    expect(calls).toEqual([[url, "--squash", HEAD]]);
+  it("merges a ready approved PR now, pinned to the approved head", () => {
+    const calls: unknown[][] = [];
+    const out = mergeRows([row(), { ...row(), url: "x", status: "queued" }], viewOf(live()), (...a) => void calls.push(a));
+    expect(calls).toEqual([[url, HEAD, "--squash", true]]);
     expect(out).toEqual([{ url, result: "merged", method: "squash" }]);
   });
-  it("falls back to a method the repository allows", () => {
-    const methods: string[] = [];
-    const out = mergeRows([row()], () => live(), (_u, m) => {
-      methods.push(m);
-      return m === "--rebase" ? ok : { returncode: 1, stdout: "", stderr: "Squash merges are not allowed on this repository." };
-    });
-    expect(methods).toEqual(["--squash", "--rebase"]);
-    expect(out[0]).toEqual({ url, result: "merged", method: "rebase" });
+  it("enables auto-merge while checks are pending", () => {
+    const calls: unknown[][] = [];
+    const out = mergeRows([row()], viewOf(live({ mergeStateStatus: "BLOCKED" })), (...a) => void calls.push(a));
+    expect(calls).toEqual([[url, HEAD, "--squash", false]]);
+    expect(out[0]).toEqual({ url, result: "auto-merge", method: "squash" });
   });
-  it("stops on other failures", () => {
-    const out = mergeRows([row()], () => live(), () => ({ returncode: 1, stdout: "", stderr: "Head branch was modified" }));
-    expect(out[0]).toEqual({ url, result: "fail", reason: "Head branch was modified" });
+  it("leaves an already-enabled auto-merge alone", () => {
+    const out = mergeRows([row()], viewOf(live({ mergeStateStatus: "BLOCKED", autoMergeRequest: { enabledAt: "t" } })), () => {
+      throw new Error("must not land");
+    });
+    expect(out[0]).toEqual({ url, result: "skip", reason: "auto-merge already enabled" });
+  });
+  it("reports a failed merge", () => {
+    const out = mergeRows([row()], viewOf(live()), () => {
+      throw new Error("gh pr failed: Head branch was modified");
+    });
+    expect(out[0]).toEqual({ url, result: "fail", reason: "gh pr failed: Head branch was modified" });
   });
 });
