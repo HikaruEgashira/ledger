@@ -365,6 +365,17 @@
       .q .opts button.mute {
         color: var(--muted);
       }
+      .q.busy .opts {
+        opacity: 0.5;
+        cursor: progress;
+      }
+      .q .opts button:disabled,
+      .q .opts .free:disabled {
+        cursor: progress;
+      }
+      .q .opts button:disabled:hover {
+        border-color: var(--border);
+      }
       input[type="search"] {
         background: var(--panel);
         color: var(--text);
