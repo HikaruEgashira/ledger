@@ -1042,7 +1042,9 @@ export function applyLive(
     !isBlank(live.updatedAt) &&
     !isBlank(row.approval?.approved_at) &&
     parseTime(live.updatedAt) <= parseTime(row.approval.approved_at);
+  // Merging or closing bumps updatedAt; the verdict and its evidence are history now, not stale.
   if (
+    live.state === "OPEN" &&
     !isBlank(previous) &&
     DECIDED.has(previousStatus) &&
     !sameValue(previous.updatedAt, live.updatedAt) &&

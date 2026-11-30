@@ -43,4 +43,11 @@ describe("applyLive after this ledger's own approval", () => {
     r.approval.verification = "pending";
     expect(applyLive(r, live(APPROVED_AT)).map((e) => e.event)).toEqual(["PR_UPDATED"]);
   });
+  it("keeps the verdict and evidence when the merge itself bumps updatedAt", () => {
+    const r = row();
+    const merged = { ...live("2026-11-29T17:00:00Z"), state: "MERGED", mergedAt: "2026-11-29T17:00:00Z", mergeCommit: { oid: "c".repeat(40) } };
+    expect(applyLive(r, merged).map((e) => e.event)).toEqual(["MERGED"]);
+    expect(r.evidence_sha256).toBe(SHA);
+    expect(r.decision?.action).toBe("approved");
+  });
 });
