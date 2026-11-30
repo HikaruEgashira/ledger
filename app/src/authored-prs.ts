@@ -93,11 +93,12 @@ export function reviewers(n: any): Reviewers {
 }
 
 // CLEAN/HAS_HOOKS means GitHub already evaluated branch protection as satisfied.
-export function classify(n: { isDraft: boolean; mergeable: string; mergeStateStatus: string; checks: string | null }, rv: Reviewers): Reason {
+// waived: a human accepted this head's failing checks, so they no longer put the ball on the author.
+export function classify(n: { isDraft: boolean; mergeable: string; mergeStateStatus: string; checks: string | null }, rv: Reviewers, waived = false): Reason {
   if (n.isDraft) return "draft";
   if (n.mergeable === "CONFLICTING" || n.mergeStateStatus === "DIRTY") return "conflicting";
   if (n.mergeable === "MERGEABLE" && ["CLEAN", "HAS_HOOKS"].includes(n.mergeStateStatus)) return "mergeable";
-  if (n.checks === "FAILURE" || n.checks === "ERROR") return "ci_failed";
+  if (!waived && (n.checks === "FAILURE" || n.checks === "ERROR")) return "ci_failed";
   // A counted approval needs no follow-up; any other non-yellow review needs a response and re-request.
   const counted = rv.responded.filter((r) => r.state === "APPROVED" && r.canPush);
   if (rv.responded.some((r) => r.state !== "APPROVED")) return "re_request";
@@ -107,10 +108,10 @@ export function classify(n: { isDraft: boolean; mergeable: string; mergeStateSta
   return "blocked";
 }
 
-export function toRow(n: any, now: string): AuthoredRow {
+export function toRow(n: any, now: string, waivers: CiWaivers = {}): AuthoredRow {
   const checks = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
   const rv = reviewers(n);
-  const reason = classify({ ...n, checks }, rv);
+  const reason = classify({ ...n, checks }, rv, waivers[n.url] === n.headRefOid);
   return {
     url: n.url,
     repository: n.repository.nameWithOwner,
@@ -169,6 +170,17 @@ export function assertOrgReadable(res: any): void {
   if (!res?.data?.organization?.repositories?.nodes?.length) throw new Error("org not readable: no repositories visible");
 }
 
+// Heads whose failing CI a human accepted; keyed by head, so any new push expires the waiver.
+export type CiWaivers = Record<string, string>;
+const waiverPath = (ledger: string) => join(dirname(ledger), "logs", "authored-ci-waived.json");
+export function readCiWaivers(path = AUTHORED_LEDGER): CiWaivers {
+  try {
+    return store.readJson(waiverPath(path), {});
+  } catch {
+    return {};
+  }
+}
+
 export function readAuthored(path = AUTHORED_LEDGER): AuthoredRow[] {
   return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
@@ -179,7 +191,8 @@ export function writeAuthored(path: string, rows: AuthoredRow[]): void {
 
 function sync(path: string): AuthoredRow[] {
   const now = new Date().toISOString();
-  const rows = fetchAll().map((n) => toRow(n, now)).sort((a, b) => a.url.localeCompare(b.url));
+  const waivers = readCiWaivers(path);
+  const rows = fetchAll().map((n) => toRow(n, now, waivers)).sort((a, b) => a.url.localeCompare(b.url));
   if (!rows.length) {
     let res: any;
     try {
@@ -336,12 +349,21 @@ function check(path: string, url: string, strict = true): number {
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(live, new Date().toISOString());
+  const row = toRow(live, new Date().toISOString(), readCiWaivers(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path)) : row.status !== "mine_changes_requested");
   console.log(`${ok ? "done" : "still-mine"}\t${url}\t${row.status}\t${row.reason}`);
   return ok ? 0 : 1;
+}
+
+function waiveCi(path: string, url: string): void {
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (!row) throw new Error(`not in authored list: ${url}`);
+  const w = readCiWaivers(path);
+  w[url] = row.head_sha;
+  writeJson(waiverPath(path), w);
+  console.log(`ci-waived\t${url}\t${row.head_sha}`);
 }
 
 function dispatch(path: string, url: string, reason: string, options: string[]): void {
@@ -597,12 +619,13 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision"].includes(cmd) || (["check", "precheck", "dispatch", "decision"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "waive-ci"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "waive-ci"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL|waive-ci URL}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
+  if (cmd === "waive-ci") process.exit((waiveCi(values.ledger!, positionals[1]), 0));
   if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], values.reason!, values.option ?? []), 0));
   if (cmd === "decision") {
     const a = readDecisions(values.ledger!)[positionals[1]];

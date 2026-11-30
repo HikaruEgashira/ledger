@@ -12,6 +12,8 @@ test("classify by PR state", () => {
   expect(classify({ ...base, isDraft: true }, rv(["a"]))).toBe("draft");
   expect(classify({ ...base, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }, rv(["a"]))).toBe("conflicting");
   expect(classify({ ...base, checks: "FAILURE" }, rv(["a"]))).toBe("ci_failed");
+  expect(classify({ ...base, checks: "FAILURE" }, rv(["a"]), true)).toBe("review_requested");
+  expect(classify({ ...base, checks: "FAILURE" }, rv([]), true)).toBe("needs_reviewer");
 });
 
 test("classify by reviewer state", () => {

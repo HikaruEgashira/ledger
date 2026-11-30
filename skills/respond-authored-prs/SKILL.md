@@ -45,6 +45,7 @@ signing or authentication fails, stop and dispatch; never bypass it.
 - `ci_failed`: read the failing check logs and fix the root cause. For policy
   checks (labels, milestones, PR metadata) apply what the check asks for when the
   repository's own rules determine the value; otherwise dispatch.
+  When the failure is not caused by this PR (also failing on the base) and the human accepted it, run `bun app/src/authored-prs.ts waive-ci <URL>`: it stops `ci_failed` for the current head only; a new push expires it.
 - `conflicting`: merge the base branch into the head branch and resolve keeping
   the PR's intent. Never dispatch a conflict: take both sides when they are independent (e.g. dependency bumps plus this PR's additions), and regenerate generated files (lockfiles, `dist/`) with the repo's own commands instead of hand-merging them.
   The conflict is yours to finish even when it is semantic (the base merged a policy or design that contradicts this PR): what already landed on the base wins, because it was reviewed and merged. Keep the base's side, then re-apply only the part of this PR that still fits it (including follow-ups the base requires, such as matching required check names); rewrite the PR title and description to the narrowed scope, which is the one exception to the no-description-edit rule below. When nothing of the PR survives, close it with a comment naming the base PR that superseded it. A pending conflict dispatch for this PR is obsolete: carry this out instead of waiting for the answer.
