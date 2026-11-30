@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { localConfig, org } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
+import { normalizeChecks, PRE_APPROVAL_REVIEW_CHECKS } from "./reviewctl/core.ts";
 import type { Queue } from "./queue.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs.jsonl");
@@ -16,7 +17,7 @@ const PR_FIELDS = `
   autoMergeRequest { enabledAt }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 30) { nodes { state authorCanPushToRepository author { __typename login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion startedAt completedAt } ... on StatusContext { context state createdAt } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
   search(query: $q, type: ISSUE, first: 10, after: $cursor) {
@@ -107,8 +108,21 @@ export function classify(n: { isDraft: boolean; mergeable: string; mergeStateSta
   return "blocked";
 }
 
+// check-approval waits on a human approval, so it is not a CI failure the author can fix; normalizeChecks drops it.
+export function rollupState(n: any): string | null {
+  const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+  const contexts = rollup?.contexts;
+  if (!rollup || !contexts?.nodes || contexts.totalCount > contexts.nodes.length) return rollup?.state ?? null;
+  // Before approval, validate-review/require-approval fail by design and only a reviewer can clear them.
+  const gate = n.reviewDecision === "APPROVED" ? new Set<string>() : PRE_APPROVAL_REVIEW_CHECKS;
+  const checks = normalizeChecks(contexts.nodes).filter((c) => !gate.has(c.name));
+  if (checks.some((c) => c.state === "failure")) return "FAILURE";
+  if (checks.some((c) => c.state === "pending")) return "PENDING";
+  return "SUCCESS";
+}
+
 export function toRow(n: any, now: string): AuthoredRow {
-  const checks = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
+  const checks = rollupState(n);
   const rv = reviewers(n);
   const reason = classify({ ...n, checks }, rv);
   return {
