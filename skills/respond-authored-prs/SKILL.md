@@ -47,6 +47,7 @@ signing or authentication fails, stop and dispatch; never bypass it.
   repository's own rules determine the value; otherwise dispatch.
 - `conflicting`: merge the base branch into the head branch and resolve keeping
   the PR's intent. Never dispatch a conflict: take both sides when they are independent (e.g. dependency bumps plus this PR's additions), and regenerate generated files (lockfiles, `dist/`) with the repo's own commands instead of hand-merging them.
+  The conflict is yours to finish even when it is semantic (the base merged a policy or design that contradicts this PR): what already landed on the base wins, because it was reviewed and merged. Keep the base's side, then re-apply only the part of this PR that still fits it (including follow-ups the base requires, such as matching required check names); rewrite the PR title and description to the narrowed scope, which is the one exception to the no-description-edit rule below. When nothing of the PR survives, close it with a comment naming the base PR that superseded it. A pending conflict dispatch for this PR is obsolete: carry this out instead of waiting for the answer.
   For a stacked PR, GitHub judges conflicts against the stack's default branch, so a clean merge with the direct base proves nothing: merge the default branch into the bottom member, then each member into the one above, pushing every member branch.
 
 ## Stacks

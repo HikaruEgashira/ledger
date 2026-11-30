@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertOrgReadable, ball, classify, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
+import { assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({
@@ -161,4 +161,28 @@ test("sync writes are visible to merge's ledger read even after the store holds 
   writeAuthored(path, [{ url: "u1" } as AuthoredRow]);
   writeAuthored(path, [{ url: "u1" } as AuthoredRow, { url: "u2" } as AuthoredRow]);
   expect(readAuthored(path).map((r) => r.url)).toEqual(["u1", "u2"]);
+});
+
+test("adminEligible / admin mergeCheck", () => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", updatedAt: "2026-11-30T00:00:00Z", commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } };
+  const row = toRow(live, "");
+  expect(adminEligible(live, 6, now)).toBe(true);
+  expect(adminEligible(row, 6, now)).toBe(true);
+  expect(adminEligible(live, undefined, now)).toBe(false);
+  expect(adminEligible(live, 24, now)).toBe(false);
+  expect(adminEligible({ ...live, commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] } }, 6, now)).toBe(false);
+  expect(adminEligible({ ...live, reviewDecision: "CHANGES_REQUESTED" }, 6, now)).toBe(false);
+  expect(adminEligible({ ...live, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }, 6, now)).toBe(false);
+  expect(mergeCheck(row, live, "me", "SQUASH", 6, now)).toEqual({ ok: true, method: "--squash", now: true, admin: true });
+  expect(mergeCheck(row, live, "me", "SQUASH", undefined, now).ok).toBe(true);
+  expect(mergeCheck(row, live, "other", "SQUASH", 6, now).ok).toBe(false);
+});
+
+test("a dispatch never parks a conflicting PR", () => {
+  const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" };
+  const row = toRow(live, "");
+  const d = { u: { head: "a", reason: "r", at: "", options: [] } } as any;
+  expect(isDispatched(row, d)).toBe(false);
+  expect(isDispatched({ ...row, reason: "ci_failed" }, d)).toBe(true);
 });
