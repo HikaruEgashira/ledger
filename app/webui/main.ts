@@ -392,6 +392,7 @@ async function answer(p: Pending, choice: string, custom = false) {
     alert(e instanceof Error ? e.message : String(e));
   } finally {
     sending.delete(key);
+    render();
   }
   await refreshDecisions();
 }
