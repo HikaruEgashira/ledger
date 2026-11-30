@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
+import { assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, rollupState, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({
@@ -185,4 +185,21 @@ test("a dispatch never parks a conflicting PR", () => {
   const d = { u: { head: "a", reason: "r", at: "", options: [] } } as any;
   expect(isDispatched(row, d)).toBe(false);
   expect(isDispatched({ ...row, reason: "ci_failed" }, d)).toBe(true);
+});
+
+test("rollupState ignores check-approval but keeps real failures", () => {
+  const pr = (nodes: any[], totalCount = nodes.length) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { totalCount, nodes } } } }] } });
+  const run = (name: string, conclusion: string) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion, completedAt: "2026-11-30T00:00:00Z" });
+  expect(rollupState(pr([run("check-approval", "FAILURE"), run("lint", "SUCCESS")]))).toBe("SUCCESS");
+  expect(rollupState(pr([run("check-approval", "FAILURE"), run("lint", "FAILURE")]))).toBe("FAILURE");
+  expect(rollupState(pr([run("check-approval", "FAILURE")], 150))).toBe("FAILURE");
+});
+
+test("rollupState ignores pre-approval review gates until the PR is approved", () => {
+  const pr = (nodes: any[], reviewDecision: string | null) => ({ reviewDecision, commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { totalCount: nodes.length, nodes } } } }] } });
+  const run = (name: string, conclusion: string) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion, completedAt: "2026-11-30T00:00:00Z" });
+  expect(rollupState(pr([run("validate-review", "FAILURE"), run("lint", "SUCCESS")], "REVIEW_REQUIRED"))).toBe("SUCCESS");
+  expect(rollupState(pr([run("require-approval", "FAILURE")], null))).toBe("SUCCESS");
+  expect(rollupState(pr([run("validate-review", "FAILURE"), run("lint", "FAILURE")], "REVIEW_REQUIRED"))).toBe("FAILURE");
+  expect(rollupState(pr([run("validate-review", "FAILURE")], "APPROVED"))).toBe("FAILURE");
 });
