@@ -370,49 +370,81 @@ interface Pending {
 }
 let pending: Pending[] = [];
 const FIXED: Record<string, string> = { "Close PR": "danger", "Hold": "mute", "Retry": "mute" };
-async function answer(p: Pending, choice: string, card: HTMLElement, custom = false) {
+// Re-render rebuilds cards, so drafts and in-flight state live outside the DOM keyed by url@head.
+const drafts = new Map<string, string>();
+const sending = new Set<string>();
+const keyOf = (p: Pending) => `${p.url}@${p.head}`;
+async function answer(p: Pending, choice: string, custom = false) {
+  const key = keyOf(p);
+  if (sending.has(key)) return;
   if (!custom && choice === "Close PR" && !confirm(`Close ${p.repository}#${p.pr_number}?`)) return;
-  card.style.pointerEvents = "none";
-  const res = await fetch("/api/decide", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ url: p.url, head: p.head, choice, custom }),
-  });
-  if (!res.ok) {
-    alert(await res.text());
-    card.style.pointerEvents = "";
+  sending.add(key);
+  render();
+  try {
+    const res = await fetch("/api/decide", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: p.url, head: p.head, choice, custom }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    drafts.delete(key);
+  } catch (e) {
+    alert(e instanceof Error ? e.message : String(e));
+  } finally {
+    sending.delete(key);
   }
   await refreshDecisions();
 }
 function renderDecide() {
   const root = document.getElementById("decide")!;
+  const live = new Set(pending.map(keyOf));
+  for (const k of drafts.keys()) if (!live.has(k)) drafts.delete(k);
+  const active = document.activeElement as HTMLInputElement | null;
+  const focusKey = active?.classList.contains("free") ? active.dataset.key : undefined;
+  const caret = focusKey ? [active!.selectionStart, active!.selectionEnd] : null;
   if (!pending.length) return root.replaceChildren(el("div", "meta", "No pending decisions"));
+  let refocus: HTMLInputElement | null = null;
   root.replaceChildren(
     ...pending.map((p) => {
-      const card = el("div", p.held ? "q held" : "q");
+      const key = keyOf(p);
+      const busy = sending.has(key);
+      const card = el("div", (p.held ? "q held" : "q") + (busy ? " busy" : ""));
+      card.setAttribute("aria-busy", String(busy));
       const meta = el("div", "meta");
       const a = el("a", null, p.pr_number ? `${p.repository.split("/").at(-1)}#${p.pr_number}` : p.repository) as HTMLAnchorElement;
       a.href = p.url;
       a.target = "_blank";
       a.rel = "noopener";
       meta.append(a, ` · ${p.reason} · ${fmtJst(p.asked_at)}${p.held ? " · held" : ""} · ${p.title}`);
+      if (busy) meta.append(el("span", "tag run", "sending…"));
       const opts = el("div", "opts");
       for (const o of p.options) {
-        const b = el("button", FIXED[o] ?? null, o);
-        b.onclick = () => void answer(p, o, card);
+        const b = el("button", FIXED[o] ?? null, o) as HTMLButtonElement;
+        b.disabled = busy;
+        b.onclick = () => void answer(p, o);
         opts.append(b);
       }
       const free = el("input", "free") as HTMLInputElement;
       free.placeholder = "Other (Enter to send)";
       free.maxLength = 2000;
+      free.dataset.key = key;
+      free.value = drafts.get(key) ?? "";
+      free.disabled = busy;
+      free.oninput = () => drafts.set(key, free.value);
       free.onkeydown = (e) => {
-        if (e.key === "Enter" && !e.isComposing && free.value.trim()) void answer(p, free.value, card, true);
+        if (e.key === "Enter" && !e.isComposing && free.value.trim()) void answer(p, free.value, true);
       };
+      if (key === focusKey && !busy) refocus = free;
       opts.append(free);
       card.append(meta, el("div", "ask", p.question), opts);
       return card;
     }),
   );
+  if (refocus) {
+    const r = refocus as HTMLInputElement;
+    r.focus();
+    if (caret) r.setSelectionRange(caret[0], caret[1]);
+  }
 }
 async function refreshDecisions() {
   try {
