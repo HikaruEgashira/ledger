@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { completionGaps, main, setRoot } from "./deliveryctl.ts";
+import { completionGaps, main, removePartialPacks, setRoot } from "./deliveryctl.ts";
 import {
   MINUTE,
   nowMicros,
@@ -81,7 +81,7 @@ beforeEach(() => {
   const gh = join(root, "gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\ncase "$1 $2" in\n"run view") cat "${root}/run.json";;\n"pr comment") echo "${URL}#issuecomment-1";;\n*) exit 1;;\nesac\n`,
+    `#!/bin/sh\ncase "$1 $2" in\n"run view") cat "${root}/run.json";;\n"run list") cat "${root}/runs.json";;\n"pr comment") echo "${URL}#issuecomment-1";;\n*) exit 1;;\nesac\n`,
   );
   chmodSync(gh, 0o755);
   process.env.REVIEWCTL_GH = gh;
@@ -200,5 +200,30 @@ describe("deliveryctl", () => {
     const receipts = [r(100, { ...rel, status: "started" }), r(90, { ...rel, status: "succeeded" }), r(80, { type: "incident" })];
     const [gaps] = completionGaps(receipts, p);
     expect(gaps).toEqual(["latest recovery after the latest adverse event is not succeeded"]);
+  });
+
+  it("auto-records a release without fetching when the commits are already local", () => {
+    const merge = git("rev-parse", "HEAD~1");
+    const release = git("rev-parse", "HEAD");
+    seed("github-actions", merge);
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const done = new Date().toISOString();
+    writeFileSync(join(root, "runs.json"), JSON.stringify([{ attempt: 1, conclusion: "success", createdAt: at, databaseId: 7, headSha: release, status: "completed", updatedAt: done, url: "u" }]));
+    writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, conclusion: "success", databaseId: 7, headSha: release, status: "completed", url: "u/attempts/1", workflowName: "deploy" }));
+    expect(run("due", "--auto")).toBe(0);
+    expect(readLedger(ledger)[0].status).toBe("post_release_monitoring");
+  });
+
+  it("removes only partial packs left by the current fetch attempt", () => {
+    const pack = join(root, "repositories/example-org/x/.git/objects/pack");
+    mkdirSync(pack, { recursive: true });
+    const old = join(pack, "tmp_pack_old");
+    const fresh = join(pack, "tmp_pack_new");
+    const kept = join(pack, "pack-keep.pack");
+    for (const f of [old, fresh, kept]) writeFileSync(f, "x");
+    const since = Date.now();
+    utimesSync(old, new Date(since - 60_000), new Date(since - 60_000));
+    removePartialPacks(join(root, "repositories/example-org/x"), since);
+    expect([existsSync(old), existsSync(fresh), existsSync(kept)]).toEqual([true, false, true]);
   });
 });

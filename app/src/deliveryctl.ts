@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Record and close merge-to-release delivery lifecycle receipts.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { type Program, runProgram } from "./lib/cli.ts";
@@ -433,12 +433,41 @@ function githubReleaseRuns(row: Obj, workflow: string): Obj[] {
   return Array.isArray(runs) ? runs : [];
 }
 
-function fetchRepository(row: Obj, fetched: Set<string>): void {
-  if (fetched.has(row.repository)) return;
-  const r = git(["-C", repositoryPath(row), "fetch", "--quiet", "origin"], 120);
-  if (r === "timeout") throw new Error("repository fetch timed out");
-  if (r.returncode) fail("repository fetch failed: " + r.stderr.trim());
-  fetched.add(row.repository);
+const hasCommit = (repo: string, sha: string) => {
+  const r = git(["-C", repo, "cat-file", "-e", `${sha}^{commit}`], 30);
+  return r !== "timeout" && r.returncode === 0;
+};
+
+// A killed fetch leaves tmp_pack_* behind; drop only the ones this attempt created.
+export function removePartialPacks(repo: string, sinceMs: number): void {
+  const r = git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack"], 30);
+  if (r === "timeout" || r.returncode) return;
+  const dir = r.stdout.trim();
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!/^tmp_(pack|idx)_/.test(name)) continue;
+    const path = join(dir, name);
+    try {
+      if (statSync(path).mtimeMs >= sinceMs - 1000) rmSync(path, { force: true });
+    } catch {}
+  }
+}
+
+// Fetch only commits that are missing locally, never all refs of a large repository.
+function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
+  const repo = repositoryPath(row);
+  const missing = [...new Set(shas)].filter((sha) => !fetched.has(`${row.repository}@${sha}`) && !hasCommit(repo, sha));
+  if (!missing.length) return;
+  const started = Date.now();
+  const r = git(["-C", repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing], 300);
+  if (r === "timeout") {
+    removePartialPacks(repo, started);
+    throw new Error("repository fetch timed out");
+  }
+  if (r.returncode) {
+    removePartialPacks(repo, started);
+    fail("repository fetch failed: " + r.stderr.trim());
+  }
+  for (const sha of missing) fetched.add(`${row.repository}@${sha}`);
 }
 
 function releaseReceipt(row: Obj, p: Obj, mergeSha: string, run: Obj, status: string, observedAt: string): Obj {
@@ -473,12 +502,13 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>): bo
   const entries: Obj[] = (row.delivery || {}).receipts || [];
   const started = entries.filter((e) => e.type === "release" && e.status === "started");
   if (entries.length > started.length || started.length > 1) return false;
-  fetchRepository(row, fetched);
   const runs = githubReleaseRuns(row, p.release.identifier)
     .filter((r) => time(r.createdAt) >= mergedAt)
+    .filter((r) => !started.length || String(r.databaseId) === started[0].release_id)
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  if (!runs.length) return started.length > 0;
+  fetchCommits(row, [mergeSha, ...runs.map((r) => String(r.headSha))], fetched);
   for (const run of runs) {
-    if (started.length && String(run.databaseId) !== started[0].release_id) continue;
     try {
       verifyReleaseAncestry(row, mergeSha, run.headSha);
     } catch (e) {
