@@ -24,7 +24,7 @@ query($q: String!, $cursor: String) {
 }
 `;
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -45,6 +45,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
       throw new PollerExit(`${where}: scope ${s.name} repos needs authors and ${orgName} repos`);
     if (s.stale_hours !== undefined && !(Number.isInteger(s.stale_hours) && s.stale_hours > 0))
       throw new PollerExit(`${where}: scope ${s.name} stale_hours must be a positive integer`);
+    if (s.max_age_days !== undefined && !(Number.isInteger(s.max_age_days) && s.max_age_days > 0 && !s.stale_hours))
+      throw new PollerExit(`${where}: scope ${s.name} max_age_days must be a positive integer without stale_hours`);
     if (s.title !== undefined && (!s.title.trim() || s.title.includes('"')))
       throw new PollerExit(`${where}: scope ${s.name} title must be non-empty without double quotes`);
     s.exclude_authors = [...(config.exclude_authors ?? []), ...(s.exclude_authors ?? [])];
@@ -54,6 +56,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
     s.exclude_repos = [...(config.exclude_repos ?? []), ...(s.exclude_repos ?? [])];
     if (!s.exclude_repos.every((r) => r.startsWith(`${orgName}/`)))
       throw new PollerExit(`${where}: scope ${s.name} exclude_repos must be under ${orgName}`);
+    if (!(s.exclude_repo_patterns ?? []).every((p) => p.startsWith(`${orgName}/`) && p.length > orgName.length + 1))
+      throw new PollerExit(`${where}: scope ${s.name} exclude_repo_patterns must be under ${orgName}`);
   }
   return scopes;
 }
@@ -70,6 +74,8 @@ export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
   // stale_hours: only ready PRs nobody has touched for that long (fetchOpenPrs searches these on every poll).
   if (s.stale_hours) base += " draft:false";
   if (s.stale_hours) base += ` updated:<${new Date(now.getTime() - s.stale_hours * 3_600_000).toISOString().slice(0, 19)}Z`;
+  // max_age_days: skip long-abandoned PRs (e.g. old bulk changes) on full sweeps.
+  if (s.max_age_days) base += ` updated:>=${new Date(now.getTime() - s.max_age_days * 86_400_000).toISOString().slice(0, 10)}`;
   return [
     base,
     ...(s.exclude_authors ?? []).map((a) => `-author:${a}`),
@@ -100,13 +106,21 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
   }
 }
 
+// Globs (`*` only) filtered after search: GitHub caps a search query at 256 chars, so long -repo: lists do not fit.
+export function repoExcluder(patterns: string[] = []): (url: string) => boolean {
+  const res = patterns.map((p) => new RegExp(`^https://github\\.com/${p.split("*").map(escapeRe).join("[^/]*")}/pull/`, "i"));
+  return (url) => res.some((re) => re.test(url));
+}
+
 /** {url: [head, scope]} for open org PRs (drafts included); earlier scopes win. */
 export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = runGh, orgName = org()): Map<string, [string, string]> {
   const found = new Map<string, [string, string]>();
-  for (const s of scopes)
+  for (const s of scopes) {
+    const excluded = repoExcluder(s.exclude_repo_patterns);
     // A stale PR is by definition not updated since the last poll, so its scope ignores the incremental cursor.
     for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName))
-      if (!found.has(url)) found.set(url, [head, s.name]);
+      if (!found.has(url) && !excluded(url)) found.set(url, [head, s.name]);
+  }
   return found;
 }
 
