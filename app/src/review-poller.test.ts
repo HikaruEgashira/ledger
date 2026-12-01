@@ -73,12 +73,14 @@ describe("loadScopes", () => {
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
   it("pending_check selects approved ready PRs whose check still blocks", () => {
-    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", pending_check_app_id: 1, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:approved draft:false`);
-    const gh = (out: string) => () => out;
-    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh('["failure"]'))).toBe(true);
-    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh('["failure","success"]'))).toBe(false);
-    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh("[]"))).toBe(false);
+    expect(() => loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
+    const pr = (...c: (string | null)[]) => ({ commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: c.map((conclusion) => ({ conclusion })) } }] } } }] } });
+    expect(checkBlocks(pr("FAILURE"))).toBe(true);
+    expect(checkBlocks(pr(null))).toBe(true);
+    expect(checkBlocks(pr("FAILURE", "SUCCESS"))).toBe(false);
+    expect(checkBlocks(pr())).toBe(false);
   });
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
