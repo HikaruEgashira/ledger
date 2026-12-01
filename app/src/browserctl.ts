@@ -98,6 +98,8 @@ export async function awaitApproval(o: {
   poll: () => Promise<Seen>;
   notify: (code: string | null, url: string) => void;
   resume: () => void;
+  /** GitHub voids a request after about a minute: press GitHub Mobile's Retry and return the new screen. */
+  retry?: () => Promise<Seen | null>;
   first: Seen;
   timeoutMs: number;
   everyMs?: number;
@@ -116,7 +118,15 @@ export async function awaitApproval(o: {
       o.resume();
       return { approved: true, last };
     }
-    if (mobileExpired(last.text)) return { approved: false, expired: true, last };
+    if (mobileExpired(last.text)) {
+      const again = o.retry ? await o.retry() : null;
+      if (!again) return { approved: false, expired: true, last };
+      last = again;
+      if (!last.challenge) {
+        o.resume();
+        return { approved: true, last };
+      }
+    }
     const c = mobileCode(last.text);
     if (c && c !== code) o.notify((code = c), last.url);
   }
@@ -297,6 +307,17 @@ function tasksCli(args: string[], run = exec) {
   if (r.code !== 0) throw new Error(`tasks.ts ${args[0]} failed: ${r.stderr.trim()}`);
 }
 
+/** Press the GitHub Mobile control chosen by pickMobile (the one tested rule); false when the page has none. */
+async function chooseMobile(p: any): Promise<boolean> {
+  const controls: Control[] = await p.evaluate(() =>
+    ([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null).map((e) => ({ text: e.innerText ?? "", href: e.getAttribute("href") ?? "", action: e.getAttribute("data-action") ?? "" })),
+  );
+  const i = pickMobile(controls);
+  if (i < 0) return false;
+  await p.evaluate((i: number) => (([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null)[i] as any).click(), i);
+  return true;
+}
+
 /**
  * Exit 0 = approved in GitHub Mobile, the page moved on and the task is mine again.
  * Exit 3 = no GitHub Mobile option, or not approved in time: the tab is in front and the human's turn stays.
@@ -309,16 +330,10 @@ async function mobile(id: string, timeoutSec: number): Promise<number> {
     if (new URL(s.url).hostname !== "github.com") return { ...s, chose: "not-github" as const };
     const already = /\/sessions\/two-factor\/mobile\b/.test(s.url) || mobileCode(s.text) !== null;
     if (!already) {
-      // List the visible controls, choose in Node with pickMobile (the one tested rule), click that index only.
-      const controls: Control[] = await p.evaluate(() =>
-        ([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null).map((e) => ({ text: e.innerText ?? "", href: e.getAttribute("href") ?? "", action: e.getAttribute("data-action") ?? "" })),
-      );
-      const i = pickMobile(controls);
-      if (i < 0) {
+      if (!(await chooseMobile(p))) {
         await p.bringToFront();
         return { ...s, chose: "no-mobile" as const };
       }
-      await p.evaluate((i: number) => (([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null)[i] as any).click(), i);
       await settle(p);
       // The number is drawn after the push is sent.
       for (let k = 0; k < 10 && !mobileCode((await state(p)).text); k++) await Bun.sleep(1000);
@@ -335,6 +350,14 @@ async function mobile(id: string, timeoutSec: number): Promise<number> {
     first,
     timeoutMs: timeoutSec * 1000,
     poll: () => withBrowser(async (b) => state(await ownPage(b, id))),
+    retry: () =>
+      withBrowser(async (b) => {
+        const p = await ownPage(b, id);
+        if (!(await chooseMobile(p))) return null;
+        await settle(p);
+        for (let k = 0; k < 10 && !mobileCode((await state(p)).text); k++) await Bun.sleep(1000);
+        return state(p);
+      }),
     notify: (code, url) => {
       tasksCli(mobileDispatchArgs(id, code, url));
       console.error(JSON.stringify({ mobile: true, code, url }));
