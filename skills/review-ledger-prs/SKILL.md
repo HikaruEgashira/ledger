@@ -34,7 +34,7 @@ PR: it is tracked by the authored-PR flow and never added to the review ledger.
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
-Open the plan with the goal: the queue to process and the disposition each PR needs.
+The first task's description starts with `目標:` and states the queue to process and the disposition each PR needs. Create no task before it.
 
 ## Parallel execution
 

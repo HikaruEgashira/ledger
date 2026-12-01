@@ -18,7 +18,7 @@ bun app/src/tasks.ts show <ID>
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
-Open the plan with the goal: restate what was asked, by whom, and the smallest action that moves the ball.
+The first task's description starts with `目標:` and restates what was asked, by whom, and the smallest action that moves the ball. Create no task before it; reading the item comes after.
 
 ## One request, one group
 
