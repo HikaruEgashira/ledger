@@ -25,6 +25,7 @@ export const SOURCES: Record<string, string> = {
   serve: "logs/reviewctl-serve.log",
   "serve.error": "logs/reviewctl-serve.error.log",
   "retro.error": "logs/review-retro.error.log",
+  notes: "logs/item-notes.log",
 };
 
 export function classify(text: string): Level {
@@ -83,6 +84,7 @@ export function parseLines(source: string, lines: string[], fallback: (i: number
         const ts = o.observed_at ?? o.at ?? o.timestamp ?? fallback(i);
         const e = entry(source, line, ts);
         if (o.event && /FAILED|HALTED|ERROR/.test(o.event) && o.event !== "CI_FAILED") e.level = "error";
+        if (o.event === "ITEM_NOTE") e.level = "info"; // a summary's words are not this process's health
         return e;
       }
     } catch {}

@@ -29,6 +29,8 @@ Linking can make another task the primary (a system of record such as a ticket l
 
 ## Done condition
 
+Before exiting, write a one-line note for every event you read on the item (and its linked items) with `bun app/src/notes.ts add`; follow [item-notes.md](references/item-notes.md). Never put customer information or secrets in a note.
+
 The job is done only when the ball left you. Record it before exiting:
 
 ```sh

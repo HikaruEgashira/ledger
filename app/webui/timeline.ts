@@ -87,6 +87,7 @@ export function humanize(msg: string, url: string): string {
   if (line.startsWith("{")) {
     try {
       const d = JSON.parse(line) as Record<string, unknown>;
+      if (d.event === "ITEM_NOTE" && typeof d.summary === "string") return `${d.source} · ${d.summary}`;
       const name = typeof d.event === "string" ? (EVENT[d.event] ?? d.event.toLowerCase().replaceAll("_", " ")) : "";
       const rest = Object.entries(d)
         .filter(([k, v]) => !SKIP.has(k) && v !== null && v !== "" && !(k === "exit_code" && v === 0))
@@ -104,8 +105,9 @@ export function reports(r: Card, logs: LogEntry[], key: (url: string) => string 
     const ts = r[k];
     if (typeof ts === "string" && ts) out.push({ ts, text, level: "info" });
   }
-  const id = key(r.url);
+  // A task's linked items (other sources, PRs) are the same request: their events belong on this timeline too.
+  const ids = new Set([r.url, ...(r.links ?? [])].map(key));
   for (const e of logs)
-    if (e.ts && e.links.some((u) => key(u) === id)) out.push({ ts: e.ts, text: humanize(e.msg, r.url), level: e.level });
+    if (e.ts && e.links.some((u) => ids.has(key(u)))) out.push({ ts: e.ts, text: humanize(e.msg, r.url), level: e.level });
   return out.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, limit);
 }

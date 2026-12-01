@@ -104,6 +104,8 @@ or security findings, or any other approval gate in the policy.
 
 ## Review reporting
 
+Before exiting, write a one-line note for every event you read on the item (and its linked items) with `bun app/src/notes.ts add`; follow [item-notes.md](../respond-tasks/references/item-notes.md). Never put customer information or secrets in a note.
+
 Report one concise disposition line, followed only by what still blocks
 approval. Label each remaining item as `code change required`, `CI failed`,
 `CI pending`, or `thread action required`. Omit resolved or disproven findings,

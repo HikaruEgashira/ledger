@@ -10,6 +10,8 @@ any other PR outside its stack (see Stacks), and do not use the review ledger (`
 
 ## Done condition
 
+Before exiting, write a one-line note for every event you read on the item (and its linked items) with `bun app/src/notes.ts add`; follow [item-notes.md](../respond-tasks/references/item-notes.md). Never put customer information or secrets in a note.
+
 The job is done only when the ball is with someone else:
 
 - every reviewer is pending (yellow) again, or the PR is ready to merge, or

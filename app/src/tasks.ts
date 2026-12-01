@@ -488,6 +488,7 @@ export function taskCard(r: TaskRow) {
     changes_requested_at: null,
     merged_at: null,
     completed_at: r.ball === "done" ? r.synced_at : null,
+    links: r.links ?? [],
     id: r.id,
   };
 }

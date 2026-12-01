@@ -16,6 +16,8 @@ export interface Card {
   changes_requested_at: string | null;
   merged_at: string | null;
   completed_at: string | null;
+  /** Related items in other sources (tasks only). */
+  links?: string[];
   queue?: { state: "waiting" | "running" | "done" | "exhausted"; attempts: number; started_at: string | null; next_at: string | null } | null;
 }
 export type Unit = "day" | "week";
