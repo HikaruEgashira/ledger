@@ -55,6 +55,47 @@ const MILESTONES: [keyof Card, string][] = [
   ["completed_at", "Completed"],
 ];
 
+const EVENT: Record<string, string> = {
+  QUEUE_STARTED: "Worker started",
+  QUEUE_DONE: "Worker finished",
+  QUEUE_FAILED: "Worker failed",
+  HEAD_CHANGED: "New commits pushed",
+  BASE_CHANGED: "Base branch moved",
+  PR_UPDATED: "PR updated",
+  AUTO_DECIDED: "Auto-decided",
+  MERGED: "Merged",
+  CLOSED: "Closed",
+  CI_FAILED: "CI failed",
+  CI_INVALIDATED_DECISION: "CI change invalidated the decision",
+  CHANGES_REQUESTED: "Changes requested",
+  REQUEST_ADDED: "Review requested",
+  REQUEST_REMOVED: "Review request removed",
+  REQUEST_UPDATED: "Review request updated",
+  DISMISSED_REVIEW_ADDED: "Review dismissed",
+  SYNC_DEFERRED: "Sync deferred",
+  SYNC_FAILED: "Sync failed",
+  SYNC_HALTED: "Sync halted",
+  RATE_LIMITED: "Rate limited",
+};
+const short = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{12,}$/.test(v) ? v.slice(0, 7) : v);
+const SKIP = new Set(["event", "url", "at", "precedent"]);
+
+// JSON log lines become "Event · key value"; plain text loses the item's own URL.
+export function humanize(msg: string, url: string): string {
+  const line = msg.trim();
+  if (line.startsWith("{")) {
+    try {
+      const d = JSON.parse(line) as Record<string, unknown>;
+      const name = typeof d.event === "string" ? (EVENT[d.event] ?? d.event.toLowerCase().replaceAll("_", " ")) : "";
+      const rest = Object.entries(d)
+        .filter(([k, v]) => !SKIP.has(k) && v !== null && v !== "" && !(k === "exit_code" && v === 0))
+        .map(([k, v]) => `${k.replaceAll("_", " ")} ${typeof v === "object" ? JSON.stringify(v) : short(v)}`);
+      return [name, ...rest].filter(Boolean).join(" · ");
+    } catch {}
+  }
+  return line.split("\n")[0].split(url).join("").replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
 // Ledger milestones plus log lines that mention the item, newest first.
 export function reports(r: Card, logs: LogEntry[], key: (url: string) => string = (u) => u, limit = 50): Report[] {
   const out: Report[] = [];
@@ -64,6 +105,6 @@ export function reports(r: Card, logs: LogEntry[], key: (url: string) => string 
   }
   const id = key(r.url);
   for (const e of logs)
-    if (e.ts && e.links.some((u) => key(u) === id)) out.push({ ts: e.ts, text: e.msg.split("\n")[0].slice(0, 200), level: e.level });
+    if (e.ts && e.links.some((u) => key(u) === id)) out.push({ ts: e.ts, text: humanize(e.msg, r.url), level: e.level });
   return out.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, limit);
 }
