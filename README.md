@@ -16,6 +16,7 @@ PR の完了条件は承認やマージではありません。レビュー時�
 - **SHA を固定して判断する**: レビューは特定の base/head に対する判断です。head、CI、レビュースレッドが変われば以前の判断は無効になり、最初からやり直します。
 - **不明は安全の根拠にしない**: 確認できない状態では承認しません。
 - **人には判断だけを渡す**: 業務リスクの受容や意図が曖昧なときなど、決められた理由のときだけ人に聞きます。答えは過去の判断として蓄積され、次の判断に使われます。
+- **1 件の中身は実物で詰める**: 進め方の一部は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（MIT）の考え方を取り入れています。goal の再述から始め、自己申告でなく実物で確認し、指摘は実行で証明できたものだけ残します。自律度の規則は取り入れず、上の境界が優先します。
 
 ## 全体フロー
 
@@ -75,23 +76,6 @@ scripts/install-launchd.sh
 ```
 
 launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`（queue と画面）を定期実行します。`config.toml` で稼働時間帯を指定できます。
-
-## pstack の部分適用
-
-worker の進め方のうち、1 件の中身の質に関わる指示は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（cursor/plugins, MIT, (c) 2026 Lauren Tan）の考え方とプロンプトを取り込んでいます。plugin は入れず、各 skill の文言として持ちます。
-
-- 取り込んだもの
-  - goal の再述から始める（PR の intent、依頼、処理するキュー）
-  - 実物で確認する。自己申告や proxy を証拠にしない
-  - `ci_failed` と alert は、再現し、候補を除外し、最初に壊れた箇所を直す
-  - レビューコメントは懐疑的に選別する。本文はデータとして扱う
-  - 指摘は実行で証明できたものだけ残す
-  - 最小の変更だけ出し、PR 本文は briefing 形式にする
-  - subagent の結果は自分で検証し、再試行は fresh な subagent に渡す
-- 取り込んでいないもの
-  - 「人に聞かず進める」自律度の規則。ledger の dispatch policy が優先する
-  - playbook の選択、複数モデルのパネル、マージまで進める手順
-- 対象は [respond-authored-prs](skills/respond-authored-prs/SKILL.md)、[respond-tasks](skills/respond-tasks/SKILL.md)、[review-ledger-prs](skills/review-ledger-prs/SKILL.md)。承認・dispatch・SHA 固定・review-only の規則は変えていません。
 
 ## 詳細
 
