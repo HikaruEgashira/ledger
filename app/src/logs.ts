@@ -22,6 +22,8 @@ export const SOURCES: Record<string, string> = {
   "poller.error": "logs/review-poller/poller.error.log",
   sync: "logs/review-request-sync.log",
   "sync.error": "logs/review-request-sync.error.log",
+  direct: "logs/review-direct-sync.log",
+  "direct.error": "logs/review-direct-sync.error.log",
   serve: "logs/reviewctl-serve.log",
   "serve.error": "logs/reviewctl-serve.error.log",
   "retro.error": "logs/review-retro.error.log",

@@ -437,50 +437,60 @@ function syncDirectRequests(
   });
 }
 
+function syncDirect(): string[] {
+  // direct_requests = false: another reviewer (e.g. a remote ledger) owns this login's direct requests.
+  if (localConfig().direct_requests === false) {
+    printJson({ event: "SYNC_COMPLETE", direct_requests: "disabled", observed_at: timestamp(), source: "direct_review_requests" });
+    return [];
+  }
+  try {
+    const login = activeLogin();
+    const current = fetchCandidates(login, "review-requested", directRequest);
+    const dismissed = fetchCandidates(login, "reviewed-by", dismissedReview);
+    const [events, added, failures] = syncDirectRequests(current, dismissed, login);
+    for (const event of events) printJson({ ...event, source: "direct_review_requests" });
+    for (const failure of failures)
+      printJson({ event: "REQUEST_DEFERRED", error: failure, source: "direct_review_requests" });
+    printJson({
+      direct_request_count: current.length,
+      dismissed_review_count: dismissed.length,
+      ledger_added_count: added,
+      event: "SYNC_COMPLETE",
+      observed_at: timestamp(),
+      reviewer: login,
+      source: "direct_review_requests",
+      state: DEFAULT_LEDGER,
+    });
+    return failures;
+  } catch (e) {
+    if (!(e instanceof ReviewCtlError) && !(e instanceof ReviewRequestError)) throw e;
+    return [`direct requests: ${e.message}`];
+  }
+}
+
+function syncLedgerSafely(): string[] {
+  try {
+    syncLedger();
+    return [];
+  } catch (e) {
+    if (!(e instanceof ReviewCtlError) && !(e instanceof ReviewRequestError)) throw e;
+    return [`ledger: ${e.message}`];
+  }
+}
+
+function raiseErrors(errors: string[]): void {
+  if (errors.length) throw new ReviewRequestError(errors.join("; "));
+}
+
 type Args = { login?: string };
 
 const PROGRAM: Program<Args> = {
   prog: "review-requests",
   commands: {
-    sync: {
-      run: () => {
-        // Direct requests go first: the slow full-ledger refresh must never delay or block a new request.
-        const errors: string[] = [];
-        // direct_requests = false: another reviewer (e.g. a remote ledger) owns this login's direct requests.
-        if (localConfig().direct_requests === false)
-          printJson({ event: "SYNC_COMPLETE", direct_requests: "disabled", observed_at: timestamp(), source: "direct_review_requests" });
-        else try {
-          const login = activeLogin();
-          const current = fetchCandidates(login, "review-requested", directRequest);
-          const dismissed = fetchCandidates(login, "reviewed-by", dismissedReview);
-          const [events, added, failures] = syncDirectRequests(current, dismissed, login);
-          for (const event of events) printJson({ ...event, source: "direct_review_requests" });
-          for (const failure of failures)
-            printJson({ event: "REQUEST_DEFERRED", error: failure, source: "direct_review_requests" });
-          printJson({
-            direct_request_count: current.length,
-            dismissed_review_count: dismissed.length,
-            ledger_added_count: added,
-            event: "SYNC_COMPLETE",
-            observed_at: timestamp(),
-            reviewer: login,
-            source: "direct_review_requests",
-            state: DEFAULT_LEDGER,
-          });
-          errors.push(...failures);
-        } catch (e) {
-          if (!(e instanceof ReviewCtlError) && !(e instanceof ReviewRequestError)) throw e;
-          errors.push(`direct requests: ${e.message}`);
-        }
-        try {
-          syncLedger();
-        } catch (e) {
-          if (!(e instanceof ReviewCtlError) && !(e instanceof ReviewRequestError)) throw e;
-          errors.push(`ledger: ${e.message}`);
-        }
-        if (errors.length) throw new ReviewRequestError(errors.join("; "));
-      },
-    },
+    // Direct requests run as their own frequent job so the slow full-ledger refresh never delays a new request.
+    "sync-direct": { run: () => raiseErrors(syncDirect()) },
+    "sync-ledger": { run: () => raiseErrors(syncLedgerSafely()) },
+    sync: { run: () => raiseErrors([...syncDirect(), ...syncLedgerSafely()]) },
     // Same individual-only filter as mine (team requests excluded), for another login; read-only.
     direct: {
       positionals: [{ name: "login" }],
