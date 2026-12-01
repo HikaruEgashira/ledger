@@ -334,7 +334,7 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
     .sort((a, b) => Number(a.held) - Number(b.held) || a.asked_at.localeCompare(b.asked_at));
 }
 
-/** Record an answer; any choice but HOLD releases the head so the queue picks it up again. */
+/** Record an answer; HOLD parks the head, any other choice releases it so the queue picks it up again. */
 export function decide(path: string, url: string, head: string, choice: string, custom = false, by: "human" | "auto" = "human"): Decision {
   const d = readDispatched(path);
   const q = d[url];
@@ -347,10 +347,10 @@ export function decide(path: string, url: string, head: string, choice: string, 
   dec[url] = a;
   writeJson(decisionPath(path), dec);
   store.appendText(historyPath(path), JSON.stringify({ ...a, url, options: allowed }) + "\n");
-  if (choice !== HOLD) {
-    delete d[url];
-    writeJson(dispatchPath(path), d);
-  }
+  delete d[url];
+  writeJson(dispatchPath(path), d);
+  // Hold means "wait on others at this head": park it so it leaves the decide tab and comes back on a push or review.
+  if (choice === HOLD) park(path, url, `Hold: ${q.reason}`);
   return a;
 }
 
