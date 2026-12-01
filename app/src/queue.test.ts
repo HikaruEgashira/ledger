@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -81,6 +81,10 @@ describe("queue targets", () => {
     expect(targets([row({ status: "queued", intake: {} })]).length).toBe(0);
     expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })]).length).toBe(0);
     expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })])[0].scope).toBe("direct");
+    const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
+    expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
+    expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(false);
+    expect(ex("https://github.com/example-org/app/pull/1", "s")).toBe(false);
     expect(targets([row({ status: "queued", evidence_sha256: "e" })])[0].evidence).toBe("e");
   });
 });
