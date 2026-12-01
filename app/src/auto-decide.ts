@@ -8,6 +8,7 @@ import {
   AUTHORED_LEDGER,
   CLOSE,
   HOLD,
+  RETRY,
   decide,
   pendingDecisions,
   readAuthored,
@@ -45,6 +46,8 @@ export interface Example {
   question: string;
   choice: string;
   options: string[];
+  /** "pr" for own PRs, "task:<source>" for work-tool tasks; a precedent only transfers within the same kind. */
+  kind?: string;
 }
 /** Human answers only (auto answers would reinforce themselves); legacy decisions.json seeds the log. */
 export function examples(ledger = AUTHORED_LEDGER): { examples: Example[]; last: string | null } {
@@ -56,11 +59,11 @@ export function examples(ledger = AUTHORED_LEDGER): { examples: Example[]; last:
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
-    .map((h: any) => ({ ...h, url: h.id }));
+    .map((h: any) => ({ ...h, url: h.id, kind: `task:${String(h.id).split(":")[0]}` }));
   for (const h of [...readHistory(ledger), ...legacy, ...tasks]) {
     if (h.by === "auto" || h.choice === HOLD || seen.has(h.url + h.at)) continue;
     seen.add(h.url + h.at);
-    out.push({ question: h.question, choice: h.choice, options: h.options, at: h.at });
+    out.push({ question: h.question, choice: h.choice, options: h.options ?? [], kind: (h as { kind?: string }).kind ?? "pr", at: h.at });
   }
   out.sort((a, b) => a.at.localeCompare(b.at));
   return { examples: out.map(({ at: _, ...e }) => e), last: out.at(-1)?.at ?? null };
@@ -88,7 +91,7 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
   return [
     "You auto-answer questions an agent asked about the user's own pull requests and work-tool tasks, using only the user's past answers as precedent.",
     "Answer a pending question ONLY when a past question is clearly the same kind of situation and the past choice transfers unambiguously.",
-    "The answer must be copied verbatim from that pending question's options, and must be the very same text the past answer chose. When unsure, omit the question.",
+    "The answer must be copied verbatim from that pending question's options, and must be the very same text the past answer chose. A precedent only counts when it offered exactly the same options for the same kind of item; a merely similar topic is not precedent. When unsure, omit the question.",
     "Never answer with an option that posts, replies, comments, sends, creates a PR, pushes, merges, deletes, approves, re-authenticates, or runs outside the sandbox; those always stay with the human.",
     `Never answer "${HOLD}".`,
     `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is irreversible or speaks for the user on money, people or commitments.`,
@@ -99,7 +102,7 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
     memory || "(empty)",
     "",
     "PAST ANSWERS:",
-    JSON.stringify(ex.map((e, i) => ({ i, question: e.question, choice: e.choice }))),
+    JSON.stringify(ex.map((e, i) => ({ i, kind: e.kind, question: e.question, options: e.options, choice: e.choice }))),
     "",
     "PENDING QUESTIONS:",
     JSON.stringify(pending.map((p) => ({ url: p.url, repository: p.repository, title: p.title, question: p.question, options: p.options }))),
@@ -129,6 +132,18 @@ export function parseReply(text: string): { answers: unknown; memory: string[] |
   }
 }
 /** Keep only answers to still-pending questions with a listed option and a real precedent. */
+const FIXED = new Set([RETRY, HOLD, CLOSE]);
+const own = (options: string[]) => [...new Set(options.filter((o) => !FIXED.has(o)))].sort();
+export const kindOf = (p: PendingDecision) => (p.url.startsWith(TASK_REF) ? `task:${p.url.slice(TASK_REF.length).split(":")[0]}` : "pr");
+/**
+ * The same situation, checked structurally rather than by wording: the same kind of item, offering exactly the
+ * same worker-written options, answered with the same option. A different question template is a different situation.
+ */
+export function sameSituation(p: PendingDecision, ex: Example | undefined, choice: string): boolean {
+  if (!ex || ex.choice !== choice || ex.kind !== kindOf(p)) return false;
+  const [a, b] = [own(p.options), own(ex.options)];
+  return a.length > 0 && a.length === b.length && a.every((o, i) => o === b[i]);
+}
 export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Example[]): AutoAnswer[] {
   if (!Array.isArray(raw)) return [];
   const byUrl = new Map(pending.map((p) => [p.url, p]));
@@ -142,7 +157,7 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
       a.choice !== HOLD &&
       p.options.includes(a.choice) &&
       !riskyChoice(a.choice) &&
-      (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && ex[a.precedent]?.choice === a.choice);
+      (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && sameSituation(p, ex[a.precedent], a.choice));
     if (ok) done.add(p!.url);
     return ok;
   });
