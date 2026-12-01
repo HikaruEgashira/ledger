@@ -38,6 +38,13 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
   - ledger: `respond-tasks/references/human-decisions.md`（全 respond worker 共通）と `review-ledger-prs` の手順 3。読む・実行する・小さな probe で決まる分岐は dispatch しない。推奨を採用して進める既存の規則に加える
   - 境界: 不可逆な操作（force-push、データ削除、deploy、第三者への本人名義の発言）、policy 上の判断、intent を超える scope、`for` 付き task の本人名義の操作、review-only は変えない
 
+- 文章の規則
+  - pstack: `unslop`、`technical-writing`
+  - ledger: user 側の `communication` skill に「文章の規則（Slack 以外の文章全般）」の節として日本語向けに翻案して追加した。3 skill の返信、note、PR 本文、コミットメッセージ、レビュー文面から参照する
+  - 境界: Slack 投稿の文体と下書き運用は `communication` の既存の規則が優先する。worker の自動返信には下書き運用を適用しない
+  - 外した部分: 英語固有の規則（冠詞、"-ing"、em dash、sentence case の見出し）
+  - 注意: `communication` は ledger の repo の外（`~/.claude-code/skills/communication`）にある。無い環境では参照が空振りする
+
 ## 取り入れなかったもの
 
 - 外部操作（チーム chat、チケット更新）を聞かずに進める規則。ledger では各 connector の `SOURCE.md` が返信先と下書きに留める範囲を決める
@@ -46,7 +53,6 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
 - 22 の playbook から選ぶ入口、`/setup-pstack` による役割ごとのモデル設定、複数モデルのレビューパネル、`arena`、`swarm`
 - マージまで進める playbook（shipping、autopilot）。マージは ledger では完了状態にならず、delivery lifecycle で扱う
 - `correct`（繰り返すミスを型・lint・CI に昇格する）、`show-me-your-work`、検証 skill の生成
-- 文章の規則（`unslop`、`technical-writing`）。Slack は `communication` skill が優先する
 
 ## 未確認
 

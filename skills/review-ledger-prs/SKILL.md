@@ -126,7 +126,7 @@ execution already passed. Do not repeat review history merely to show work.
 
 ## Author-facing review messages
 
-Write every author-facing review message and change request in clear Japanese.
+Write every author-facing review message and change request in clear Japanese, per the "文章の規則" section of the `communication` skill.
 Focus only on the concrete action the author needs to take, or—when approving—the
 specific evidence that supports LGTM.
 
