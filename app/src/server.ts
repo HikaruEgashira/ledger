@@ -58,6 +58,19 @@ async function mergeTick(): Promise<void> {
     console.error(`error: merge-approved: ${(e as Error).message}`);
   }
 }
+// Approves environment deployment reviews (deployment_environments) on runs for the head this ledger approved.
+async function deploymentTick(): Promise<void> {
+  const app = localConfig().deployment_app ?? AUTO_MERGE_APP;
+  if (typeof app !== "string" || !app) return;
+  try {
+    await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "approve-deployments"], {
+      env: { ...process.env, GHTKN_APP: app },
+      stdio: ["ignore", "inherit", "inherit"],
+    }).exited;
+  } catch (e) {
+    console.error(`error: approve-deployments: ${(e as Error).message}`);
+  }
+}
 // Advances merged rows: completes not_applicable deliveries and records GitHub Actions releases.
 async function deliveryTick(): Promise<void> {
   try {
@@ -141,6 +154,7 @@ async function loop() {
   for (;;) {
     await monitorTick();
     await mergeTick();
+    await deploymentTick();
     await deliveryTick();
     try {
       for (const u of nudgeTick(readLedger(args.ledger))) console.log(`nudged\t${u}`);

@@ -6,6 +6,7 @@ import {
   ReviewCtlError,
 } from "../lib/util.ts";
 import { commandAutoReview } from "./auto.ts";
+import { commandApproveDeployments } from "./deployments.ts";
 import { commandMergeApproved } from "./merge.ts";
 import * as c from "./commands.ts";
 import { ALL_STATUSES, DEFAULT_LEDGER } from "./core.ts";
@@ -72,6 +73,7 @@ export const PROGRAM: Program<c.Args> = {
     },
     "auto-review": { options: { execute: { kind: "flag" } }, run: commandAutoReview },
     "merge-approved": { run: commandMergeApproved },
+    "approve-deployments": { run: commandApproveDeployments },
     monitor: { options: { once: { kind: "flag", required: true } }, run: c.commandMonitor },
   },
 };
