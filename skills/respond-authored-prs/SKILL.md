@@ -11,7 +11,7 @@ any other PR outside its stack (see Stacks), and do not use the review ledger (`
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
-Open the plan with the goal: restate the PR's intent and the smallest change that moves the ball.
+The first task's description starts with `目標:` and restates the PR's intent and the smallest change that moves the ball. Create no task before it.
 
 ## Done condition
 
