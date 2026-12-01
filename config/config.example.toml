@@ -28,6 +28,8 @@ notify_slack_user = "U00000000"
 
 # Alert channels per connector (channel IDs): every alert posted there becomes a review task to investigate and fix.
 # task_slack_alert_channels = ["C00000000"]
+# Channels never taken in, whatever search finds them (test channels and the like).
+# task_slack_exclude_scopes = ["C00000000"]
 # Run launchd jobs only in this hour window (start inclusive, end exclusive); omit to run always.
 # active_hours_start = 9
 # active_hours_end = 18

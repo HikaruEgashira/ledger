@@ -311,6 +311,12 @@ function sourceList(name: string, key: string): string[] {
   return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && !!k.trim()) : [];
 }
 const sourceKeywords = (name: string) => sourceList(name, "keywords");
+/** Scopes never taken in (the id's middle part, e.g. a Slack test channel), whichever search found them. */
+const sourceExcluded = (name: string) => new Set(sourceList(name, "exclude_scopes"));
+export const excludedScope = (id: string, excluded: (source: string) => Set<string> = sourceExcluded): boolean => {
+  const [source, scope] = id.split(":");
+  return !!source && !!scope && excluded(source).has(scope);
+};
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
 
@@ -408,7 +414,7 @@ if (import.meta.main) {
     const lines = (await Bun.stdin.text()).split("\n").filter((l) => l.trim());
     // `via` comes only from the run that spawned this upsert; whatever the model wrote is dropped.
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
-    const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })); // all-or-nothing
+    const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)); // all-or-nothing
     const { rows, changed } = merge(readTasks(path), incoming, now);
     writeTasks(path, rows);
     for (const c of changed) console.log(`changed\t${c}`);
