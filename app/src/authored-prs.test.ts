@@ -193,3 +193,22 @@ test("toRow: suppressed head ignores failing checks, a new head re-arms", () => 
   expect(toRow(live, "", { u: "a" }).reason).not.toBe("ci_failed");
   expect(toRow({ ...live, headRefOid: "b" }, "", { u: "a" }).reason).toBe("ci_failed");
 });
+
+import { activityKey, park, readParked } from "./authored-prs.ts";
+test("park holds the head without a question until a push or new reviewer activity", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "park-"));
+  const ledger = pj(dir, "authored_prs.jsonl");
+  md(pj(dir, "logs"));
+  const row = arow({ url: "u", head_sha: "h", reason: "ci_failed" });
+  wf(ledger, JSON.stringify(row) + "\n");
+  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "q", at: "t" } }));
+  expect(() => park(ledger, "u", " ")).toThrow("--note");
+  expect(park(ledger, "u", "承認待ち").activity).toBe(activityKey(row));
+  const p = readParked(ledger);
+  expect(readDispatched(ledger).u).toBeUndefined();
+  expect(authoredTargets([row], {}, {}, p)).toHaveLength(0);
+  expect(responded(row, {}, p)).toBe(true);
+  expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual([]);
+  expect(authoredTargets([{ ...row, head_sha: "h2" }], {}, {}, p)).toHaveLength(1);
+  expect(authoredTargets([{ ...row, responded_reviewers: ["r"] }], {}, {}, p)).toHaveLength(1);
+});

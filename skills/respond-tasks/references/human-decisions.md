@@ -6,11 +6,13 @@ Shared by every respond worker (work-tool tasks and own PRs). `<ctl>` is the ite
 
 Read `logs/decision-memory.md` (the human's past answers, generalized). If a rule there decides the question, act on it as if the human had answered and name the rule in your note or comment; dispatch only when no rule applies.
 
+When you would recommend one option, do not dispatch: carry it out and name it in your note or comment as `推奨を採用: <option> (<one-line reason>)`. The exceptions still go to the human: an irreversible action, or speaking for the user on commitment, money, people or policy. Dispatch those with the recommended option first and `（推奨）` appended to it.
+
 ## Dispatch
 
 Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy, scope beyond the stated intent), an irreversible action, data whose security level forbids the destination, access you do not have, or you are unsure what is asked.
 
-Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
+Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
 
 ```sh
 <ctl> dispatch <ref> --reason "<question>" --option "<A>" --option "<B>"
@@ -20,7 +22,7 @@ Phrase it as a closed question in Japanese the human answers with one click on t
 
 ## Carrying out an answer
 
-An answer to your earlier question (the task's `answer`, or `bun app/src/authored-prs.ts decision <URL>` for the current head) is the instruction for this run: carry out its `choice` (it may be free text instead of one of your options) and do not dispatch the same question again. If it cannot be carried out, dispatch a new question naming the blocker. `Retry` means retry with a fresh look; dispatch again only for a new question.
+An answer to your earlier question (the task's `answer`, or `bun app/src/authored-prs.ts decision <URL>` for the current head) is the instruction for this run: carry out its `choice` (it may be free text instead of one of your options) and do not dispatch the same question again. When the answer is to wait (for an approval, a reviewer, a base fix, red CI), the waiting is the carried-out answer: for own PRs run `park <ref> --note "<answer>"` (when CI red is accepted: `suppress-ci`, then `check`, and park only if still `still-mine`), never dispatch again asking how to stop the queue. Dispatch a new question only when the answer cannot be carried out and you cannot recommend a way around the blocker. `Retry` means retry with a fresh look; dispatch again only for a new question.
 
 ## Report back to the decide thread
 
