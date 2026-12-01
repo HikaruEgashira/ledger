@@ -186,3 +186,10 @@ test("a dispatch never parks a conflicting PR", () => {
   expect(isDispatched(row, d)).toBe(false);
   expect(isDispatched({ ...row, reason: "ci_failed" }, d)).toBe(true);
 });
+
+test("toRow: suppressed head ignores failing checks, a new head re-arms", () => {
+  const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } };
+  expect(toRow(live, "").reason).toBe("ci_failed");
+  expect(toRow(live, "", { u: "a" }).reason).not.toBe("ci_failed");
+  expect(toRow({ ...live, headRefOid: "b" }, "", { u: "a" }).reason).toBe("ci_failed");
+});

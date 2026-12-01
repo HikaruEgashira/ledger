@@ -107,10 +107,22 @@ export function classify(n: { isDraft: boolean; mergeable: string; mergeStateSta
   return "blocked";
 }
 
-export function toRow(n: any, now: string): AuthoredRow {
+// Heads whose failing checks the human accepted as unfixable from the PR; a new push re-arms ci_failed.
+const ciSuppressPath = (ledger: string) => join(dirname(ledger), "logs", "authored-ci-suppressed.json");
+export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string> {
+  try {
+    return store.readJson(ciSuppressPath(path), {});
+  } catch {
+    return {};
+  }
+}
+const FAILED = new Set(["FAILURE", "ERROR"]);
+
+export function toRow(n: any, now: string, suppressed: Record<string, string> = {}): AuthoredRow {
   const checks = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
   const rv = reviewers(n);
-  const reason = classify({ ...n, checks }, rv);
+  const ignoreCi = suppressed[n.url] === n.headRefOid && FAILED.has(checks ?? "");
+  const reason = classify({ ...n, checks: ignoreCi ? null : checks }, rv);
   return {
     url: n.url,
     repository: n.repository.nameWithOwner,
@@ -179,7 +191,8 @@ export function writeAuthored(path: string, rows: AuthoredRow[]): void {
 
 function sync(path: string): AuthoredRow[] {
   const now = new Date().toISOString();
-  const rows = fetchAll().map((n) => toRow(n, now)).sort((a, b) => a.url.localeCompare(b.url));
+  const sup = readCiSuppressed(path);
+  const rows = fetchAll().map((n) => toRow(n, now, sup)).sort((a, b) => a.url.localeCompare(b.url));
   if (!rows.length) {
     let res: any;
     try {
@@ -336,12 +349,22 @@ function check(path: string, url: string, strict = true): number {
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(live, new Date().toISOString());
+  const row = toRow(live, new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path)) : row.status !== "mine_changes_requested");
   console.log(`${ok ? "done" : "still-mine"}\t${url}\t${row.status}\t${row.reason}`);
   return ok ? 0 : 1;
+}
+
+function suppressCi(path: string, url: string): void {
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (!row) throw new Error(`not in authored list: ${url}`);
+  if (!FAILED.has(row.checks ?? "")) throw new Error(`checks are not failing: ${row.checks}`);
+  const s = readCiSuppressed(path);
+  s[url] = row.head_sha;
+  writeJson(ciSuppressPath(path), s);
+  console.log(`ci-suppressed\t${url}\t${row.head_sha}`);
 }
 
 function dispatch(path: string, url: string, reason: string, options: string[]): void {
@@ -597,12 +620,13 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision"].includes(cmd) || (["check", "precheck", "dispatch", "decision"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL|suppress-ci URL}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
+  if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1]), 0));
   if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], values.reason!, values.option ?? []), 0));
   if (cmd === "decision") {
     const a = readDecisions(values.ledger!)[positionals[1]];
