@@ -16,7 +16,7 @@ test("watch fires QUIET_MS after the latest unhandled human answer", () => {
 const pend = (url: string, options: string[]) => ({ url, repository: "o/r", pr_number: 1, title: "t", reason: "conflict" as any, head: "h", question: "q", options, asked_at: "a", held: false });
 test("parseAnswers keeps only listed, non-hold options with a precedent, once per PR", () => {
   const p = [pend("u", ["A", HOLD]), pend("v", ["B"])];
-  const ex = [{ question: "q", choice: "A", options: [] }];
+  const ex = [{ question: "q", choice: "A", options: ["A", HOLD], kind: "pr" }];
   const out = parseAnswers(JSON.parse('[{"url":"u","choice":"A","precedent":0},{"url":"u","choice":"A","precedent":0},{"url":"v","choice":"Z","precedent":0},{"url":"v","choice":"B","precedent":5},{"url":"w","choice":"A","precedent":0}]'), p, ex);
   expect(out).toEqual([{ url: "u", choice: "A", precedent: 0 }]);
   expect(parseAnswers([{ url: "u", choice: HOLD, precedent: 0 }], p, ex)).toEqual([]);
@@ -31,9 +31,9 @@ test("run answers by precedent, logs it as auto, and learns only from human answ
   mkdirSync(join(dir, "logs"));
   const row = (url: string) => JSON.stringify({ url, repository: "o/r", pr_number: 1, title: "t", status: "mine_changes_requested", reason: "conflict", head_sha: "h", pending_reviewers: [], responded_reviewers: [] });
   writeFileSync(ledger, [row("u"), row("v")].join("\n") + "\n");
-  writeFileSync(join(dir, "logs", "authored-decisions.json"), JSON.stringify({ old: { head: "x", question: "empty diff, close?", choice: CLOSE, at: "2026-01-01T00:00:00Z" } }));
+  writeFileSync(join(dir, "logs", "authored-decisions.jsonl"), JSON.stringify({ url: "old", head: "x", question: "empty diff, close?", choice: CLOSE, options: ["手元で対応する", "Retry", CLOSE, HOLD], at: "2026-01-01T00:00:00Z", by: "human" }) + "\n");
   const at = "2026-01-02T00:00:00Z";
-  writeFileSync(join(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "empty diff again", at }, v: { head: "h", reason: "unrelated", at } }));
+  writeFileSync(join(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "empty diff again", at, options: ["手元で対応する"] }, v: { head: "h", reason: "unrelated", at } }));
   const closed: string[] = [];
   const out = run(ledger, () => JSON.stringify({ answers: [{ url: "u", choice: CLOSE, precedent: 0 }], memory: ["差分が空のPRはcloseする"] }), (u) => closed.push(u));
   expect(readMemory(ledger)).toContain("- 差分が空のPRはcloseする");
@@ -84,7 +84,7 @@ test("riskyChoice keeps outward, sandbox-escaping and irreversible options with 
 
 test("a precedent transfers only as the same answer, and never to a risky option", () => {
   const p = [pend("u", ["gcloud をサンドボックス外で実行して調査する", "人が調査する"]), pend("v", ["不要", "伝えた"]), pend("w", ["不要", "伝えた"])];
-  const ex = [{ question: "サンドボックス外で実行してよいか", choice: "サンドボックス外で実行してよい", options: [] }, { question: "kaworu 宛: リマインド", choice: "不要", options: [] }, { question: "視聴依頼", choice: "見た", options: [] }];
+  const ex = [{ question: "サンドボックス外で実行してよいか", choice: "サンドボックス外で実行してよい", options: [] }, { question: "kaworu 宛: リマインド", choice: "不要", options: ["不要", "伝えた"], kind: "pr" }, { question: "視聴依頼", choice: "見た", options: [] }];
   const raw = [
     { url: "u", choice: "gcloud をサンドボックス外で実行して調査する", precedent: 0 },
     { url: "v", choice: "不要", precedent: 1 },
@@ -92,4 +92,22 @@ test("a precedent transfers only as the same answer, and never to a risky option
   ];
   expect(parseAnswers(raw, p, ex).map((a) => a.url)).toEqual(["v"]);
   expect(parseAnswers([{ url: "u", choice: "gcloud をサンドボックス外で実行して調査する（推奨）", precedent: RECOMMENDED }], [pend("u", ["gcloud をサンドボックス外で実行して調査する（推奨）"])], [])).toEqual([]);
+});
+
+import { sameSituation } from "./auto-decide.ts";
+test("a precedent transfers only from the same situation: same kind, same options, same choice", () => {
+  const task = (id: string, options: string[]) => ({ ...pend(TASK_REF + id, options), question: "q" });
+  const kaworu = { question: "kaworu 宛: 仮計上リマインド", choice: "不要", options: ["伝えた", "不要", "Retry", "Hold"], kind: "task:slack" };
+  // Same template (watched-person FYI) in the same source: transfers.
+  expect(sameSituation(task("slack:C1:1", ["伝えた", "不要", "Retry", "Hold"]), kaworu, "不要")).toBe(true);
+  // Same harmless answer, but a different question template (expense reminder vs peer reviewer pick): not precedent.
+  expect(sameSituation(task("slack:D1:2", ["対応した", "不要", "Retry", "Hold"]), { question: "ピアレビュアー選出", choice: "不要", options: ["選んだ", "不要"], kind: "task:slack" }, "不要")).toBe(false);
+  // Same options, different source or an own PR: not precedent.
+  expect(sameSituation(task("jira:X-1", ["伝えた", "不要"]), kaworu, "不要")).toBe(false);
+  expect(sameSituation(pend("https://github.com/o/r/pull/1", ["伝えた", "不要"]), kaworu, "不要")).toBe(false);
+  // Legacy answers without options, and questions with only the fixed options, never transfer.
+  expect(sameSituation(pend("u", [CLOSE]), { question: "q", choice: CLOSE, options: [], kind: "pr" }, CLOSE)).toBe(false);
+  expect(sameSituation(pend("u", ["Retry", CLOSE, HOLD]), { question: "q", choice: CLOSE, options: ["Retry", CLOSE, HOLD], kind: "pr" }, CLOSE)).toBe(false);
+  // Different answer than the precedent chose: not precedent.
+  expect(sameSituation(task("slack:C1:1", ["伝えた", "不要"]), kaworu, "伝えた")).toBe(false);
 });
