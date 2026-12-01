@@ -172,3 +172,23 @@ it("sourcePeople maps each person to their handle in that tool only", () => {
   expect(sourcePeople("slack", people)).toEqual([{ name: "a", id: "a-s" }]);
   expect(sourcePeople("jira", people)).toEqual([]);
 });
+
+describe("watched person's task", () => {
+  const { checkWatchedOptions, decideTask, readTasks, writeTasks, WATCHED_OPTIONS, LEAVE, TAKE_OVER } = require("./tasks.ts");
+  it("only asks whether to take it over", () => {
+    expect(() => checkWatchedOptions({ for: "p" }, ["伝えた（推奨）", "不要"])).toThrow();
+    expect(() => checkWatchedOptions({ for: "p" }, WATCHED_OPTIONS)).not.toThrow();
+    expect(() => checkWatchedOptions({}, ["伝えた（推奨）", "不要"])).not.toThrow();
+  });
+  it("leaving it moves the ball to them; taking it over keeps the answer for the worker", () => {
+    const { mkdtempSync } = require("node:fs");
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const row = (id: string) => ({ id, source: "slack", axis: "review", url: `https://x.slack.com/archives/C1/p${id}`, title: "t", counterpart: "", activity: "2026-12-01T00:00:00Z", ball: "human", for: "p", question: "p 宛: 巻き取るか", options: WATCHED_OPTIONS, synced_at: "" });
+    writeTasks(ledger, [row("1"), row("2")]);
+    decideTask(ledger, "1", LEAVE);
+    decideTask(ledger, "2", TAKE_OVER);
+    const [a, b] = readTasks(ledger);
+    expect([a.ball, a.question, Boolean(a.follow_up_at)]).toEqual(["theirs", undefined, true]);
+    expect([b.ball, b.answer.choice]).toEqual(["human", TAKE_OVER]);
+  });
+});
