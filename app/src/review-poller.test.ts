@@ -72,6 +72,10 @@ describe("loadScopes", () => {
     const s = loadScopes({ ...c, exclude_reviewers: ["bot"] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
+  it("review_approved narrows bot authors to PRs one approval already passes", () => {
+    const s = loadScopes({ scopes: [{ name: "a", authors: ["app/devin-ai-integration"], review_approved: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    expect(qualifier(s[0], ORG)).toBe(`org:${ORG} author:app/devin-ai-integration review:approved`);
+  });
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
