@@ -85,6 +85,9 @@ describe("queue targets", () => {
     expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(false);
     expect(ex("https://github.com/example-org/app/pull/1", "s")).toBe(false);
+    const aged = scopeExcluder([{ name: "s", max_age_days: 30 }], Date.parse("2026-12-01T00:00:00Z"));
+    expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-10-01T00:00:00Z")).toBe(true);
+    expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-11-20T00:00:00Z")).toBe(false);
     expect(targets([row({ status: "queued", evidence_sha256: "e" })])[0].evidence).toBe("e");
   });
 });
