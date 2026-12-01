@@ -93,13 +93,18 @@ const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
 /** Rows a worker should process now: scoped or directly requested, queued or awaiting post-approval verification. */
 // A scope's exclude_repo_patterns also holds for rows already in the ledger, not only for new search hits.
 // Re-applies scope filters every tick so narrowing a scope also drops PRs already listed under it.
-export function scopeExcluder(scopes: { name: string; exclude_repo_patterns?: string[]; max_age_days?: number }[] = localConfig().scopes ?? [], now = Date.now()): (url: string, scope: string, updatedAt?: string) => boolean {
-  const by = new Map(scopes.map((s) => [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days }]));
+export function scopeExcluder(scopes: { name: string; repo?: string; repos?: string[]; exclude_repo_patterns?: string[]; max_age_days?: number }[] = localConfig().scopes ?? [], now = Date.now()): (url: string, scope: string, updatedAt?: string) => boolean {
+  const by = new Map(scopes.map((s) => {
+    const allowed = [s.repo, ...(s.repos ?? [])].filter(Boolean).map((r) => r!.toLowerCase());
+    return [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days, allowed }];
+  }));
   return (url, scope, updatedAt) => {
     const s = by.get(scope);
     // A scope removed from config stops its rows too; direct requests have no scope entry.
     if (!s) return scope !== DIRECT && by.size > 0;
     if (s.repo(url)) return true;
+    // Narrowing repo/repos also drops rows queued under the wider list.
+    if (s.allowed.length && !s.allowed.includes(url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "").toLowerCase())) return true;
     return !!(s.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000);
   };
 }
