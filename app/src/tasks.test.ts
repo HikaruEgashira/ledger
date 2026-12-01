@@ -221,4 +221,11 @@ describe("excluded scopes", () => {
     expect(excludedScope("slack:COTHER:1.2", ex)).toBe(false);
     expect(excludedScope("jira:CTEST-1", ex)).toBe(false);
   });
+  it("treats a trailing * as a prefix", () => {
+    const ex = (s: string) => new Set(s === "slack" ? ["D*"] : s === "jira" ? ["SECSENS-*"] : []);
+    expect(excludedScope("slack:D097R0CF90A:1.2", ex)).toBe(true);
+    expect(excludedScope("slack:C01DZ41BKUM:1.2", ex)).toBe(false);
+    expect(excludedScope("jira:SECSENS-14272", ex)).toBe(true);
+    expect(excludedScope("jira:SECURITY-950", ex)).toBe(false);
+  });
 });
