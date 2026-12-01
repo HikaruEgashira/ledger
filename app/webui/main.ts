@@ -108,11 +108,34 @@ function showLogsFor(link: string) {
 let side: string | null = null;
 function openSide(url: string | null) {
   side = url;
+  if (url) void loadSummary(url);
   render();
+}
+// Agentic summary written by the worker itself right after its session ended (session_summary).
+const summaries = new Map<string, { at: string; text: string } | null>();
+async function loadSummary(url: string) {
+  try {
+    const res = await fetch(`/api/summary?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    summaries.set(url, await res.json());
+    if (side === url) render();
+  } catch {}
+}
+// Decide items are not always on the board: fall back to what the pending decision knows.
+function sideCard(url: string): Card | undefined {
+  const c = last.find((r) => r.url === url);
+  if (c) return c;
+  const p = pending.find((x) => x.url === url);
+  if (!p) return undefined;
+  return {
+    url: p.url, repository: p.repository, pr_number: p.pr_number, status: p.reason, priority: null, title: p.title,
+    author: null, action: null, last_error: null, updated_at: null, added_at: null, approved_at: null,
+    changes_requested_at: null, merged_at: null, completed_at: null,
+  };
 }
 function renderSide() {
   const root = document.getElementById("side")!;
-  const r = side ? last.find((c) => c.url === side) : undefined;
+  const r = side ? sideCard(side) : undefined;
   document.body.classList.toggle("side", !!r);
   if (!r) return root.replaceChildren();
   const p = plan(r);
@@ -142,7 +165,9 @@ function renderSide() {
   }
   const more = el("button", "side-more", "ログで開く");
   more.onclick = () => showLogsFor(r.url);
-  root.replaceChildren(head, sub, prog, bar, steps, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+  const sum = summaries.get(r.url);
+  const summary = sum ? [el("h3", null, `サマリ · ${fmtJst(sum.at).slice(5, 16)}`), el("div", "side-summary", sum.text)] : [];
+  root.replaceChildren(head, sub, prog, bar, steps, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
@@ -456,6 +481,10 @@ function renderDecide() {
       const busy = sending.has(key);
       const card = el("div", (p.held ? "q held" : "q") + (busy ? " busy" : ""));
       card.setAttribute("aria-busy", String(busy));
+      if (p.url === side) card.classList.add("selected");
+      card.onclick = (e) => {
+        if (!(e.target as HTMLElement).closest("button, input, a")) openSide(p.url);
+      };
       const meta = el("div", "meta");
       const a = el("a", null, p.pr_number ? `${p.repository.split("/").at(-1)}#${p.pr_number}` : p.repository) as HTMLAnchorElement;
       a.href = p.url;
@@ -593,6 +622,7 @@ events.addEventListener("sync", (e) => {
   tickSync();
 });
 events.onmessage = () => {
+  if (side) void loadSummary(side);
   void refresh();
   void refreshLogs();
   void refreshDecisions();
