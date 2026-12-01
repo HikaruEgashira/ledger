@@ -26,6 +26,6 @@ Skip my DM with myself, and relays of items another inbox owns (GitHub PR events
 ## Act
 
 - Reply in the thread, never in the channel root. No apology or agreement openers.
-- Private conversations are draft-only: in a private channel, DM or group DM, never call `slack_send_message`; write the reply with `slack_send_message_draft` in the same thread, then `tasks.ts dispatch <ID> --reason "下書き済み: 確認して送信してください" --option "送信した"`. Public channels may be posted directly.
+- Private conversations are draft-only: in a private channel, DM or group DM, never call `slack_send_message`; write the reply with `slack_send_message_draft` in the same thread, then `tasks.ts record <ID> --ball theirs --follow-up <next business day 10:00 JST> --note "下書き済み: <thread link>"`. The draft is visible in Slack's drafts; it is not a question. Public channels may be posted directly.
 - My reactions (✅, :done:, :ok: and the like) count as replies.
 - Links in messages use `<url|label>` with short labels.

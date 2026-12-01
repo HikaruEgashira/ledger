@@ -67,3 +67,29 @@ test("run answers a recommended task question with no precedent at all", () => {
   expect(readTasks(join(dir, "tasks.jsonl"))[0]!.answer).toMatchObject({ choice: "Aと返す（推奨）", by: "auto" });
   expect(recommendedKey(ledger)).toBe("");
 });
+
+import { riskyChoice } from "./auto-decide.ts";
+test("riskyChoice keeps outward, sandbox-escaping and irreversible options with the human", () => {
+  for (const c of [
+    "gcloud をサンドボックス外で実行してキーを調査し、結果をチケットにコメントする",
+    "SKILL.md に PR 作成禁止を追記するPRを作る（サンドボックス外で実行）",
+    "再認証して台帳に取り込む",
+    "心当たりなしとスレッドに返信して done",
+    "対応不要として閉じる",
+    "公開DNS（A レコード）の削除を依頼する",
+  ])
+    expect(riskyChoice(c)).toBe(true);
+  for (const c of ["不要", "返信せず done（tosa / ken-san の対応に任せる）", CLOSE, "#156 内でテストを直す"]) expect(riskyChoice(c)).toBe(false);
+});
+
+test("a precedent transfers only as the same answer, and never to a risky option", () => {
+  const p = [pend("u", ["gcloud をサンドボックス外で実行して調査する", "人が調査する"]), pend("v", ["不要", "伝えた"]), pend("w", ["不要", "伝えた"])];
+  const ex = [{ question: "サンドボックス外で実行してよいか", choice: "サンドボックス外で実行してよい", options: [] }, { question: "kaworu 宛: リマインド", choice: "不要", options: [] }, { question: "視聴依頼", choice: "見た", options: [] }];
+  const raw = [
+    { url: "u", choice: "gcloud をサンドボックス外で実行して調査する", precedent: 0 },
+    { url: "v", choice: "不要", precedent: 1 },
+    { url: "w", choice: "不要", precedent: 2 },
+  ];
+  expect(parseAnswers(raw, p, ex).map((a) => a.url)).toEqual(["v"]);
+  expect(parseAnswers([{ url: "u", choice: "gcloud をサンドボックス外で実行して調査する（推奨）", precedent: RECOMMENDED }], [pend("u", ["gcloud をサンドボックス外で実行して調査する（推奨）"])], [])).toEqual([]);
+});
