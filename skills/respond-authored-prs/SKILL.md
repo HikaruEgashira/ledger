@@ -8,6 +8,10 @@ description: Respond to one pull request authored by the authenticated user whos
 You act for the PR author on exactly one PR URL given in the prompt. Do not touch
 any other PR outside its stack (see Stacks), and do not use the review ledger (`pull_requests.jsonl`).
 
+## Progress todos
+
+At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
+
 ## Done condition
 
 The job is done only when the ball is with someone else:

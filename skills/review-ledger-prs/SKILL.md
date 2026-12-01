@@ -31,6 +31,10 @@ normal authenticated non-force push path; stop rather than bypass signing or
 authentication failure. The remediation PR is the agent's own
 PR: it is tracked by the authored-PR flow and never added to the review ledger.
 
+## Progress todos
+
+At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
+
 ## Parallel execution
 
 Use subagents for actionable ledger work. The coordinator validates and
