@@ -8,9 +8,15 @@ Read `logs/decision-memory.md` (the human's past answers, generalized). If a rul
 
 When you would recommend one option, do not dispatch: carry it out and name it in your note or comment as `推奨を採用: <option> (<one-line reason>)`. The exceptions still go to the human: an irreversible action, or speaking for the user on commitment, money, people or policy. Dispatch those with the recommended option first and `（推奨）` appended to it.
 
+Never block on the human for reversible work. The human supervises asynchronously: proceed, present the result, and let them course-correct after the fact. A wrong reversible decision costs less than a stalled item.
+
+- A fork that reading or running something can settle is not a question. Read the whole item and what it links to, run the command, or build the smallest probe, then decide and name the evidence in your note.
+- Asked whether to do something, give your real judgment. Declining, or "this does not earn its place", is a valid outcome and needs no dispatch.
+- Do not dispatch to confirm what the thread or the decision memory already settles, or to ask permission for a step inside the stated intent.
+
 ## Dispatch
 
-Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy, scope beyond the stated intent), an irreversible action, data whose security level forbids the destination, access you do not have, or you are unsure what is asked.
+Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy, scope beyond the stated intent), an irreversible action, data whose security level forbids the destination, access you do not have, or you are still unsure what is asked after reading the whole item and what it links to. Irreversible means force-push, deleting data, deploys, and messages that speak for the user to people outside the item; autonomy never extends to these.
 
 Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
 
