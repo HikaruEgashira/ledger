@@ -54,7 +54,9 @@ export function collect(run = exec): Incoming[] {
 }
 
 // --- tab ownership ----------------------------------------------------------------
-type Tabs = Record<string, string[]>; // task id -> browsing context ids this tool opened
+// Firefox gives each BiDi session fresh browsing context ids, so a tab is known by a marker in window.name
+// (kept across same-tab navigations) and, when a cross-site navigation cleared it, by the last URL this tool saw there.
+type Tabs = Record<string, { url: string }>; // task id -> the tab this tool opened
 export const readTabs = (path = TABS): Tabs => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
 export const writeTabs = (t: Tabs, path = TABS) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -107,12 +109,22 @@ async function withBrowser<T>(fn: (b: any) => Promise<T>): Promise<T> {
   }
 }
 
-const ctx = (p: any): string => p.mainFrame()._id;
+export const marker = (id: string) => `ledger-browser:${id}`;
+const nameOf = (p: any): Promise<string> => p.evaluate(() => window.name).catch(() => "");
 async function ownPage(b: any, id: string): Promise<any> {
-  const mine = readTabs()[id] ?? [];
-  const pages = (await b.pages()).filter((p: any) => mine.includes(ctx(p)));
-  if (!pages.length) throw new Error(`no tab opened for ${id}; run open first`);
-  return pages[pages.length - 1];
+  const known = readTabs()[id];
+  if (!known) throw new Error(`no tab opened for ${id}; run open first`);
+  const pages: any[] = await b.pages();
+  for (const p of pages) if ((await nameOf(p)) === marker(id)) return p;
+  // Only an unmarked tab showing exactly our last URL; a tab carrying anyone else's marker is never taken.
+  for (const p of pages) if (p.url() === known.url && !(await nameOf(p))) return p;
+  throw new Error(`the tab for ${id} is gone; run open again`);
+}
+async function remember(p: any, id: string) {
+  await p.evaluate((n: string) => { window.name = n; }, marker(id)).catch(() => {});
+  const t = readTabs();
+  t[id] = { url: p.url() };
+  writeTabs(t);
 }
 async function state(p: any) {
   const url: string = p.url();
@@ -150,12 +162,10 @@ export async function main(argv: string[]): Promise<number> {
       let p: any;
       if (cmd === "open") {
         p = await b.newPage();
-        const t = readTabs();
-        t[id] = [...(t[id] ?? []), ctx(p)];
-        writeTabs(t);
       } else p = await ownPage(b, id);
       await p.goto(url, { waitUntil: "load", timeout: 60_000 });
       await settle(p);
+      await remember(p, id);
       return report(await state(p));
     }
     const p = await ownPage(b, id);
@@ -169,7 +179,7 @@ export async function main(argv: string[]): Promise<number> {
     if (cmd === "close") {
       await p.close();
       const t = readTabs();
-      t[id] = (t[id] ?? []).filter((c) => c !== ctx(p));
+      delete t[id];
       writeTabs(t);
       return 0;
     }
@@ -202,6 +212,7 @@ export async function main(argv: string[]): Promise<number> {
       await el.type(v.join(" "));
     }
     await settle(p);
+    await remember(p, id);
     return report(await state(p));
   });
 }
