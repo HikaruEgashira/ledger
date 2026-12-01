@@ -34,6 +34,7 @@ PR: it is tracked by the authored-PR flow and never added to the review ledger.
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
+Open the plan with the goal: the queue to process and the disposition each PR needs.
 
 ## Parallel execution
 
@@ -41,6 +42,7 @@ Use subagents for actionable ledger work. The coordinator validates and
 synchronizes the ledger, then assigns each independent changed, newly eligible,
 or newly due PR URL to one subagent. Fill available slots while actionable rows
 remain; an unchanged row with the same recorded blocker is not work to repeat.
+Open every subagent brief with the goal, then pass file pointers (ledger URL, artifact paths) rather than inlined context. You own every subagent's result: read its artifact and verify the live state yourself before you report. A retry or re-review goes to a fresh subagent with the original brief and the prior report.
 
 Name each subagent `<owner>_<repo>_pr_<number>_<phase>`, normalized to lowercase
 letters, digits, and underscores (for example,
@@ -76,11 +78,15 @@ When CodeRabbit is configured for the repository:
 - Keep agent ownership of runtime correctness, security and authorization
   impact, data-loss risk, test and CI evidence, cross-component behavior, and
   release and recovery safety. Do not delegate these gates to CodeRabbit.
-- When a static concern is disputed or the user asks for execution evidence,
-  run the real local code path with controlled inputs. If the behavior works
-  and current-head CodeRabbit findings are resolved, withdraw the concern and
-  do not retain it as an approval blocker. If it fails, report the concrete
-  runtime impact rather than a stylistic or theoretical objection.
+- A finding survives only when a run proves it. Prove each one against the
+  real code with a failing test, a repro script, or command output that shows
+  the wrong behavior and the output the PR's intent requires. Leave out what
+  you did not run: style, naming, structure, and risks that need a future
+  change to matter. When a static concern is disputed or the user asks for
+  execution evidence, run the real local code path with controlled inputs. If
+  the behavior works and current-head CodeRabbit findings are resolved,
+  withdraw the concern and do not retain it as an approval blocker. If it
+  fails, report the concrete runtime impact. No findings is a valid result.
 - Do not require the author to add a test merely to preserve a behavior that
   the agent can execute directly. Representative execution of the real
   affected path is sufficient review evidence when it passes. Request a new
@@ -197,11 +203,15 @@ points per hour) with every other session on the same token. Spend it once:
    ledger URL. Read repository content from `repositories/<owner>/<repo>`; if
    absent, create an authenticated local checkout with standard Git tooling.
 
-3. Review the exact `baseRefOid...headRefOid` diff in an isolated checkout.
-   Use a standard Git worktree. Read all repository instructions, inspect
-   callers and tests, run proportionate tests and linters, and perform a
-   security diff review. Do not infer safety from file count, author, labels,
-   prior approvals, or green CI.
+3. Restate the PR's intent from its description, commits and linked issue
+   before reading the diff; when the intent is unclear, dispatch. Review the
+   exact `baseRefOid...headRefOid` diff in an isolated checkout against that
+   intent. Use a standard Git worktree. Read all repository instructions,
+   inspect callers and tests, run proportionate tests and linters, and perform
+   a security diff review. Try to break the change rather than confirm it. Do
+   not infer safety from file count, author, labels, prior approvals, or green
+   CI; verify against the real artifact, and when a check fails, suspect your
+   observation method before the system.
 
 4. Capture the PR's `updatedAt`, then verify unresolved review threads with
    `gh api graphql` (`reviewThreads { nodes { isResolved } }`) and record
