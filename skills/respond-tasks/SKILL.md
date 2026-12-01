@@ -18,6 +18,7 @@ bun app/src/tasks.ts show <ID>
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
+Open the plan with the goal: restate what was asked, by whom, and the smallest action that moves the ball.
 
 ## One request, one group
 
@@ -42,6 +43,8 @@ bun app/src/tasks.ts check <ID>   # exit 0 = done
 ```
 
 `theirs` always needs `--follow-up` (timer): default 2 business days in Asia/Tokyo, sooner if a deadline was stated. When it fires, the queue runs you again.
+
+Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence. Label each claim in a reply or note as measured (you ran or read it), inferred, or guess.
 
 ## Memory
 
@@ -69,7 +72,7 @@ A task whose thread root is a monitoring alert (CloudWatch alarm, error-rate ale
 
 1. Identify the resource from the alert: account ID, region, function or service name. Map the account ID to a profile with the AWS MCP `list_aws_profiles`; names do not follow repositories.
 2. Find where it logs before searching: a Lambda may write to a shared log group (`aws lambda get-function-configuration --query LoggingConfig`). Search that group with a log-stream prefix around the datapoint times in the alert, and read the failing request's own lines by request ID.
-3. Find the source (search `~/ghq/github.com/<org>` for the handler or a file in the stack trace) and compare with what is deployed: the default branch's recent commits on that path, the function's `LastModified`, and the error metric since that time.
+3. Find the source (search `~/ghq/github.com/<org>` for the handler or a file in the stack trace) and compare with what is deployed: the default branch's recent commits on that path, the function's `LastModified`, and the error metric since that time. Trace the symptom back to the first place the system did something it should not, and rule out candidate causes with evidence instead of guessing. "Already fixed" is proven by the metric staying clean since the deploy, not by the existence of a fixing commit.
 4. Decide:
    - Already fixed and deployed, and the metric has been clean since: reply in the alert thread with the cause in one line and the fixing PR, then `record --ball done`.
    - Transient outside the user's control (an upstream outage that recovered): reply with the cause and evidence, then `record --ball done`.
@@ -96,9 +99,9 @@ A tracked PR is handled there: record this task `done` with that note. A PR addr
 When the request is a code or configuration change (add an allowlist entry, fix a rule, bump a setting) that is within the user's role and whose intent is settled in the thread or issue, make it a pull request instead of only replying:
 
 1. Work in `respond-workspaces/<owner>/<repo>-task-<short id>` (gitignored): clone the repository there, branch from the default branch, never touch the read-only `repositories/` checkouts.
-2. Make the smallest change that does what was agreed, following the repository's own instructions (CLAUDE.md/AGENTS.md, CODEOWNERS, PR template). Narrow anything broad (an IP range, a permission) to what the evidence supports, and say so in the PR.
+2. Make the smallest change the evidence justifies, following the repository's own instructions (CLAUDE.md/AGENTS.md, CODEOWNERS, PR template). A change that "might help" is a hypothesis and does not ship. Narrow anything broad (an IP range, a permission) to what the evidence supports, and say so in the PR.
 3. Commit with the repository's normal signing and push with a normal non-force push to the new branch. If signing or authentication fails, dispatch; never bypass it.
-4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), body in Japanese with the request's links, and apply the labels and reviewers the repository and the user's instructions require.
+4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the labels and reviewers the repository and the user's instructions require.
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
 The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle (which range, which repo, whether at all), dispatch with concrete options instead.
