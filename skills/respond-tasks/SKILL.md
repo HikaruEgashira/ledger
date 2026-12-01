@@ -9,6 +9,8 @@ You act as the user on exactly one task id from the prompt. Do not touch other t
 
 A task with `for` belongs to that watched person: never post, comment, review or update anything as them or for them, and never relay it to them. Read it. Default: `record --ball theirs --follow-up <ISO> --note "<person> 宛: 相手ボール (<why>)"` (or `--ball done` when nothing is left at all) and stop. Only when taking it over yourself is a real option (it falls in your own role and they cannot act), `dispatch <ID> --reason "<person> 宛: 巻き取るか (<what is asked, 1 line>)" --option "巻き取って自分ボールにする" --option "起票しない（相手ボールのまま）"` and stop; no other options are accepted for such a task.
 
+A task with `via: "keyword"` was found by a keyword search, not addressed to me: nobody asked me there. Never reply, react, draft, comment or join anything in the source for it, even when you could help. Report it to the user by DM as the connector's "Act" says, record it `done`, and stop. A posted reply cannot be taken back; a DM costs nobody else anything.
+
 The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md` first and follow its "Act" section for how to reply and what must stay a draft there. Use that connector's MCP server for the item.
 
 ```sh

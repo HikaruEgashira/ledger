@@ -17,7 +17,7 @@ The prompt gives a recent window and a backfill window for this source. With `sl
 
 - recent: `after:<recent window start date>`, `sort: timestamp`, `sort_dir: asc`. Run it first. Report `--recent-covered-until slack=<ISO of the newest recent hit you emitted>`.
 - backfill: `after:<backfill window start date>`, `sort: timestamp`, `sort_dir: asc`. Report `--covered-until slack=<ISO of the newest backfill hit you emitted>`.
-- keywords: for each `{q, after}` the prompt lists for slack, one search with `q` as given (no `with:me`), `after:<date of after>`, newest first, at most 2 pages, stopping at the first hit older than `after`. Report the ones you ran with `--keywords-searched slack='<JSON array of q>'`.
+- keywords: for each `{q, after}` the prompt lists for slack, one search with `q` as given (no `with:me`), `after:<date of after>`, newest first, at most 2 pages, stopping at the first hit older than `after`. Report the ones you ran with `--keywords-searched slack='<JSON array of q>'`. A thread found only by a keyword (nobody asks or mentions me there and I have not posted in it) gets `"via": "keyword"`; a thread the recent or backfill search also returned goes in without it.
 
 - alert channels: for each channel ID the prompt lists under `alert_channels`, one search `in:<#ID>` with `include_bots: true`, `after:<recent window start date>`, newest first, at most 2 pages. Emit every alert thread root (bot or app posts such as CloudWatch alarms), even when nobody mentions me, with `axis: "review"` and a summary that names the alarm, the resource and the account. Their OK/recovery notices go in too; the worker closes them.
 
@@ -25,6 +25,7 @@ Skip my DM with myself, and relays of items another inbox owns (GitHub PR events
 
 ## Act
 
+- `via: "keyword"` tasks: never post, react, draft or join the channel for them. Report to `dm_user` from `show` with one `slack_send_message` DM: the thread link, what it is about in one line, and why it may matter to me. Then `record <ID> --ball done --note "DM 報告済み"`.
 - Reply in the thread, never in the channel root. No apology or agreement openers.
 - Private conversations are draft-only: in a private channel, DM or group DM, never call `slack_send_message`; write the reply with `slack_send_message_draft` in the same thread, then `tasks.ts record <ID> --ball theirs --follow-up <next business day 10:00 JST> --note "下書き済み: <thread link>"`. The draft is visible in Slack's drafts; it is not a question. Public channels may be posted directly.
 - My reactions (✅, :done:, :ok: and the like) count as replies.

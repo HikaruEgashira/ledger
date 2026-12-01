@@ -36,6 +36,13 @@ describe("tasks", () => {
     expect(moved.rows[0]!.follow_up_at).toBeUndefined();
     expect(moved.changed).toEqual(["jira:PROJ-1"]);
   });
+  it("marks keyword hits and re-reads via on new activity", () => {
+    expect(() => validate(I({ via: "other" as any }))).toThrow();
+    let { rows } = merge([], [I({ via: "keyword" })], now);
+    expect(rows[0]!.via).toBe("keyword");
+    expect(merge(rows, [I()], now).rows[0]!.via).toBe("keyword"); // same activity keeps it
+    expect(merge(rows, [I({ activity: "2" })], now).rows[0]!.via).toBeUndefined(); // now addressed to me
+  });
   it("targets mine, due timers and answered questions", () => {
     const base = merge([], [I()], now).rows[0]!;
     const t = Date.parse("2026-11-25T00:00:00Z");
