@@ -1,5 +1,6 @@
 // node:child_process: Bun.spawn cannot detach workers into their own process group.
 import * as store from "./lib/store.ts";
+import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -394,6 +395,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const env = {
           ...process.env,
           ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
+          ...todoEnv(job.session_id),
           QUEUE_EXIT_FILE: exit,
           QUEUE_URL: job.url,
           QUEUE_BUN: process.execPath,

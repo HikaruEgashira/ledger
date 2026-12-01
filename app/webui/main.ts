@@ -108,7 +108,7 @@ function showLogsFor(link: string) {
 let side: string | null = null;
 function openSide(url: string | null) {
   side = url;
-  if (url) void loadSummary(url);
+  if (url) void loadSummary(url), void loadTodos(url);
   render();
 }
 // Agentic summary written by the worker itself right after its session ended (session_summary).
@@ -118,6 +118,16 @@ async function loadSummary(url: string) {
     const res = await fetch(`/api/summary?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     if (!res.ok) return;
     summaries.set(url, await res.json());
+    if (side === url) render();
+  } catch {}
+}
+// Worker's own todo list for its latest attempt.
+const todos = new Map<string, { subject: string; status: string; activeForm?: string }[]>();
+async function loadTodos(url: string) {
+  try {
+    const res = await fetch(`/api/todos?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    todos.set(url, await res.json());
     if (side === url) render();
   } catch {}
 }
@@ -167,7 +177,11 @@ function renderSide() {
   more.onclick = () => showLogsFor(r.url);
   const sum = summaries.get(r.url);
   const summary = sum ? [el("h3", null, `サマリ · ${fmtJst(sum.at).slice(5, 16)}`), el("div", "side-summary", sum.text)] : [];
-  root.replaceChildren(head, sub, prog, bar, steps, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+  const td = todos.get(r.url) ?? [];
+  const todoList = el("ol", "side-todos");
+  for (const t of td) todoList.append(el("li", t.status, t.status === "in_progress" && t.activeForm ? t.activeForm : t.subject));
+  const todo = td.length ? [el("h3", null, `Todo · ${td.filter((t) => t.status === "completed").length}/${td.length}`), todoList] : [];
+  root.replaceChildren(head, sub, prog, bar, steps, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
