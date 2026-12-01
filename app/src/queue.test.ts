@@ -3,6 +3,7 @@ import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
+const none = () => false;
 const alive = () => true;
 
 describe("queue plan", () => {
@@ -73,14 +74,14 @@ describe("queue completion", () => {
 describe("queue targets", () => {
   const row = (o: object) => ({ url: "https://github.com/example-org/r/pull/1", priority: 50, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h" }, ...o });
   it("picks queued scoped rows and pending verifications, skipping approved heads", () => {
-    expect(targets([row({ status: "queued" })]).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })]).length).toBe(0);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })]).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })]).length).toBe(1);
-    expect(targets([row({ status: "approval_pending_verification", approval: { head_sha: "h", verification: "pending" } })]).length).toBe(1);
-    expect(targets([row({ status: "queued", intake: {} })]).length).toBe(0);
-    expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })]).length).toBe(0);
-    expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })])[0].scope).toBe("direct");
+    expect(targets([row({ status: "queued" })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
+    expect(targets([row({ status: "approval_pending_verification", approval: { head_sha: "h", verification: "pending" } })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", intake: {} })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
     const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(true);
@@ -92,7 +93,7 @@ describe("queue targets", () => {
     const aged = scopeExcluder([{ name: "s", max_age_days: 30 }], Date.parse("2026-12-01T00:00:00Z"));
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-10-01T00:00:00Z")).toBe(true);
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-11-20T00:00:00Z")).toBe(false);
-    expect(targets([row({ status: "queued", evidence_sha256: "e" })])[0].evidence).toBe("e");
+    expect(targets([row({ status: "queued", evidence_sha256: "e" })], none)[0].evidence).toBe("e");
   });
 });
 
@@ -133,6 +134,13 @@ describe("queue outage recovery", () => {
     expect(plan({ ...exhausted(), ...finishing(1) }, [T(1), T(2)], 1, dead).queue[T(1).url].state).toBe("exhausted");
     expect(plan({ ...exhausted(MAX_REVIVALS), ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
   });
+  it("does not revive a job that already failed while other workers succeeded", () => {
+    const failed: Queue = { [T(1).url]: { ...T(1), state: "waiting", attempts: 1, enqueued_at: "", next_at: new Date(Date.now() + BACKOFF_MS).toISOString() } };
+    const marked = plan({ ...failed, ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url];
+    expect(marked.peer_ok).toBe(true);
+    const q: Queue = { [T(1).url]: { ...marked, state: "exhausted", attempts: MAX_ATTEMPTS, next_at: undefined }, ...finishing(0) };
+    expect(plan(q, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
+  });
 });
 
 describe("authored jobs", () => {
@@ -158,13 +166,13 @@ describe("authored concurrency", () => {
 describe("queue CI key", () => {
   const row = (checks: any) => ({ url: "u", status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", updatedAt: "t", checks } });
   it("re-enqueues a held job once CI finishes without a PR update", () => {
-    const [pending] = targets([row([{ name: "Pytest", state: "pending" }])]);
+    const [pending] = targets([row([{ name: "Pytest", state: "pending" }])], none);
     const r = plan({}, [pending], 0, dead);
     r.start[0].pid = 5;
     r.start[0].exit_code = 0;
     const held = plan(r.queue, [pending], 1, dead).queue;
     expect(held.u.state).toBe("done");
-    const [green] = targets([row([{ name: "Pytest", state: "success" }])]);
+    const [green] = targets([row([{ name: "Pytest", state: "success" }])], none);
     expect(plan(held, [green], 2, dead).start.map((j) => j.url)).toEqual(["u"]);
   });
   it("keys green, red and missing checks distinctly", () => {
