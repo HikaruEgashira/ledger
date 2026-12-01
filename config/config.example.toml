@@ -43,6 +43,7 @@ notify_slack_user = "U00000000"
 # direct_requests = false
 # exclude_reviewers = ["your-github-login"]
 # A [[scopes]] entry with claim_reviewed = true ignores the global exclude_reviewers (this ledger owns those PRs).
+# include_repo_patterns = ["example-org/repo*"] keeps only matching repos (filtered after search; GitHub caps queries at 256 chars).
 # pending_check = "validate-review" with pending_check_app_id = <GitHub App ID> (no repo/authors needed) selects approved ready PRs whose named check still fails, e.g. validate-pr-review-app requiring a second approval.
 # A [[scopes]] entry with review_required = true (and no repo/authors) selects every org PR blocked on a required review.
 # A [[scopes]] entry with stale_hours = N selects only PRs not updated for N hours and not draft, on every poll; stale_hours alone (no repo/authors) covers the whole org.

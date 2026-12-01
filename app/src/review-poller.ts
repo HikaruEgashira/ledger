@@ -37,7 +37,7 @@ query($q: String!, $cursor: String, $app: Int!, $check: String!) {
 `;
 export type PendingCheck = { name: string; appId: number };
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; pending_check_app_id?: number; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; include_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; pending_check_app_id?: number; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -71,6 +71,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
     s.exclude_repos = [...(config.exclude_repos ?? []), ...(s.exclude_repos ?? [])];
     if (!s.exclude_repos.every((r) => r.startsWith(`${orgName}/`)))
       throw new PollerExit(`${where}: scope ${s.name} exclude_repos must be under ${orgName}`);
+    if (!(s.include_repo_patterns ?? []).every((p) => p.startsWith(`${orgName}/`) && p.length > orgName.length + 1))
+      throw new PollerExit(`${where}: scope ${s.name} include_repo_patterns must be under ${orgName}`);
     if (!(s.exclude_repo_patterns ?? []).every((p) => p.startsWith(`${orgName}/`) && p.length > orgName.length + 1))
       throw new PollerExit(`${where}: scope ${s.name} exclude_repo_patterns must be under ${orgName}`);
   }
@@ -142,10 +144,12 @@ export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = run
   const found = new Map<string, [string, string]>();
   for (const s of scopes) {
     const excluded = repoExcluder(s.exclude_repo_patterns);
+    // include_repo_patterns: keep only these repos, filtered after search for the same 256-char reason.
+    const included = s.include_repo_patterns?.length ? repoExcluder(s.include_repo_patterns) : () => true;
     // A stale PR is by definition not updated since the last poll, so its scope ignores the incremental cursor.
     const check = s.pending_check ? { name: s.pending_check, appId: s.pending_check_app_id! } : undefined;
     for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName, check))
-      if (!found.has(url) && !excluded(url)) found.set(url, [head, s.name]);
+      if (!found.has(url) && !excluded(url) && included(url)) found.set(url, [head, s.name]);
   }
   return found;
 }

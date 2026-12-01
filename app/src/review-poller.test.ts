@@ -82,6 +82,12 @@ describe("loadScopes", () => {
     expect(checkBlocks(pr("FAILURE", "SUCCESS"))).toBe(false);
     expect(checkBlocks(pr())).toBe(false);
   });
+  it("include_repo_patterns keeps only matching repos after search", () => {
+    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", pending_check_app_id: 1, include_repo_patterns: [`${ORG}/keep*`], profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const node = (repo: string) => ({ url: `https://github.com/${ORG}/${repo}/pull/1`, headRefOid: "h", commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: [{ conclusion: "FAILURE" }] } }] } } }] } });
+    const gh: Gh = () => JSON.stringify({ data: { rateLimit: { remaining: 5000 }, search: { nodes: [node("keep-me"), node("drop")], pageInfo: { hasNextPage: false } } } });
+    expect([...fetchOpenPrs(s, null, gh, ORG).keys()]).toEqual([`https://github.com/${ORG}/keep-me/pull/1`]);
+  });
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
