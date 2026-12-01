@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allowedUrl, assertTask, authChallenge, collect } from "./browserctl.ts";
+import { allowedUrl, assertTask, authChallenge, awaitApproval, collect, mobileCode, mobileReason, pickMobile } from "./browserctl.ts";
 
 describe("browserctl", () => {
   test("only https on allowed hosts", () => {
@@ -31,5 +31,50 @@ describe("browserctl", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.join(" ")).toContain("label:factory:needs-browser");
     expect(out[0]).toMatchObject({ source: "browser", ball: "mine", url: "https://github.com/gh-intel/x/issues/1" });
+  });
+});
+
+describe("GitHub Mobile", () => {
+  const sudo = [
+    { text: "Use passkey", action: "click:webauthn-get#prompt" },
+    { text: "Use GitHub Mobile", action: "click:sudo-credential-options#showGitHubMobile" },
+    { text: "Use your authenticator app", action: "click:sudo-credential-options#showTotpApp" },
+    { text: "Use your password", action: "click:sudo-credential-options#showPassword" },
+  ];
+  test("chooses GitHub Mobile, never passkey or other methods", () => {
+    expect(pickMobile(sudo)).toBe(1);
+    expect(pickMobile([sudo[0]!, sudo[2]!, sudo[3]!])).toBe(-1);
+    expect(pickMobile([{ text: "Use GitHub Mobile passkey" }])).toBe(-1);
+    expect(pickMobile([{ text: "GitHub Mobile", href: "/sessions/two-factor/mobile" }])).toBe(0);
+    expect(pickMobile([{ text: "Use GitHub Mobile", href: "/sessions/two-factor/webauthn" }])).toBe(-1);
+  });
+  test("the number goes into the notice", () => {
+    const text = "Confirm access\nGitHub Mobile\nCreating a verification request\n 42 \nEnter the digits shown above";
+    expect(mobileCode(text)).toBe("42");
+    expect(mobileCode("Signed in as @x\n2026 GitHub")).toBeNull();
+    const notes: (string | null)[] = [];
+    const seen = (challenge: string | null, t = text) => ({ url: "https://github.com/x", challenge, text: t });
+    return awaitApproval({ first: seen("auth"), timeoutMs: 10, sleep: async () => {}, poll: async () => seen(null), notify: (c) => notes.push(c), resume: () => {} }).then(() => {
+      expect(notes).toEqual(["42"]);
+      expect(mobileReason("42", "https://github.com/x")).toContain("GitHub Mobile で承認してください（番号 42）");
+    });
+  });
+  test("approval continues without waiting for the human; timeout stays the human's", async () => {
+    let t = 0;
+    const clock = { now: () => t, sleep: async (ms: number) => void (t += ms) };
+    const seen = (challenge: string | null, code = "42") => ({ url: "https://github.com/x", challenge, text: `Confirm access\n${code}` });
+    const polls = [seen("auth"), seen("auth", "17"), seen(null)];
+    const notes: (string | null)[] = [];
+    let resumed = 0;
+    const ok = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 60_000, everyMs: 1000, poll: async () => polls.shift()!, notify: (c) => notes.push(c), resume: () => resumed++ });
+    expect(ok.approved).toBe(true);
+    expect(resumed).toBe(1);
+    expect(notes).toEqual(["42", "17"]);
+    resumed = 0;
+    const late = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 5000, everyMs: 1000, poll: async () => seen("auth"), notify: () => {}, resume: () => resumed++ });
+    expect(late.approved).toBe(false);
+    const gone = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 60_000, everyMs: 1000, poll: async () => ({ ...seen("auth"), text: "Verification request timed out.\nRetry" }), notify: () => {}, resume: () => resumed++ });
+    expect(gone).toMatchObject({ approved: false, expired: true });
+    expect(resumed).toBe(0);
   });
 });

@@ -16,7 +16,13 @@ sequenceDiagram
   L->>L: tasks.jsonl に browser の行 (ball mine)
   L->>F: open / read / click / fill
   F-->>L: {url, challenge, text}
-  alt passkey・パスワード・2FA・sudo
+  alt GitHub の sudo・2FA で GitHub Mobile の選択肢がある
+    L->>F: mobile (「Use GitHub Mobile」だけを押す)
+    F-->>L: 確認の番号
+    L->>U: decide「GitHub Mobile で承認してください（番号 NN）」
+    U->>U: スマートフォンで番号を選んで承認
+    L->>F: 元のページに進んだことを検出し、人の答えを待たずに続行
+  else passkey・パスワード・2FA・sudo (GitHub Mobile が無い、または期限切れ)
     L->>F: handoff (タブを前面へ)
     L->>U: decide「ブラウザで認証して」
     U->>F: 本人が認証
@@ -40,6 +46,15 @@ sequenceDiagram
 | 資格情報を入力しない | URL・本文・可視の password / one-time-code 入力欄から認証画面を判定し、`click` と `fill` を拒否して終了コード 3 を返す。`handoff` がタブを前面に出し、人の番として decide に載せる |
 | 許可した host だけ | `https` の github.com、dash.cloudflare.com、*.gh-intel.com、AWS console だけを開き、それ以外の host では操作しない |
 | BiDi の session は 1 つ | `logs/browser.lock` で ledger 内の呼び出しを直列にし、他の保持者がいる間は再試行する。終了時は必ず `disconnect` する |
+
+## GitHub Mobile での本人確認
+
+GitHub の本人確認 (sudo の Confirm access、ログインの 2 段階認証) では、`browserctl mobile <ID> [秒]` を使う。
+
+1. 画面の可視のボタンとリンクから、GitHub Mobile の方式だけを選ぶ (`pickMobile`)。passkey、パスワード、authenticator、SMS、security key、recovery の語を含む操作は選ばない。agent が押すのはこの 1 つだけで、値は何も入力しない。
+2. 画面に出た 2〜3 桁の確認の番号を読み取り、`tasks.ts dispatch` で「GitHub Mobile で承認してください（番号 NN）」を人の番として載せる。decide・Web・Slack DM はこの行をそのまま表示する。番号が変われば載せ直す。
+3. 4 秒ごとに短い BiDi session で画面を読み、認証の画面を抜けたら `record --ball mine` で自分の番に戻して終了コード 0 で続ける。期限 (既定 600 秒) を過ぎるか、GitHub が「Verification request timed out」を出したら、番号を消して「Firefox で本人確認を通して」に載せ直し、終了コード 3 を返す。GitHub の確認の要求は数分で切れるため、承認が遅れたら `mobile` を再び実行して新しい番号を出す。
+4. GitHub Mobile の選択肢が無い画面では何も押さず、タブを前面に出して終了コード 3 を返す。従来の `handoff` と decide の「認証した / 中止」に戻す。
 
 不可逆・費用の発生する手順 (削除、移管、public 化、課金) は、Issue に利用者の承認が明記されていない限り decide で人に上げる。
 
