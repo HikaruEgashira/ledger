@@ -85,3 +85,4 @@ launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`�
 - [業務ツールの同期](skills/sync-tasks/SKILL.md) と [対応](skills/respond-tasks/SKILL.md)
 - [判断の Slack DM](skills/decide-dm/SKILL.md)
 - [pstack とのマッピング](docs/pstack-mapping.md)
+- [ブラウザの代理操作](docs/browser-proxy.md)
