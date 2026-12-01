@@ -22,7 +22,7 @@ Dispatch only questions you cannot recommend an answer to, or the exceptions abo
 
 ## Carrying out an answer
 
-An answer to your earlier question (the task's `answer`, or `bun app/src/authored-prs.ts decision <URL>` for the current head) is the instruction for this run: carry out its `choice` (it may be free text instead of one of your options) and do not dispatch the same question again. When the answer is to wait (for an approval, a reviewer, a base fix, red CI), the waiting is the carried-out answer: for own PRs run `park <ref> --note "<answer>"` (with `suppress-ci` first when CI red is accepted), never dispatch again asking how to stop the queue. Dispatch a new question only when the answer cannot be carried out and you cannot recommend a way around the blocker. `Retry` means retry with a fresh look; dispatch again only for a new question.
+An answer to your earlier question (the task's `answer`, or `bun app/src/authored-prs.ts decision <URL>` for the current head) is the instruction for this run: carry out its `choice` (it may be free text instead of one of your options) and do not dispatch the same question again. When the answer is to wait (for an approval, a reviewer, a base fix, red CI), the waiting is the carried-out answer: for own PRs run `park <ref> --note "<answer>"` (when CI red is accepted: `suppress-ci`, then `check`, and park only if still `still-mine`), never dispatch again asking how to stop the queue. Dispatch a new question only when the answer cannot be carried out and you cannot recommend a way around the blocker. `Retry` means retry with a fresh look; dispatch again only for a new question.
 
 ## Report back to the decide thread
 

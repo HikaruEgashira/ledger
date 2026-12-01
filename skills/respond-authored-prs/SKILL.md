@@ -50,8 +50,8 @@ signing or authentication fails, stop and dispatch; never bypass it.
   repository's own rules determine the value; otherwise dispatch.
   When the failure is not caused by this PR (red on the base too, flaky or missing
   infra credentials, a check that only passes after a reviewer's approval), do not
-  retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then
-  `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
+  retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then `check <URL>`;
+  only if it is still `still-mine`, `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
   unrelated failure only ends in a "自動対応をN回試しました" question.
 - `conflicting`: merge the base branch into the head branch and resolve keeping
   the PR's intent. Never dispatch a conflict: take both sides when they are independent (e.g. dependency bumps plus this PR's additions), and regenerate generated files (lockfiles, `dist/`) with the repo's own commands instead of hand-merging them.
