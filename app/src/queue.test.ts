@@ -83,7 +83,8 @@ describe("queue targets", () => {
     expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })])[0].scope).toBe("direct");
     const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
-    expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(false);
+    expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(true);
+    expect(ex("https://github.com/example-org/infra-a/pull/1", "direct")).toBe(false);
     expect(ex("https://github.com/example-org/app/pull/1", "s")).toBe(false);
     const aged = scopeExcluder([{ name: "s", max_age_days: 30 }], Date.parse("2026-12-01T00:00:00Z"));
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-10-01T00:00:00Z")).toBe(true);
