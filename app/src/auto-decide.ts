@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Answer pending authored-PR questions that match past human answers, once human decisions settle for QUIET_MS.
+// Answer pending authored-PR questions that match past human answers or carry a recommendation, once human decisions settle for QUIET_MS.
 import * as store from "./lib/store.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -90,8 +90,9 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
     "Answer a pending question ONLY when a past question is clearly the same kind of situation and the past choice transfers unambiguously.",
     "The answer must be copied verbatim from that pending question's options. When unsure, omit the question.",
     `Never answer "${HOLD}".`,
+    `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is irreversible or speaks for the user on money, people or commitments.`,
     "Also rewrite the decision memory: short, general, reusable rules (Japanese, one line each) that capture the user's policy across past answers, merging the current memory; drop rules past answers contradict.",
-    "Reply with only a JSON object: {\"answers\": [{\"url\": string, \"choice\": string, \"precedent\": number}], \"memory\": string[]} where precedent is the index of the past answer.",
+    "Reply with only a JSON object: {\"answers\": [{\"url\": string, \"choice\": string, \"precedent\": number | \"recommended\"}], \"memory\": string[]} where precedent is the index of the past answer.",
     "",
     "CURRENT MEMORY:",
     memory || "(empty)",
@@ -104,11 +105,14 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
   ].join("\n");
 }
 
+export const RECOMMENDED = "recommended";
 export interface AutoAnswer {
   url: string;
   choice: string;
-  precedent: number;
+  precedent: number | typeof RECOMMENDED;
 }
+/** The worker marked a recommendation: in the option itself, or by quoting the option's text in the question. */
+const recommends = (p: PendingDecision, choice: string) => choice.includes("推奨") || (p.question.includes("推奨") && p.question.includes(choice.slice(0, 20)));
 export function parseReply(text: string): { answers: unknown; memory: string[] | null } {
   const m = /\{[\s\S]*\}/.exec(text);
   try {
@@ -126,7 +130,7 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
   const done = new Set<string>();
   return raw.filter((a): a is AutoAnswer => {
     const p = byUrl.get(a?.url);
-    const ok = !!p && !done.has(p.url) && a.choice !== HOLD && p.options.includes(a.choice) && Number.isInteger(a.precedent) && !!ex[a.precedent];
+    const ok = !!p && !done.has(p.url) && a.choice !== HOLD && p.options.includes(a.choice) && (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && !!ex[a.precedent]);
     if (ok) done.add(p!.url);
     return ok;
   });
@@ -163,7 +167,7 @@ export function run(ledger = AUTHORED_LEDGER, model = ask, close = closePr): Aut
       if (a.choice === CLOSE) close(a.url);
       decide(ledger, a.url, p.head, a.choice, false, "auto");
       applied.push(a);
-      console.log(JSON.stringify({ event: "AUTO_DECIDED", url: a.url, choice: a.choice, precedent: ex[a.precedent]!.question, at: new Date().toISOString() }));
+      console.log(JSON.stringify({ event: "AUTO_DECIDED", url: a.url, choice: a.choice, precedent: a.precedent === RECOMMENDED ? RECOMMENDED : ex[a.precedent]!.question, at: new Date().toISOString() }));
     } catch (e) {
       console.error(`error: auto-decide ${a.url}: ${(e as Error).message}`);
     }

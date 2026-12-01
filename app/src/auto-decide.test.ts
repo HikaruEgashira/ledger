@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLOSE, HOLD, readDecisions, readDispatched, readHistory } from "./authored-prs.ts";
-import { QUIET_MS, examples, parseAnswers, parseReply, readMemory, run, watch } from "./auto-decide.ts";
+import { QUIET_MS, RECOMMENDED, examples, parseAnswers, parseReply, readMemory, run, watch } from "./auto-decide.ts";
 
 test("watch fires QUIET_MS after the latest unhandled human answer", () => {
   const t = "2026-01-01T00:00:00.000Z";
@@ -44,4 +44,10 @@ test("run answers by precedent, logs it as auto, and learns only from human answ
   expect(readDecisions(ledger).u.by).toBe("auto");
   expect(readHistory(ledger).at(-1)).toMatchObject({ url: "u", by: "auto" });
   expect(examples(ledger).examples).toHaveLength(1);
+});
+
+test("parseAnswers takes a recommendation only when the worker marked it", () => {
+  const p = [pend("u", ["A を推奨", "B"]), { ...pend("v", ["Cをする", "D"]), question: "Cをする を推奨。どうしますか？" }, pend("w", ["E", "F"])];
+  const raw = ["u", "v", "w"].map((url, i) => ({ url, choice: [p[0]!.options[0], "Cをする", "E"][i], precedent: RECOMMENDED }));
+  expect(parseAnswers(raw, p, []).map((a) => a.url)).toEqual(["u", "v"]);
 });
