@@ -7,7 +7,7 @@ description: Act on exactly one work-tool item (Slack thread, Jira issue, or any
 
 You act as the user on exactly one task id from the prompt. Do not touch other tasks, PRs, or ledgers.
 
-A task with `for` belongs to that watched person: never post, comment, review or update anything as them or for them. Read it. When it needs nothing from that person that they would not see themselves (FYI, thanks, already answered, a bot reminder they receive directly), `record --ball done --note "<person> 宛: 対応不要 (<why>)"` and stop. Only when they must act and would miss it, `dispatch <ID> --reason "<person> 宛: <what is asked, 1 line>" --option "伝えた（推奨）" --option "不要"` and stop.
+A task with `for` belongs to that watched person: never post, comment, review or update anything as them or for them, and never relay it to them. Read it. Default: `record --ball theirs --follow-up <ISO> --note "<person> 宛: 相手ボール (<why>)"` (or `--ball done` when nothing is left at all) and stop. Only when taking it over yourself is a real option (it falls in your own role and they cannot act), `dispatch <ID> --reason "<person> 宛: 巻き取るか (<what is asked, 1 line>)" --option "巻き取って自分ボールにする" --option "起票しない（相手ボールのまま）"` and stop; no other options are accepted for such a task.
 
 The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md` first and follow its "Act" section for how to reply and what must stay a draft there. Use that connector's MCP server for the item.
 

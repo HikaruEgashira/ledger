@@ -22,6 +22,13 @@ export type Axis = "review" | "respond";
 export type Ball = "triage" | "mine" | "theirs" | "human" | "done";
 const BALLS: Ball[] = ["triage", "mine", "theirs", "human", "done"];
 export const HOLD = "Hold";
+/** A watched person's item is never "did I relay it": the only question is whether I take it over; leaving it is the default. */
+export const TAKE_OVER = "巻き取って自分ボールにする";
+export const LEAVE = "起票しない（相手ボールのまま）";
+export const WATCHED_OPTIONS = [TAKE_OVER, LEAVE];
+export function checkWatchedOptions(r: { for?: string }, options: string[]): void {
+  if (r.for && (options.length !== 2 || !WATCHED_OPTIONS.every((o) => options.includes(o)))) throw new Error(`a watched person's task offers only: ${WATCHED_OPTIONS.join(" / ")}`);
+}
 export const RETRY = "Retry";
 
 export interface TaskRow {
@@ -52,7 +59,7 @@ export interface TaskRow {
 export function readTasks(path = TASK_LEDGER): TaskRow[] {
   return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
-function writeTasks(path: string, rows: TaskRow[]): void {
+export function writeTasks(path: string, rows: TaskRow[]): void {
   rows.sort((a, b) => a.id.localeCompare(b.id));
   store.writeText(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
 }
@@ -231,6 +238,7 @@ export function decideTask(path: string, id: string, choice: string, custom = fa
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
     const answer = { choice: c, at: new Date().toISOString(), by };
     store.appendText(historyPath(path), JSON.stringify({ id, question: r.question, options: allowed, ...answer }) + "\n");
+    if (r.for && c === LEAVE) return { ...r, ball: "theirs" as Ball, follow_up_at: new Date(Date.parse(answer.at) + FOLLOW_UP_MS).toISOString(), question: undefined, options: undefined, answer: undefined, note: `${r.for} 宛: 相手ボールのまま` };
     return { ...r, answer };
   });
 }
@@ -436,7 +444,9 @@ if (import.meta.main) {
   }
   if (cmd === "dispatch") {
     if (!v.reason) throw new Error("--reason is required");
-    requireRecommendation(v.option ?? [], v["no-recommend"]);
+    const cur = readTasks(path).find((r) => r.id === id);
+    checkWatchedOptions(cur ?? {}, v.option ?? []);
+    if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question: v.reason, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
     settleMembers(path, id!);
     console.log(`dispatched\t${id}`);
