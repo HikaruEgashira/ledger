@@ -88,7 +88,8 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
   return [
     "You auto-answer questions an agent asked about the user's own pull requests and work-tool tasks, using only the user's past answers as precedent.",
     "Answer a pending question ONLY when a past question is clearly the same kind of situation and the past choice transfers unambiguously.",
-    "The answer must be copied verbatim from that pending question's options. When unsure, omit the question.",
+    "The answer must be copied verbatim from that pending question's options, and must be the very same text the past answer chose. When unsure, omit the question.",
+    "Never answer with an option that posts, replies, comments, sends, creates a PR, pushes, merges, deletes, approves, re-authenticates, or runs outside the sandbox; those always stay with the human.",
     `Never answer "${HOLD}".`,
     `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is irreversible or speaks for the user on money, people or commitments.`,
     "Also rewrite the decision memory: short, general, reusable rules (Japanese, one line each) that capture the user's policy across past answers, merging the current memory; drop rules past answers contradict.",
@@ -111,6 +112,10 @@ export interface AutoAnswer {
   choice: string;
   precedent: number | typeof RECOMMENDED;
 }
+// Never auto-answered: anything that speaks outside, leaves the sandbox, touches credentials, or cannot be taken back.
+const RISKY = /サンドボックス外|sandbox|返信|投稿|送信|コメント|リアクション|スタンプ|メンション|下書き|PR\s*を?\s*(作|出|立)|push|プッシュ|merge|マージ|削除|delete|revoke|失効|承認|approve|認証|auth\b|login|ログイン|close|クローズ|閉じ|伝え|依頼|申請|招待|権限|付与|apply|deploy|デプロイ|実行/i;
+/** A negated action ("返信せず done", "投稿しない") is the safe side; only the affirmative wording counts. */
+export const riskyChoice = (choice: string) => choice !== CLOSE && RISKY.test(choice.replace(/[^\s、。（()）]*?(せず|しない|しません)/g, ""));
 /** The worker marked a recommendation: in the option itself, or by quoting the option's text in the question. */
 const recommends = (p: PendingDecision, choice: string) => choice.includes("推奨") || (p.question.includes("推奨") && p.question.includes(choice.slice(0, 20)));
 export function parseReply(text: string): { answers: unknown; memory: string[] | null } {
@@ -130,7 +135,14 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
   const done = new Set<string>();
   return raw.filter((a): a is AutoAnswer => {
     const p = byUrl.get(a?.url);
-    const ok = !!p && !done.has(p.url) && a.choice !== HOLD && p.options.includes(a.choice) && (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && !!ex[a.precedent]);
+    // A precedent transfers only as the very same answer; a loose analogy picking a different option is not precedent.
+    const ok =
+      !!p &&
+      !done.has(p.url) &&
+      a.choice !== HOLD &&
+      p.options.includes(a.choice) &&
+      !riskyChoice(a.choice) &&
+      (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && ex[a.precedent]?.choice === a.choice);
     if (ok) done.add(p!.url);
     return ok;
   });

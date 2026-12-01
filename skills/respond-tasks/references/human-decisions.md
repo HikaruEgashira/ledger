@@ -15,8 +15,11 @@ Dispatch instead of acting when the next step needs a decision only the user can
 Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
 
 ```sh
-<ctl> dispatch <ref> --reason "<question>" --option "<A>" --option "<B>"
+<ctl> dispatch <ref> --reason "<question>" --option "<A>（推奨）" --option "<B>"
+<ctl> dispatch <ref> --reason "<question>" --option "<A>" --option "<B>" --no-recommend "<why no option can be recommended>"
 ```
+
+The command refuses a dispatch that neither marks one option `（推奨）` nor says why none can be recommended. A marked option that is reversible and does not speak for the user is not a question: carry it out instead.
 
 `app/src/decide-dm.ts` posts the question to the user's DM and reads the reply; do not DM yourself.
 
