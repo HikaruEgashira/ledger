@@ -98,7 +98,7 @@ Reply through the API with a payload file, never with shell built from comment t
 
 Write replies as plain technical statements. Never open with agreement or
 apology ("おっしゃる通りです", "ご指摘ありがとうございます", "Great catch",
-"You're right"). No praise, no hedging filler.
+"You're right"). No praise, no hedging filler. Write every reply, commit message and PR text per the "文章の規則" section of the `communication` skill; its Slack send and draft rules do not apply here.
 
 ## Dispatch to the human and human decisions
 
