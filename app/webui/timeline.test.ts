@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Card } from "./dashboard.ts";
-import { lanes } from "./timeline.ts";
+import { plan, reports } from "./timeline.ts";
 
-const NOW = Date.parse("2026-12-01T00:00:00Z");
-const day = (n: number) => new Date(NOW - n * 864e5).toISOString();
 const card = (o: Partial<Card>): Card => ({
+  kind: "review",
   url: "https://github.com/o/r/pull/1",
   repository: "o/r",
   pr_number: 1,
@@ -23,32 +22,26 @@ const card = (o: Partial<Card>): Card => ({
   ...o,
 });
 
-test("splits phases at approval and merge and ends at completion", () => {
-  const [l] = lanes([card({ added_at: day(10), approved_at: day(8), merged_at: day(5), completed_at: day(2), status: "completed" })], "day", NOW).lanes;
-  expect(l.open).toBe(false);
-  expect(l.segments.map((s) => [s.phase, (NOW - s.from) / 864e5, (NOW - s.to) / 864e5])).toEqual([
-    ["added", 10, 8],
-    ["approved", 8, 5],
-    ["merged", 5, 2],
-  ]);
+test("review plan marks steps before the status done and the status step current", () => {
+  const p = plan(card({ status: "approved" }));
+  expect(p.steps.map((s) => s.state)).toEqual(["done", "done", "current", "pending", "pending"]);
+  expect(p.progress).toBe(40);
 });
 
-test("open cards run to now and older ones are clipped to the window", () => {
-  const { from, lanes: ls } = lanes([card({ added_at: day(45), approved_at: day(40) })], "day", NOW);
-  expect(ls[0].open).toBe(true);
-  expect(ls[0].segments).toEqual([{ phase: "approved", from, to: NOW }]);
+test("a status waiting on someone else shows its step as blocked", () => {
+  expect(plan(card({ status: "changes_requested" })).steps[0].state).toBe("blocked");
 });
 
-test("drops cards finished before the window or without intake time, newest first", () => {
-  const r = lanes(
-    [
-      card({ url: "old", added_at: day(50), completed_at: day(40) }),
-      card({ url: "none" }),
-      card({ url: "a", added_at: day(3) }),
-      card({ url: "b", added_at: day(1) }),
-    ],
-    "day",
-    NOW,
-  );
-  expect(r.lanes.map((l) => l.card.url)).toEqual(["b", "a"]);
+test("completed and merged-authored plans are full", () => {
+  expect(plan(card({ status: "completed" })).progress).toBe(100);
+  expect(plan(card({ kind: "authored", status: "mine_ready_to_merge", merged_at: "2026-12-01T00:00:00Z" })).progress).toBe(100);
+});
+
+test("reports merge milestones with matching log lines, newest first", () => {
+  const r = card({ added_at: "2026-12-01T00:00:00Z", approved_at: "2026-12-01T02:00:00Z" });
+  const logs = [
+    { source: "worker", level: "warn" as const, ts: "2026-12-01T01:00:00Z", links: [r.url], msg: "retry\nstack" },
+    { source: "worker", level: "info" as const, ts: "2026-12-01T03:00:00Z", links: ["https://github.com/o/r/pull/2"], msg: "other" },
+  ];
+  expect(reports(r, logs).map((x) => x.text)).toEqual(["Approved", "retry", "Added to ledger"]);
 });
