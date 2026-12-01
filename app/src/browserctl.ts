@@ -1,0 +1,217 @@
+// Browser proxy: drive the owner's running Firefox (WebDriver BiDi on 127.0.0.1:9222) for browser-only steps
+// of a task on the ledger. Only tasks of the `browser` source, only tabs this tool opened, never credentials.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { exec } from "./lib/util.ts";
+import { readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
+
+const ROOT = resolve(import.meta.dir, "../..");
+export const TABS = join(ROOT, "logs", "browser-tabs.json");
+const LOCK = join(ROOT, "logs", "browser.lock");
+export const ENDPOINT = process.env.LEDGER_BIDI ?? "ws://127.0.0.1:9222/session";
+/** The label hikaevi (or anyone) puts on an issue whose remaining step needs the owner's browser session. */
+export const LABEL = "factory:needs-browser";
+export const DONE_LABEL = "browser:done";
+export const OWNERS = ["gh-intel", "HikaruEgashira"];
+/** Hosts a task may open. A page elsewhere (a link followed by a click) is read-only until a human looks. */
+export const HOSTS = [/^github\.com$/, /^dash\.cloudflare\.com$/, /(^|\.)gh-intel\.com$/, /^console\.aws\.amazon\.com$/, /(^|\.)signin\.aws\.amazon\.com$/];
+
+export const allowedUrl = (u: string): boolean => {
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" && HOSTS.some((h) => h.test(x.hostname));
+  } catch {
+    return false;
+  }
+};
+
+/** A credential step: passkey, password, one-time code, sudo. The agent never answers these; the human does. */
+export function authChallenge(p: { url: string; text: string; credInput: boolean }): string | null {
+  if (p.credInput) return "password field";
+  const u = p.url.toLowerCase();
+  if (/\/sessions\/(two-factor|sudo|verified-device)|\/sudo\b|webauthn|passkey|\/login\b|\/signin\b|\/oauth\/authorize/.test(u)) return `auth url ${new URL(p.url).pathname}`;
+  const t = p.text.slice(0, 4000);
+  if (/Confirm access|Use your passkey|Use passkey|Authentication code|two-factor|Verify your identity|Sign in to GitHub|Enter your password|パスキー|認証コード/i.test(t)) return "auth prompt on page";
+  return null;
+}
+
+/** Collect: one search call for every open labeled issue of the owners; one task per issue. */
+export function collect(run = exec): Incoming[] {
+  const q = `${OWNERS.map((o) => `org:${o}`).join(" ")} is:issue is:open label:${LABEL}`;
+  const r = run(["gh", "api", "-X", "GET", "search/issues", "-f", `q=${q}`, "-f", "per_page=50", "--jq", ".items"], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`search failed: ${r.stderr.trim()}`);
+  return (JSON.parse(r.stdout || "[]") as any[]).map((i) => ({
+    source: "browser",
+    axis: "review" as const,
+    id: "",
+    url: i.html_url,
+    title: String(i.title).slice(0, 200),
+    counterpart: i.user?.login ?? "",
+    activity: i.updated_at,
+    ball: "mine" as const,
+    summary: String(i.body ?? "").slice(0, 300),
+  }));
+}
+
+// --- tab ownership ----------------------------------------------------------------
+type Tabs = Record<string, string[]>; // task id -> browsing context ids this tool opened
+export const readTabs = (path = TABS): Tabs => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
+export const writeTabs = (t: Tabs, path = TABS) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(t, null, 2) + "\n");
+};
+
+/** Only a live task of the browser source may drive the browser. */
+export function assertTask(id: string, rows: TaskRow[] = readTasks(TASK_LEDGER)): TaskRow {
+  const r = rows.find((x) => x.id === id);
+  if (!r) throw new Error(`not on the ledger: ${id}`);
+  if (r.source !== "browser") throw new Error(`not a browser task: ${id}`);
+  if (r.ball === "done") throw new Error(`task is done: ${id}`);
+  return r;
+}
+
+// --- BiDi session -----------------------------------------------------------------
+/** The endpoint allows one session: serialize ledger callers, retry while another holder finishes. */
+async function withBrowser<T>(fn: (b: any) => Promise<T>): Promise<T> {
+  mkdirSync(dirname(LOCK), { recursive: true });
+  for (let i = 0; ; i++) {
+    try {
+      mkdirSync(LOCK);
+      break;
+    } catch {
+      // A holder that died leaves the lock; it is stale after 10 minutes.
+      try {
+        if (Date.now() - Bun.file(LOCK).lastModified > 600_000) rmSync(LOCK, { recursive: true, force: true });
+      } catch {}
+      if (i > 200) throw new Error("browser lock busy");
+      await Bun.sleep(1500);
+    }
+  }
+  const { default: puppeteer } = await import("puppeteer-core");
+  let b: any;
+  try {
+    for (let i = 0; ; i++) {
+      try {
+        b = await puppeteer.connect({ protocol: "webDriverBiDi", browserWSEndpoint: ENDPOINT });
+        break;
+      } catch (e: any) {
+        if (i >= 40 || !/Maximum number of active sessions|ECONNREFUSED/.test(String(e?.message))) throw e;
+        await Bun.sleep(3000);
+      }
+    }
+    return await fn(b);
+  } finally {
+    // Always end the session: a dropped session blocks the endpoint until Firefox restarts.
+    await b?.disconnect().catch(() => {});
+    rmSync(LOCK, { recursive: true, force: true });
+  }
+}
+
+const ctx = (p: any): string => p.mainFrame()._id;
+async function ownPage(b: any, id: string): Promise<any> {
+  const mine = readTabs()[id] ?? [];
+  const pages = (await b.pages()).filter((p: any) => mine.includes(ctx(p)));
+  if (!pages.length) throw new Error(`no tab opened for ${id}; run open first`);
+  return pages[pages.length - 1];
+}
+async function state(p: any) {
+  const url: string = p.url();
+  const { text, credInput } = await p.evaluate(() => ({
+    text: document.body?.innerText ?? "",
+    credInput: [...document.querySelectorAll('input[type^="pass"],input[autocomplete="one-time-code"]')].some((e: any) => e.offsetParent !== null),
+  }));
+  return { url, text, credInput, challenge: authChallenge({ url, text, credInput }) };
+}
+const settle = (p: any) => p.waitForNetworkIdle({ idleTime: 800, timeout: 15_000 }).catch(() => {});
+
+/** Exit 3 = a credential step: the tab is in front and the human's turn. */
+const HUMAN = 3;
+function report(s: { url: string; text: string; challenge: string | null }, max = 3000) {
+  console.log(JSON.stringify({ url: s.url, challenge: s.challenge, text: s.text.slice(0, max) }));
+  return s.challenge ? HUMAN : 0;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [cmd, id, ...rest] = argv;
+  if (cmd === "collect") {
+    for (const i of collect()) console.log(JSON.stringify(i));
+    return 0;
+  }
+  const ops = ["open", "goto", "read", "click", "fill", "shot", "handoff", "close"];
+  if (!cmd || !ops.includes(cmd) || !id) {
+    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | close ID");
+    return 2;
+  }
+  assertTask(id);
+  return withBrowser(async (b) => {
+    if (cmd === "open" || cmd === "goto") {
+      const url = rest[0] ?? "";
+      if (!allowedUrl(url)) throw new Error(`host not allowed: ${url}`);
+      let p: any;
+      if (cmd === "open") {
+        p = await b.newPage();
+        const t = readTabs();
+        t[id] = [...(t[id] ?? []), ctx(p)];
+        writeTabs(t);
+      } else p = await ownPage(b, id);
+      await p.goto(url, { waitUntil: "load", timeout: 60_000 });
+      await settle(p);
+      return report(await state(p));
+    }
+    const p = await ownPage(b, id);
+    if (cmd === "read") return report(await state(p), 8000);
+    if (cmd === "handoff") {
+      await p.bringToFront();
+      const s = await state(p);
+      console.log(JSON.stringify({ url: s.url, challenge: s.challenge, front: true }));
+      return 0;
+    }
+    if (cmd === "close") {
+      await p.close();
+      const t = readTabs();
+      t[id] = (t[id] ?? []).filter((c) => c !== ctx(p));
+      writeTabs(t);
+      return 0;
+    }
+    if (cmd === "shot") {
+      await p.screenshot({ path: rest[0], fullPage: false });
+      console.log(rest[0]);
+      return 0;
+    }
+    const before = await state(p);
+    if (before.challenge) return report(before);
+    if (!allowedUrl(before.url)) throw new Error(`refusing to act off the allowed hosts: ${before.url}`);
+    if (cmd === "click") {
+      const want = rest.join(" ").trim();
+      const hit = await p.evaluate((w: string) => {
+        const els = [...document.querySelectorAll('button, a, input[type=submit], input[type=button], [role=button], [role=menuitem], label, summary')] as any[];
+        const el = els.find((e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").trim() === w && e.offsetParent !== null);
+        if (!el) return false;
+        el.scrollIntoView({ block: "center" });
+        el.click();
+        return true;
+      }, want);
+      if (!hit) throw new Error(`no visible control named: ${want}`);
+    } else {
+      const [sel, ...v] = rest;
+      const el = await p.$(sel);
+      if (!el) throw new Error(`no element: ${sel}`);
+      const kind = await el.evaluate((e: any) => `${e.type ?? ""} ${e.autocomplete ?? ""}`);
+      if (/password|one-time-code/.test(kind)) return report({ ...before, challenge: "credential field" });
+      await el.evaluate((e: any) => { e.value = ""; });
+      await el.type(v.join(" "));
+    }
+    await settle(p);
+    return report(await state(p));
+  });
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (c) => process.exit(c),
+    (e) => {
+      console.error(String(e?.message ?? e));
+      process.exit(1);
+    },
+  );
+}

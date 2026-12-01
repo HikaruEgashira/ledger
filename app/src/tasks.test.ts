@@ -162,11 +162,12 @@ describe("recent cursor", () => {
 
 describe("sources", () => {
   it("loads connectors from skills/sources and keeps existing id formats", () => {
-    expect(loadSources().map((s) => s.name)).toEqual(["github", "jira", "slack"]);
+    expect(loadSources().map((s) => s.name)).toEqual(["browser", "github", "jira", "slack"]);
     expect(idFromUrl("https://x.slack.com/archives/C01ABC/p1794971997292459")).toBe("slack:C01ABC:1794971997.292459");
     expect(idFromUrl("https://x.atlassian.net/browse/OPS2-8420?focusedCommentId=1")).toBe("jira:OPS2-8420");
     expect(idFromUrl("https://evil.example/browse/OPS2-8420")).toBeNull();
     expect(idFromUrl("http://x.atlassian.net/browse/OPS2-8420")).toBeNull();
+    expect(idFromUrl("https://github.com/gh-intel/hikaevi/issues/12")).toBe("browser:gh-intel/hikaevi#12");
   });
   it("accepts a new connector from its SOURCE.md alone", () => {
     const linear = parseSource(`---\nname: linear\nmcp: linear\nhosts: [linear.app]\nrecord: true\nid: '{scope}-{key}'\nurls:\n  - match: '/issue/(?<scope>[A-Z]+)-(?<key>\\d+)'\n---\n`);
