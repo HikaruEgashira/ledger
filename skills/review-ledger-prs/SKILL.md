@@ -204,7 +204,8 @@ points per hour) with every other session on the same token. Spend it once:
    absent, create an authenticated local checkout with standard Git tooling.
 
 3. Restate the PR's intent from its description, commits and linked issue
-   before reading the diff; when the intent is unclear, dispatch. Review the
+   before reading the diff; dispatch only when the intent stays unclear after
+   reading all three and the diff. Review the
    exact `baseRefOid...headRefOid` diff in an isolated checkout against that
    intent. Use a standard Git worktree. Read all repository instructions,
    inspect callers and tests, run proportionate tests and linters, and perform

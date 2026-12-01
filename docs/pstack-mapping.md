@@ -33,10 +33,14 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
   - pstack: opening-a-pr playbook（`type(scope): subject`、briefing 形式の見出し、draft にしない）
   - ledger: `respond-tasks` の「Changes as pull requests」手順 4。本文は日本語
 
+- 可逆な作業では人を待たない（自律度）
+  - pstack: `principle-never-block-on-the-human`、`poteto-mode` の Autonomy（進めてから提示する、実験で決められる分岐は聞かない、No も正当な答え、不可逆な操作だけ止まる）
+  - ledger: `respond-tasks/references/human-decisions.md`（全 respond worker 共通）と `review-ledger-prs` の手順 3。読む・実行する・小さな probe で決まる分岐は dispatch しない。推奨を採用して進める既存の規則に加える
+  - 境界: 不可逆な操作（force-push、データ削除、deploy、第三者への本人名義の発言）、policy 上の判断、intent を超える scope、`for` 付き task の本人名義の操作、review-only は変えない
+
 ## 取り入れなかったもの
 
-- 「人に聞かず進める」自律度（`principle-never-block-on-the-human`、`poteto-mode` の Autonomy）
-  - ledger の dispatch policy と、`for` 付き task、review-only の規則が優先する
+- 外部操作（チーム chat、チケット更新）を聞かずに進める規則。ledger では各 connector の `SOURCE.md` が返信先と下書きに留める範囲を決める
 - babysit の「rebase しない」
   - `respond-authored-prs` は conflict を base の merge で解決する規則を持つ
 - 22 の playbook から選ぶ入口、`/setup-pstack` による役割ごとのモデル設定、複数モデルのレビューパネル、`arena`、`swarm`
