@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -211,5 +211,14 @@ describe("sync phases", () => {
     expect(JSON.parse(main.slice(main.indexOf("["))).every((p: any) => p.keywords.length === 0)).toBe(true);
     const kw = syncPrompt(ledger, src, Date.now(), "keyword");
     if (kw) expect(JSON.parse(kw.slice(kw.indexOf("["))).every((p: any) => !("recent_from" in p) && !("people" in p))).toBe(true);
+  });
+});
+
+describe("excluded scopes", () => {
+  it("drops items from excluded channels only", () => {
+    const ex = (s: string) => new Set(s === "slack" ? ["CTEST"] : []);
+    expect(excludedScope("slack:CTEST:1.2", ex)).toBe(true);
+    expect(excludedScope("slack:COTHER:1.2", ex)).toBe(false);
+    expect(excludedScope("jira:CTEST-1", ex)).toBe(false);
   });
 });
