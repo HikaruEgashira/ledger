@@ -97,7 +97,8 @@ export function scopeExcluder(scopes: { name: string; exclude_repo_patterns?: st
   const by = new Map(scopes.map((s) => [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days }]));
   return (url, scope, updatedAt) => {
     const s = by.get(scope);
-    if (!s) return false;
+    // A scope removed from config stops its rows too; direct requests have no scope entry.
+    if (!s) return scope !== DIRECT && by.size > 0;
     if (s.repo(url)) return true;
     return !!(s.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000);
   };
