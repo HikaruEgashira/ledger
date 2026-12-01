@@ -24,7 +24,7 @@ query($q: String!, $cursor: String) {
 }
 `;
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; review_approved?: boolean; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -37,8 +37,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
     // review_required alone selects every org PR that branch rules block on a review.
     if (s.authors?.length && s.repo) throw new PollerExit(`${where}: scope ${s.name} needs exactly one of authors or repo`);
     // stale_hours alone selects every org PR nobody has touched for that long.
-    if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours)
-      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo, review_required or stale_hours`);
+    if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours && !s.pending_check)
+      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo, review_required, stale_hours or pending_check`);
     if (s.repo && !s.repo.startsWith(`${orgName}/`))
       throw new PollerExit(`${where}: scope ${s.name} repo must be under ${orgName}`);
     if (s.repos?.length && (!s.authors?.length || !s.repos.every((r) => r.startsWith(`${orgName}/`))))
@@ -70,8 +70,8 @@ export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
     base = [where, ...(s.authors ?? []).map((a) => `author:${a}`)].join(" ");
   }
   if (s.review_required) base += " review:required";
-  // review_approved: PRs one approval already satisfies on GitHub but validate-pr-review-app holds at 2 (untrusted bot commits).
-  if (s.review_approved) base += " review:approved";
+  // pending_check: approved on GitHub but the named check still blocks (validate-pr-review-app wants a second approval).
+  if (s.pending_check) base += " review:approved draft:false";
   if (s.title) base += ` in:title "${s.title}"`;
   // stale_hours: only ready PRs nobody has touched for that long (fetchOpenPrs searches these on every poll).
   if (s.stale_hours) base += " draft:false";
@@ -108,6 +108,14 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
   }
 }
 
+/** True when the head has the named check and none of its runs succeeded; repos without the check are not ours to unblock. */
+export function checkBlocks(url: string, head: string, name: string, gh: Gh = runGh): boolean {
+  const repo = url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "");
+  const out = gh(["api", `repos/${repo}/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`, "--jq", "[.check_runs[].conclusion]"]);
+  const conclusions: (string | null)[] = JSON.parse(out);
+  return conclusions.length > 0 && !conclusions.includes("success");
+}
+
 // Globs (`*` only) filtered after search: GitHub caps a search query at 256 chars, so long -repo: lists do not fit.
 export function repoExcluder(patterns: string[] = []): (url: string) => boolean {
   const res = patterns.map((p) => new RegExp(`^https://github\\.com/${p.split("*").map(escapeRe).join("[^/]*")}/pull/`, "i"));
@@ -121,7 +129,8 @@ export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = run
     const excluded = repoExcluder(s.exclude_repo_patterns);
     // A stale PR is by definition not updated since the last poll, so its scope ignores the incremental cursor.
     for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName))
-      if (!found.has(url) && !excluded(url)) found.set(url, [head, s.name]);
+      if (!found.has(url) && !excluded(url) && (!s.pending_check || checkBlocks(url, head, s.pending_check, gh)))
+        found.set(url, [head, s.name]);
   }
   return found;
 }
