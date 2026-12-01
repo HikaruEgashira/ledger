@@ -48,6 +48,8 @@ export interface Job {
   exit_code?: number | null;
   evidence?: string | null;
   revivals?: number;
+  /** It failed while another worker succeeded, so the failure is the PR's own and an outage revival does not apply. */
+  peer_ok?: boolean;
   /** Model override this attempt ran on; "default" means worker_command as configured. */
   model?: string;
   /** Claude session pinned for this attempt (--session-id), resumed afterwards for its summary. */
@@ -184,8 +186,9 @@ export function plan(
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
     for (const j of Object.values(next))
-      if (j.state === "exhausted" && (j.revivals ?? 0) < MAX_REVIVALS)
+      if (j.state === "exhausted" && !j.peer_ok && (j.revivals ?? 0) < MAX_REVIVALS)
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
+      else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
     if (!next[t.url]) next[t.url] = { ...t, state: "waiting", attempts: 0, enqueued_at: iso };
   const running = Object.values(next).filter((j) => j.state === "running").length;
