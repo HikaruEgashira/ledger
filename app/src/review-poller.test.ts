@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { fetchOpenPrs, type Gh, repoExcluder, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
+import { checkBlocks, fetchOpenPrs, type Gh, repoExcluder, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
 
 const ORG = "example-org";
 const url = (n: number) => `https://github.com/${ORG}/repo/pull/${n}`;
@@ -72,9 +72,13 @@ describe("loadScopes", () => {
     const s = loadScopes({ ...c, exclude_reviewers: ["bot"] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
-  it("review_approved narrows bot authors to PRs one approval already passes", () => {
-    const s = loadScopes({ scopes: [{ name: "a", authors: ["app/devin-ai-integration"], review_approved: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
-    expect(qualifier(s[0], ORG)).toBe(`org:${ORG} author:app/devin-ai-integration review:approved`);
+  it("pending_check selects approved ready PRs whose check still blocks", () => {
+    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:approved draft:false`);
+    const gh = (out: string) => () => out;
+    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh('["failure"]'))).toBe(true);
+    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh('["failure","success"]'))).toBe(false);
+    expect(checkBlocks(`https://github.com/${ORG}/r/pull/1`, "abc", "validate-review", gh("[]"))).toBe(false);
   });
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
@@ -110,7 +114,7 @@ describe("loadScopes", () => {
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
     [{ scopes: [{ name: "a", repo: `${ORG}/r`, profile: "missing.md" }] }, "cfg: scope a profile not found"],
-    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
+    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required, stale_hours or pending_check"],
     [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r`, profile: "profiles/p.md" }] }, "cfg: scope a needs exactly one of authors or repo"],
     [{ scopes: [{ name: "a", repo: "other/r", profile: "profiles/p.md" }] }, `cfg: scope a repo must be under ${ORG}`],
     [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"], profile: "profiles/p.md" }] }, `cfg: scope a repos needs authors and ${ORG} repos`],
