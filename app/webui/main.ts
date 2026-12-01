@@ -453,6 +453,8 @@ interface Pending {
   held: boolean;
 }
 let pending: Pending[] = [];
+// null until the first successful load: an unloaded or failing API must not read as "nothing pending".
+let decisionsError: string | null = "loading…";
 const FIXED: Record<string, string> = { "Close PR": "danger", "Hold": "mute", "Retry": "mute" };
 // Re-render rebuilds cards, so drafts and in-flight state live outside the DOM keyed by url@head.
 const drafts = new Map<string, string>();
@@ -487,7 +489,7 @@ function renderDecide() {
   const active = document.activeElement as HTMLInputElement | null;
   const focusKey = active?.classList.contains("free") ? active.dataset.key : undefined;
   const caret = focusKey ? [active!.selectionStart, active!.selectionEnd] : null;
-  if (!pending.length) return root.replaceChildren(el("div", "meta", "No pending decisions"));
+  if (!pending.length) return root.replaceChildren(el("div", "meta", decisionsError ?? "No pending decisions"));
   let refocus: HTMLInputElement | null = null;
   root.replaceChildren(
     ...pending.map((p) => {
@@ -538,11 +540,13 @@ function renderDecide() {
 async function refreshDecisions() {
   try {
     const res = await fetch("/api/decisions", { cache: "no-store" });
-    if (res.ok) {
-      pending = await res.json();
-      render();
-    }
-  } catch {}
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    pending = await res.json();
+    decisionsError = null;
+  } catch (e) {
+    decisionsError = `Failed to load decisions: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  render();
 }
 function render() {
   document.body.classList.toggle("dash", state.view === "dash");
@@ -642,6 +646,9 @@ events.onmessage = () => {
   void refreshDecisions();
 };
 setInterval(refreshLogs, 30_000);
+// Answers and dispatches live outside the ledgers the event stream watches, so poll as well as listen.
+void refreshDecisions();
+setInterval(refreshDecisions, 30_000);
 
 const syncButton = document.getElementById("sync") as HTMLButtonElement;
 syncButton.onclick = () => {

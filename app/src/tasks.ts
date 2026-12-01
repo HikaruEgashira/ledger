@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (tasks.jsonl) on the same queue as PRs: review = they asked me, respond = I asked them.
+import { requireRecommendation } from "./lib/recommend.ts";
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -362,13 +363,14 @@ if (import.meta.main) {
       axis: { type: "string" },
       title: { type: "string" },
       link: { type: "string", multiple: true },
+      "no-recommend": { type: "string" },
     },
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]...|decide ID --choice T|check ID}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY]|decide ID --choice T|check ID}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path));
@@ -434,6 +436,7 @@ if (import.meta.main) {
   }
   if (cmd === "dispatch") {
     if (!v.reason) throw new Error("--reason is required");
+    requireRecommendation(v.option ?? [], v["no-recommend"]);
     update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question: v.reason, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
     settleMembers(path, id!);
     console.log(`dispatched\t${id}`);
