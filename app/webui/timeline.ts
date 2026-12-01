@@ -12,7 +12,7 @@ export interface Report {
   level: Level;
 }
 
-const REVIEW = ["Review", "Approve", "Merge", "Release", "Monitor"];
+const REVIEW = ["レビュー", "承認", "マージ", "リリース", "監視"];
 // Status → index of the step in progress; past the end means everything is done.
 const REVIEW_AT: Record<string, number> = {
   ready_to_approve: 1,
@@ -27,9 +27,9 @@ const REVIEW_AT: Record<string, number> = {
   completed: 5,
   closed: 5,
 };
-const AUTHORED = ["Open", "Review", "Respond", "Merge"];
+const AUTHORED = ["作成", "レビュー待ち", "対応", "マージ"];
 const AUTHORED_AT: Record<string, number> = { mine_review_requested: 1, mine_changes_requested: 2, mine_ready_to_merge: 3, closed: 4 };
-const TASK = ["Intake", "Work", "Done"];
+const TASK = ["受付", "作業", "完了"];
 const BLOCKED = new Set(["changes_requested", "human_required", "error", "recovering", "delivery_abandoned"]);
 
 function current(r: Card): { labels: string[]; at: number } {
@@ -48,36 +48,37 @@ export function plan(r: Card): Plan {
 }
 
 const MILESTONES: [keyof Card, string][] = [
-  ["added_at", "Added to ledger"],
-  ["changes_requested_at", "Changes requested"],
-  ["approved_at", "Approved"],
-  ["merged_at", "Merged"],
-  ["completed_at", "Completed"],
+  ["added_at", "台帳に追加"],
+  ["changes_requested_at", "修正依頼"],
+  ["approved_at", "承認"],
+  ["merged_at", "マージ"],
+  ["completed_at", "完了"],
 ];
 
 const EVENT: Record<string, string> = {
-  QUEUE_STARTED: "Worker started",
-  QUEUE_DONE: "Worker finished",
-  QUEUE_FAILED: "Worker failed",
-  HEAD_CHANGED: "New commits pushed",
-  BASE_CHANGED: "Base branch moved",
-  PR_UPDATED: "PR updated",
-  AUTO_DECIDED: "Auto-decided",
-  MERGED: "Merged",
-  CLOSED: "Closed",
-  CI_FAILED: "CI failed",
-  CI_INVALIDATED_DECISION: "CI change invalidated the decision",
-  CHANGES_REQUESTED: "Changes requested",
-  REQUEST_ADDED: "Review requested",
-  REQUEST_REMOVED: "Review request removed",
-  REQUEST_UPDATED: "Review request updated",
-  DISMISSED_REVIEW_ADDED: "Review dismissed",
-  SYNC_DEFERRED: "Sync deferred",
-  SYNC_FAILED: "Sync failed",
-  SYNC_HALTED: "Sync halted",
-  RATE_LIMITED: "Rate limited",
+  QUEUE_STARTED: "ワーカー開始",
+  QUEUE_DONE: "ワーカー終了",
+  QUEUE_FAILED: "ワーカー失敗",
+  HEAD_CHANGED: "新しいコミット",
+  BASE_CHANGED: "ベースブランチ更新",
+  PR_UPDATED: "PR 更新",
+  AUTO_DECIDED: "自動判断",
+  MERGED: "マージ",
+  CLOSED: "クローズ",
+  CI_FAILED: "CI 失敗",
+  CI_INVALIDATED_DECISION: "CI の変化で判断を無効化",
+  CHANGES_REQUESTED: "修正依頼",
+  REQUEST_ADDED: "レビュー依頼",
+  REQUEST_REMOVED: "レビュー依頼取り消し",
+  REQUEST_UPDATED: "レビュー依頼更新",
+  DISMISSED_REVIEW_ADDED: "レビュー却下",
+  SYNC_DEFERRED: "同期延期",
+  SYNC_FAILED: "同期失敗",
+  SYNC_HALTED: "同期停止",
+  RATE_LIMITED: "レート制限",
 };
 const short = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{12,}$/.test(v) ? v.slice(0, 7) : v);
+const KEY: Record<string, string> = { exit_code: "終了コード", head_sha: "head", base_sha: "base", merge_sha: "merge", attempt: "試行", choice: "選択", error: "エラー", checks: "チェック" };
 const SKIP = new Set(["event", "url", "at", "precedent"]);
 
 // JSON log lines become "Event · key value"; plain text loses the item's own URL.
@@ -89,7 +90,7 @@ export function humanize(msg: string, url: string): string {
       const name = typeof d.event === "string" ? (EVENT[d.event] ?? d.event.toLowerCase().replaceAll("_", " ")) : "";
       const rest = Object.entries(d)
         .filter(([k, v]) => !SKIP.has(k) && v !== null && v !== "" && !(k === "exit_code" && v === 0))
-        .map(([k, v]) => `${k.replaceAll("_", " ")} ${typeof v === "object" ? JSON.stringify(v) : short(v)}`);
+        .map(([k, v]) => `${KEY[k] ?? k.replaceAll("_", " ")} ${typeof v === "object" ? JSON.stringify(v) : short(v)}`);
       return [name, ...rest].filter(Boolean).join(" · ");
     } catch {}
   }

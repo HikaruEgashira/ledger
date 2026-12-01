@@ -126,7 +126,7 @@ function renderSide() {
   head.append(title, close);
   const sub = el("div", "side-sub", `${r.pr_number ? `${r.repository}#${r.pr_number}` : r.repository} · ${r.status}`);
   const prog = el("div", "side-prog");
-  prog.append(el("span", null, "Progress"), el("b", null, `${p.progress}%`));
+  prog.append(el("span", null, "進捗"), el("b", null, `${p.progress}%`));
   const bar = el("div", "side-bar");
   const fill = el("span");
   fill.style.width = `${p.progress}%`;
@@ -140,9 +140,9 @@ function renderSide() {
     li.append(el("time", null, fmtJst(x.ts).slice(5, 16)), el("span", null, x.text));
     feed.append(li);
   }
-  const more = el("button", "side-more", "Open in log");
+  const more = el("button", "side-more", "ログで開く");
   more.onclick = () => showLogsFor(r.url);
-  root.replaceChildren(head, sub, prog, bar, steps, el("h3", null, "Reports"), rep.length ? feed : el("div", "side-sub", "No reports"), more);
+  root.replaceChildren(head, sub, prog, bar, steps, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);

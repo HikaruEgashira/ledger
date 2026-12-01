@@ -43,13 +43,13 @@ test("reports merge milestones with matching log lines, newest first", () => {
     { source: "worker", level: "warn" as const, ts: "2026-12-01T01:00:00Z", links: [r.url], msg: "retry\nstack" },
     { source: "worker", level: "info" as const, ts: "2026-12-01T03:00:00Z", links: ["https://github.com/o/r/pull/2"], msg: "other" },
   ];
-  expect(reports(r, logs).map((x) => x.text)).toEqual(["Approved", "retry", "Added to ledger"]);
+  expect(reports(r, logs).map((x) => x.text)).toEqual(["承認", "retry", "台帳に追加"]);
 });
 
 test("humanize turns JSON events into readable text and drops the item URL", () => {
   const u = "https://github.com/o/r/pull/1";
-  expect(humanize(`{"event":"QUEUE_FAILED","url":"${u}","exit_code":1,"at":"x"}`, u)).toBe("Worker failed · exit code 1");
-  expect(humanize(`{"event":"QUEUE_DONE","url":"${u}","exit_code":0}`, u)).toBe("Worker finished");
-  expect(humanize(`{"event":"HEAD_CHANGED","url":"${u}","head_sha":"fe983d4aaaaaaaaaaaaa"}`, u)).toBe("New commits pushed · head sha fe983d4");
+  expect(humanize(`{"event":"QUEUE_FAILED","url":"${u}","exit_code":1,"at":"x"}`, u)).toBe("ワーカー失敗 · 終了コード 1");
+  expect(humanize(`{"event":"QUEUE_DONE","url":"${u}","exit_code":0}`, u)).toBe("ワーカー終了");
+  expect(humanize(`{"event":"HEAD_CHANGED","url":"${u}","head_sha":"fe983d4aaaaaaaaaaaaa"}`, u)).toBe("新しいコミット · head fe983d4");
   expect(humanize(`skip\t${u}\tstack not ready`, u)).toBe("skip stack not ready");
 });
