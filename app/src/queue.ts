@@ -92,17 +92,23 @@ const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
 
 /** Rows a worker should process now: scoped or directly requested, queued or awaiting post-approval verification. */
 // A scope's exclude_repo_patterns also holds for rows already in the ledger, not only for new search hits.
-export function scopeExcluder(scopes: { name: string; exclude_repo_patterns?: string[] }[] = localConfig().scopes ?? []): (url: string, scope: string) => boolean {
-  const by = new Map(scopes.map((s) => [s.name, repoExcluder(s.exclude_repo_patterns)]));
-  return (url, scope) => by.get(scope)?.(url) ?? false;
+// Re-applies scope filters every tick so narrowing a scope also drops PRs already listed under it.
+export function scopeExcluder(scopes: { name: string; exclude_repo_patterns?: string[]; max_age_days?: number }[] = localConfig().scopes ?? [], now = Date.now()): (url: string, scope: string, updatedAt?: string) => boolean {
+  const by = new Map(scopes.map((s) => [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days }]));
+  return (url, scope, updatedAt) => {
+    const s = by.get(scope);
+    if (!s) return false;
+    if (s.repo(url)) return true;
+    return !!(s.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000);
+  };
 }
 
-export function targets(rows: Row[], excluded: (url: string, scope: string) => boolean = scopeExcluder()): Target[] {
+export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
     const scope = rowScope(r) ?? (r.review_request?.active ? DIRECT : null);
     if (!scope) continue;
-    if (excluded(r.url, scope)) continue;
+    if (excluded(r.url, scope, r.live?.updatedAt)) continue;
     if (r.live?.isDraft) continue; // drafts are not ready for review; they re-enter once marked ready
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;
