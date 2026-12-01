@@ -24,7 +24,7 @@ query($q: String!, $cursor: String) {
 }
 `;
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; review_approved?: boolean; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -70,6 +70,8 @@ export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
     base = [where, ...(s.authors ?? []).map((a) => `author:${a}`)].join(" ");
   }
   if (s.review_required) base += " review:required";
+  // review_approved: PRs one approval already satisfies on GitHub but validate-pr-review-app holds at 2 (untrusted bot commits).
+  if (s.review_approved) base += " review:approved";
   if (s.title) base += ` in:title "${s.title}"`;
   // stale_hours: only ready PRs nobody has touched for that long (fetchOpenPrs searches these on every poll).
   if (s.stale_hours) base += " draft:false";
