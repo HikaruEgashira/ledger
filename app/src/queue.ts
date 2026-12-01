@@ -9,6 +9,7 @@ import { oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
+import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
@@ -89,11 +90,18 @@ export function ciKey(checks: unknown): string {
 const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
 
 /** Rows a worker should process now: scoped or directly requested, queued or awaiting post-approval verification. */
-export function targets(rows: Row[]): Target[] {
+// A scope's exclude_repo_patterns also holds for rows already in the ledger, not only for new search hits.
+export function scopeExcluder(scopes: { name: string; exclude_repo_patterns?: string[] }[] = localConfig().scopes ?? []): (url: string, scope: string) => boolean {
+  const by = new Map(scopes.map((s) => [s.name, repoExcluder(s.exclude_repo_patterns)]));
+  return (url, scope) => by.get(scope)?.(url) ?? false;
+}
+
+export function targets(rows: Row[], excluded: (url: string, scope: string) => boolean = scopeExcluder()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
     const scope = rowScope(r) ?? (r.review_request?.active ? DIRECT : null);
     if (!scope) continue;
+    if (excluded(r.url, scope)) continue;
     if (r.live?.isDraft) continue; // drafts are not ready for review; they re-enter once marked ready
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;

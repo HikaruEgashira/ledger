@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { fetchOpenPrs, type Gh, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
+import { fetchOpenPrs, type Gh, repoExcluder, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
 
 const ORG = "example-org";
 const url = (n: number) => `https://github.com/${ORG}/repo/pull/${n}`;
@@ -30,6 +30,27 @@ function fakeGh(pages: Record<string, [string, string][]>[], remaining = 5000): 
   return { gh, calls };
 }
 
+describe("repoExcluder", () => {
+  it("matches repo globs and leaves other repos", () => {
+    const ex = repoExcluder([`${ORG}/terraform-*`, `${ORG}/core-infra`]);
+    expect(ex(`https://github.com/${ORG}/terraform-aws-ecr/pull/1`)).toBe(true);
+    expect(ex(`https://github.com/${ORG}/core-infra/pull/2`)).toBe(true);
+    expect(ex(`https://github.com/${ORG}/core-infra-x/pull/3`)).toBe(false);
+    expect(ex(`https://github.com/${ORG}/web-app/pull/4`)).toBe(false);
+  });
+  it("lets a later scope take a PR an earlier scope excluded", () => {
+    const scopes = loadScopes({ scopes: [
+      { name: "a", authors: ["x"], exclude_repo_patterns: [`${ORG}/re*`], profile: config.scopes[0].profile },
+      { name: "b", repo: `${ORG}/repo`, profile: config.scopes[0].profile },
+    ] }, workspace(), ORG, "cfg");
+    const gh: Gh = () => fakeGh([{ a: [[url(1), "h1"]] }]).gh([]);
+    expect([...fetchOpenPrs(scopes, null, gh, ORG)]).toEqual([[url(1), ["h1", "b"]]]);
+  });
+  it("rejects patterns outside the org", () => {
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["x"], exclude_repo_patterns: ["*"], profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
+  });
+});
+
 describe("loadScopes", () => {
   it("validates and merges exclude_authors", () => {
     const root = workspace();
@@ -54,6 +75,11 @@ describe("loadScopes", () => {
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
+  });
+  it("skips PRs untouched for max_age_days", () => {
+    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 30, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00Z"))).toBe(`org:${ORG} author:bot updated:>=2026-10-31`);
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 1, stale_hours: 1, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
   });
   it("selects only PRs untouched for stale_hours", () => {
     const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
