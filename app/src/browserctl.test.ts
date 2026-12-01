@@ -76,7 +76,13 @@ describe("GitHub Mobile", () => {
     expect(late.approved).toBe(false);
     const gone = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 60_000, everyMs: 1000, poll: async () => ({ ...seen("auth"), text: "Verification request timed out.\nRetry" }), notify: () => {}, resume: () => resumed++ });
     expect(gone).toMatchObject({ approved: false, expired: true });
-    expect(resumed).toBe(0);
+    // Within the timeout an expired request is re-sent, the new number announced, and approval still continues.
+    const notes2: (string | null)[] = [];
+    const seq = [{ ...seen("auth"), text: "Verification request timed out.\nRetry" }, seen(null)];
+    const back = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 60_000, everyMs: 1000, poll: async () => seq.shift()!, retry: async () => seen("auth", "88"), notify: (c) => notes2.push(c), resume: () => resumed++ });
+    expect(back.approved).toBe(true);
+    expect(notes2).toEqual(["42", "88"]);
+    expect(resumed).toBe(1);
   });
 });
 
