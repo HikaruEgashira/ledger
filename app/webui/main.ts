@@ -7,7 +7,8 @@ import {
   type Point,
   type Unit,
 } from "./dashboard.ts";
-import { countErrors, filterLogs, groupLogs, inRange, linkLabel, normalizeEntry, setSources, type LevelFilter, type LogEntry, type Range } from "./logfilter.ts";
+import { plan, reports } from "./timeline.ts";
+import { countErrors, filterLogs, groupLogs, inRange, linkKey, linkLabel, normalizeEntry, setSources, type LevelFilter, type LogEntry, type Range } from "./logfilter.ts";
 
 const COLUMNS = [
   ["queued", "--gray"],
@@ -103,7 +104,50 @@ function showLogsFor(link: string) {
   (document.getElementById("q") as HTMLInputElement).value = "";
   history.replaceState(null, "", "#log");
   render();
+}// Right sidebar: progress steps and timestamped reports for the selected card; the title opens the ticket.
+let side: string | null = null;
+function openSide(url: string | null) {
+  side = url;
+  render();
 }
+function renderSide() {
+  const root = document.getElementById("side")!;
+  const r = side ? last.find((c) => c.url === side) : undefined;
+  document.body.classList.toggle("side", !!r);
+  if (!r) return root.replaceChildren();
+  const p = plan(r);
+  const head = el("div", "side-head");
+  const title = el("a", "side-title", r.title || linkLabel(r.url)) as HTMLAnchorElement;
+  title.href = r.url;
+  title.target = "_blank";
+  title.rel = "noopener noreferrer";
+  const close = el("button", "side-close", "×");
+  close.onclick = () => openSide(null);
+  head.append(title, close);
+  const sub = el("div", "side-sub", `${r.pr_number ? `${r.repository}#${r.pr_number}` : r.repository} · ${r.status}`);
+  const prog = el("div", "side-prog");
+  prog.append(el("span", null, "進捗"), el("b", null, `${p.progress}%`));
+  const bar = el("div", "side-bar");
+  const fill = el("span");
+  fill.style.width = `${p.progress}%`;
+  bar.append(fill);
+  const steps = el("ol", "side-steps");
+  for (const s of p.steps) steps.append(el("li", s.state, s.label));
+  const rep = reports(r, logs, linkKey);
+  const feed = el("ol", "side-feed");
+  for (const x of rep) {
+    const li = el("li", x.level);
+    li.append(el("time", null, fmtJst(x.ts).slice(5, 16)), el("span", null, x.text));
+    feed.append(li);
+  }
+  const more = el("button", "side-more", "ログで開く");
+  more.onclick = () => showLogsFor(r.url);
+  root.replaceChildren(head, sub, prog, bar, steps, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && side) openSide(null);
+});
+
 function renderBoard(rows: Card[]) {
   const known = new Set(COLUMNS.map((c) => c[0]));
   const extra = [...new Set(rows.map(column).filter((s) => !known.has(s)))].map((s) => [
@@ -135,7 +179,8 @@ function renderBoard(rows: Card[]) {
       if (!collapsed.has(status))
         for (const r of items) {
           const card = el("div", "card" + (r.queue?.state === "running" ? " running" : "") + (r.kind === "authored" ? " mine" : ""));
-          card.onclick = () => showLogsFor(r.url);
+          card.onclick = () => openSide(r.url);
+          if (r.url === side) card.classList.add("selected");
           const meta = el("div", "meta");
           const ref = el("span", "ref");
           const link = el("a", null, r.pr_number ? `${r.repository.split("/")[1]}#${r.pr_number}` : r.repository) as HTMLAnchorElement;
@@ -477,6 +522,7 @@ function render() {
   else if (state.view === "log") renderLog();
   else if (state.view === "decide") renderDecide();
   else renderBoard(rows);
+  renderSide();
 }
 for (const id of ["view", "unit", "level", "group", "range"] as const)
   document.getElementById(id)!.onclick = (e) => {
