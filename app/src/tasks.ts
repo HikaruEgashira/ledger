@@ -40,6 +40,8 @@ export interface TaskRow {
   counterpart: string;
   /** Watched person (config task_people name) whose task this is; absent = mine. */
   for?: string;
+  /** "keyword": found only by a keyword search, not addressed to me; report by DM, never act in the thread. */
+  via?: "keyword";
   ball: Ball;
   /** Source activity key (latest message time, issue updated); a change is new work. */
   activity: string;
@@ -74,6 +76,7 @@ export interface Incoming {
   activity: string;
   ball: Ball;
   for?: string;
+  via?: "keyword";
   summary?: string;
 }
 /** The id is derived from the URL, so DLP masking of a raw ts in agent output cannot corrupt the dedupe key. */
@@ -91,6 +94,7 @@ export function validate(x: any): Incoming {
   if (typeof x.activity !== "string" || !x.activity) throw new Error(`missing activity: ${x.id}`);
   const people = taskPeople().map((p) => p.name);
   if (x.for != null && !people.includes(x.for)) throw new Error(`invalid for: ${x.id}`);
+  if (x.via != null && x.via !== "keyword") throw new Error(`invalid via: ${x.id}`);
   return { ...x, title: String(x.title ?? "").slice(0, 200), counterpart: String(x.counterpart ?? "") };
 }
 
@@ -123,7 +127,8 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
       changed.push(i.id);
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
-      by.set(i.id, { ...old, ...i, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
+      // Whether the thread now involves me is re-read from each new activity, so `via` follows the latest hit.
+      by.set(i.id, { ...old, ...i, via: i.via, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
       changed.push(i.id);
     } else by.set(i.id, { ...old, title: i.title, synced_at: now, ...(i.ball === "done" ? { ball: "done" as Ball } : {}) });
   }
@@ -420,7 +425,9 @@ if (import.meta.main) {
     const r = rows.find((r) => r.id === id);
     const g = groups(rows).get(id!);
     // The group is the unit of work: show the primary and every linked member.
-    console.log(JSON.stringify(r ? { ...r, group: g && { primary: g.primary, members: [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)) } } : null, null, 1));
+    // A keyword hit is reported by DM: hand the worker the recipient.
+    const dm = r?.via === "keyword" ? { dm_user: localConfig().notify_slack_user } : {};
+    console.log(JSON.stringify(r ? { ...r, ...dm, group: g && { primary: g.primary, members: [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)) } } : null, null, 1));
     process.exit(r ? 0 : 1);
   }
   if (cmd === "record") {
