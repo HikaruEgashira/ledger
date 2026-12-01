@@ -15,6 +15,10 @@ The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md
 bun app/src/tasks.ts show <ID>
 ```
 
+## Progress todos
+
+At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list.
+
 ## One request, one group
 
 A request often lives in several places at once: a conversation, a ticket, a GitHub PR. `show` lists the task's `group`: you were started on the primary, and its members are the same request elsewhere. Read every member and work the group as one: one reply where the conversation is, one decision, one outcome.
