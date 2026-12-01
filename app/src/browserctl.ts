@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { exec } from "./lib/util.ts";
-import { readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
+import { decideTask, readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const TABS = join(ROOT, "logs", "browser-tabs.json");
@@ -76,6 +76,19 @@ export const mobileReason = (code: string | null, url: string) =>
   `GitHub Mobile で承認してください${code ? `（番号 ${code}）` : ""} (${url})`;
 /** GitHub gave up on the request (the number is void): stop waiting, the human's turn goes back to the browser. */
 export const mobileExpired = (text: string) => /Verification request timed out|could not verify your identity/i.test(text);
+/** What the agent answers itself once GitHub Mobile approval is seen; the human only approves on the phone. */
+export const APPROVED = "認証した";
+/** While waiting, the human's turn carries the number and no options: there is nothing to press on the ledger. */
+export const mobileDispatchArgs = (id: string, code: string | null, url: string) => [
+  "dispatch", id, "--reason", mobileReason(code, url),
+  "--no-recommend", "人は GitHub Mobile で承認するだけ。承認は agent が画面の遷移で検出し、自分で「認証した」と閉じる",
+];
+/** Approval seen: the agent closes the human's turn with 認証した (by auto) and takes the ball back. */
+export function closeHumanTurn(id: string, path = TASK_LEDGER, run = exec) {
+  decideTask(path, id, APPROVED, true, "auto");
+  const r = run(["bun", join(ROOT, "app", "src", "tasks.ts"), "--ledger", path, "record", id, "--ball", "mine", "--note", "GitHub Mobile で承認された (agent が検出)"], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`record failed: ${r.stderr.trim()}`);
+}
 type Seen = { url: string; challenge: string | null; text: string };
 /**
  * Wait for the approval: the page leaves the identity check. Each poll is its own short BiDi session (the endpoint
@@ -323,10 +336,10 @@ async function mobile(id: string, timeoutSec: number): Promise<number> {
     timeoutMs: timeoutSec * 1000,
     poll: () => withBrowser(async (b) => state(await ownPage(b, id))),
     notify: (code, url) => {
-      tasksCli(["dispatch", id, "--reason", mobileReason(code, url), "--option", "承認した（推奨）", "--option", "中止"]);
+      tasksCli(mobileDispatchArgs(id, code, url));
       console.error(JSON.stringify({ mobile: true, code, url }));
     },
-    resume: () => tasksCli(["record", id, "--ball", "mine", "--note", "GitHub Mobile で承認された"]),
+    resume: () => closeHumanTurn(id),
   });
   if (r.approved) {
     await withBrowser(async (b) => remember(await ownPage(b, id), id));
@@ -334,7 +347,7 @@ async function mobile(id: string, timeoutSec: number): Promise<number> {
   }
   // The number on the ledger is void now: the question goes back to the browser check.
   await withBrowser(async (b) => (await ownPage(b, id)).bringToFront());
-  tasksCli(["dispatch", id, "--reason", `GitHub Mobile の承認が${r.expired ? "期限切れになった" : "期限内に無かった"}。Firefox で本人確認を通して (${r.last.url})`, "--option", "認証した（推奨）", "--option", "中止"]);
+  tasksCli(["dispatch", id, "--reason", `GitHub Mobile の承認が${r.expired ? "期限切れになった" : "期限内に無かった"}。Firefox で本人確認を通して (${r.last.url})`, "--option", `${APPROVED}（推奨）`, "--option", "中止"]);
   console.log(JSON.stringify({ url: r.last.url, challenge: r.last.challenge, mobile: true, approved: false, expired: !!r.expired }));
   return HUMAN;
 }
