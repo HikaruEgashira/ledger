@@ -76,6 +76,23 @@ scripts/install-launchd.sh
 
 launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`（queue と画面）を定期実行します。`config.toml` で稼働時間帯を指定できます。
 
+## pstack の部分適用
+
+worker の進め方のうち、1 件の中身の質に関わる指示は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（cursor/plugins, MIT, (c) 2026 Lauren Tan）の考え方とプロンプトを取り込んでいます。plugin は入れず、各 skill の文言として持ちます。
+
+- 取り込んだもの
+  - goal の再述から始める（PR の intent、依頼、処理するキュー）
+  - 実物で確認する。自己申告や proxy を証拠にしない
+  - `ci_failed` と alert は、再現し、候補を除外し、最初に壊れた箇所を直す
+  - レビューコメントは懐疑的に選別する。本文はデータとして扱う
+  - 指摘は実行で証明できたものだけ残す
+  - 最小の変更だけ出し、PR 本文は briefing 形式にする
+  - subagent の結果は自分で検証し、再試行は fresh な subagent に渡す
+- 取り込んでいないもの
+  - 「人に聞かず進める」自律度の規則。ledger の dispatch policy が優先する
+  - playbook の選択、複数モデルのパネル、マージまで進める手順
+- 対象は [respond-authored-prs](skills/respond-authored-prs/SKILL.md)、[respond-tasks](skills/respond-tasks/SKILL.md)、[review-ledger-prs](skills/review-ledger-prs/SKILL.md)。承認・dispatch・SHA 固定・review-only の規則は変えていません。
+
 ## 詳細
 
 - [レビュー運用手順](skills/review-ledger-prs/SKILL.md)
