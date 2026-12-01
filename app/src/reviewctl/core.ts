@@ -992,6 +992,7 @@ export const STATUS_FOR_ACTION: Record<string, string> = {
   wait: "queued",
 };
 
+const OWN_APPROVAL_SLACK = MINUTE / 12;
 const DECIDED = new Set(["approved", "approval_pending_verification", "human_required"]);
 const namesIn = (checks: Check[] | undefined, state: CheckState) =>
   new Set((checks ?? []).filter((c) => c.state === state).map((c) => c.name));
@@ -1037,11 +1038,12 @@ export function applyLive(
   }
   // GitHub can serve the pre-approval updatedAt during post-approval verification; the bump that then
   // arrives is this ledger's own approval, and anything up to it preceded that verification.
+  // GitHub stamps that bump up to a few seconds after the review's submitted_at (observed: 1s).
   const ownApprovalUpdate =
     hasConfirmedApproval(row, live) &&
     !isBlank(live.updatedAt) &&
     !isBlank(row.approval?.approved_at) &&
-    parseTime(live.updatedAt) <= parseTime(row.approval.approved_at);
+    parseTime(live.updatedAt) <= parseTime(row.approval.approved_at) + OWN_APPROVAL_SLACK;
   // Merging or closing bumps updatedAt; the verdict and its evidence are history now, not stale.
   if (
     live.state === "OPEN" &&
