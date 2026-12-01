@@ -56,6 +56,7 @@ notify_slack_user = "U00000000"
 # gh binary for launchd jobs; set it when `gh` on PATH is a wrapper that swaps identity (it decides who @me is).
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
+# session_summary = true: right after a worker exits, resume its session (prompt cache still warm) and store the agent's own summary for the sidebar.
 worker_command = [
   "/usr/bin/env",
   "LANG=en_US.UTF-8",

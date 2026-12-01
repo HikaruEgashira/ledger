@@ -11,6 +11,7 @@ import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
+import { readSummary } from "./session-summary.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
@@ -291,6 +292,7 @@ Bun.serve({
   idleTimeout: 0,
   routes: {
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
+    "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
     "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,

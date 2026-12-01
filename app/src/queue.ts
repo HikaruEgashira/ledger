@@ -9,6 +9,7 @@ import { oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
+import { summarize, withSessionId } from "./session-summary.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -47,6 +48,8 @@ export interface Job {
   revivals?: number;
   /** Model override this attempt ran on; "default" means worker_command as configured. */
   model?: string;
+  /** Claude session pinned for this attempt (--session-id), resumed afterwards for its summary. */
+  session_id?: string;
   /** worker.log size when this attempt started, so its exit can read only its own output. */
   log_offset?: number;
   /** The attempt died on the account's usage limit, not on the PR: retry after the reset without spending budget. */
@@ -378,22 +381,30 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.log_offset = existsSync(logPath) ? statSync(logPath).size : 0;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
-        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...argv(root, job)], {
+        job.session_id = crypto.randomUUID();
+        const args = withSessionId(argv(root, job), job.session_id);
+        const env = {
+          ...process.env,
+          ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
+          QUEUE_EXIT_FILE: exit,
+          QUEUE_URL: job.url,
+          QUEUE_BUN: process.execPath,
+          QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
+          QUEUE_TASKS: join(root, "app/src/tasks.ts"),
+        };
+        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
-          env: {
-            ...process.env,
-            ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
-            QUEUE_EXIT_FILE: exit,
-            QUEUE_URL: job.url,
-            QUEUE_BUN: process.execPath,
-            QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
-            QUEUE_TASKS: join(root, "app/src/tasks.ts"),
-          },
+          env,
         });
+        const sid = job.session_id;
         child.on("error", (e) => console.error(`error: queue spawn ${job.url}: ${e.message}`));
-        child.on("exit", (code) => recordExit(root, job.url, child.pid, code));
+        child.on("exit", (code) => {
+          recordExit(root, job.url, child.pid, code);
+          // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
+          if (localConfig(join(root, "config/config.toml")).session_summary === true) void summarize(root, job.url, args, sid, env);
+        });
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
