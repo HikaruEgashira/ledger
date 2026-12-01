@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { checkBlocks, fetchOpenPrs, type Gh, repoExcluder, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
+import { fetchOpenPrs, type Gh, repoExcluder, loadScopes, MIN_REMAINING, poll, PollerExit, qualifier } from "./review-poller.ts";
 
 const ORG = "example-org";
 const url = (n: number) => `https://github.com/${ORG}/repo/pull/${n}`;
@@ -72,22 +72,6 @@ describe("loadScopes", () => {
     const s = loadScopes({ ...c, exclude_reviewers: ["bot"] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
-  it("pending_check selects approved ready PRs whose check still blocks", () => {
-    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", pending_check_app_id: 1, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
-    expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:approved draft:false`);
-    expect(() => loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
-    const pr = (...c: (string | null)[]) => ({ commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: c.map((conclusion) => ({ conclusion })) } }] } } }] } });
-    expect(checkBlocks(pr("FAILURE"))).toBe(true);
-    expect(checkBlocks(pr(null))).toBe(true);
-    expect(checkBlocks(pr("FAILURE", "SUCCESS"))).toBe(false);
-    expect(checkBlocks(pr())).toBe(false);
-  });
-  it("include_repo_patterns keeps only matching repos after search", () => {
-    const s = loadScopes({ scopes: [{ name: "a", pending_check: "validate-review", pending_check_app_id: 1, include_repo_patterns: [`${ORG}/keep*`], profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
-    const node = (repo: string) => ({ url: `https://github.com/${ORG}/${repo}/pull/1`, headRefOid: "h", commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: [{ conclusion: "FAILURE" }] } }] } } }] } });
-    const gh: Gh = () => JSON.stringify({ data: { rateLimit: { remaining: 5000 }, search: { nodes: [node("keep-me"), node("drop")], pageInfo: { hasNextPage: false } } } });
-    expect([...fetchOpenPrs(s, null, gh, ORG).keys()]).toEqual([`https://github.com/${ORG}/keep-me/pull/1`]);
-  });
   it("selects review-required PRs across the org", () => {
     const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
@@ -122,7 +106,7 @@ describe("loadScopes", () => {
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
     [{ scopes: [{ name: "a", repo: `${ORG}/r`, profile: "missing.md" }] }, "cfg: scope a profile not found"],
-    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required, stale_hours or pending_check"],
+    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
     [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r`, profile: "profiles/p.md" }] }, "cfg: scope a needs exactly one of authors or repo"],
     [{ scopes: [{ name: "a", repo: "other/r", profile: "profiles/p.md" }] }, `cfg: scope a repo must be under ${ORG}`],
     [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"], profile: "profiles/p.md" }] }, `cfg: scope a repos needs authors and ${ORG} repos`],
