@@ -53,6 +53,63 @@ export function collect(run = exec): Incoming[] {
   }));
 }
 
+// --- GitHub Mobile -----------------------------------------------------------------
+// GitHub's identity checks (sudo "Confirm access", login two-factor) offer GitHub Mobile next to passkey, password and
+// codes. Choosing GitHub Mobile is the one control the agent presses: it types nothing, and the human approves on the phone.
+export const MOBILE_LABEL = "Use GitHub Mobile";
+export type Control = { text: string; href?: string; action?: string };
+/** The GitHub Mobile option among the visible controls; never a passkey, password, authenticator or SMS control. */
+export function pickMobile(controls: Control[]): number {
+  return controls.findIndex((c) => {
+    const t = c.text.replace(/\s+/g, " ").trim();
+    const sig = `${t} ${c.href ?? ""} ${c.action ?? ""}`;
+    if (/passkey|webauthn|password|authenticator|totp|sms|security key|recovery/i.test(sig)) return false;
+    return t === MOBILE_LABEL || /\/sessions\/two-factor\/mobile\b/.test(c.href ?? "") || /#(showGitHubMobile|githubMobileRetry)\b/.test(c.action ?? "");
+  });
+}
+/** The number GitHub shows to tap in GitHub Mobile: a standalone 2-3 digit line of the visible page. */
+export function mobileCode(text: string): string | null {
+  const m = text.split("\n").map((l) => l.trim()).find((l) => /^\d{2,3}$/.test(l));
+  return m ?? null;
+}
+export const mobileReason = (code: string | null, url: string) =>
+  `GitHub Mobile で承認してください${code ? `（番号 ${code}）` : ""} (${url})`;
+/** GitHub gave up on the request (the number is void): stop waiting, the human's turn goes back to the browser. */
+export const mobileExpired = (text: string) => /Verification request timed out|could not verify your identity/i.test(text);
+type Seen = { url: string; challenge: string | null; text: string };
+/**
+ * Wait for the approval: the page leaves the identity check. Each poll is its own short BiDi session (the endpoint
+ * allows one session and other workers share it). A new number is announced again. Timeout leaves the human's turn.
+ */
+export async function awaitApproval(o: {
+  poll: () => Promise<Seen>;
+  notify: (code: string | null, url: string) => void;
+  resume: () => void;
+  first: Seen;
+  timeoutMs: number;
+  everyMs?: number;
+  sleep?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+}): Promise<{ approved: boolean; expired?: boolean; last: Seen }> {
+  const now = o.now ?? Date.now, sleep = o.sleep ?? Bun.sleep, every = o.everyMs ?? 4000;
+  let code = mobileCode(o.first.text);
+  o.notify(code, o.first.url);
+  const end = now() + o.timeoutMs;
+  let last = o.first;
+  while (now() < end) {
+    await sleep(every);
+    last = await o.poll();
+    if (!last.challenge) {
+      o.resume();
+      return { approved: true, last };
+    }
+    if (mobileExpired(last.text)) return { approved: false, expired: true, last };
+    const c = mobileCode(last.text);
+    if (c && c !== code) o.notify((code = c), last.url);
+  }
+  return { approved: false, last };
+}
+
 // --- tab ownership ----------------------------------------------------------------
 // Firefox gives each BiDi session fresh browsing context ids, so a tab is known by a marker in window.name
 // (kept across same-tab navigations) and, when a cross-site navigation cleared it, by the last URL this tool saw there.
@@ -149,9 +206,13 @@ export async function main(argv: string[]): Promise<number> {
     for (const i of collect()) console.log(JSON.stringify(i));
     return 0;
   }
+  if (cmd === "mobile" && id) {
+    assertTask(id);
+    return mobile(id, Number(rest[0] ?? 600));
+  }
   const ops = ["open", "goto", "read", "click", "fill", "shot", "handoff", "close"];
   if (!cmd || !ops.includes(cmd) || !id) {
-    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | close ID");
+    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | mobile ID [TIMEOUT_SEC] | close ID");
     return 2;
   }
   assertTask(id);
@@ -215,6 +276,67 @@ export async function main(argv: string[]): Promise<number> {
     await remember(p, id);
     return report(await state(p));
   });
+}
+
+const TASKS_CLI = join(ROOT, "app", "src", "tasks.ts");
+function tasksCli(args: string[], run = exec) {
+  const r = run(["bun", TASKS_CLI, ...args], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`tasks.ts ${args[0]} failed: ${r.stderr.trim()}`);
+}
+
+/**
+ * Exit 0 = approved in GitHub Mobile, the page moved on and the task is mine again.
+ * Exit 3 = no GitHub Mobile option, or not approved in time: the tab is in front and the human's turn stays.
+ */
+async function mobile(id: string, timeoutSec: number): Promise<number> {
+  const first = await withBrowser(async (b) => {
+    const p = await ownPage(b, id);
+    const s = await state(p);
+    if (!s.challenge) return { ...s, chose: "none-needed" as const };
+    if (new URL(s.url).hostname !== "github.com") return { ...s, chose: "not-github" as const };
+    const already = /\/sessions\/two-factor\/mobile\b/.test(s.url) || mobileCode(s.text) !== null;
+    if (!already) {
+      // List the visible controls, choose in Node with pickMobile (the one tested rule), click that index only.
+      const controls: Control[] = await p.evaluate(() =>
+        ([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null).map((e) => ({ text: e.innerText ?? "", href: e.getAttribute("href") ?? "", action: e.getAttribute("data-action") ?? "" })),
+      );
+      const i = pickMobile(controls);
+      if (i < 0) {
+        await p.bringToFront();
+        return { ...s, chose: "no-mobile" as const };
+      }
+      await p.evaluate((i: number) => (([...document.querySelectorAll("button, a")] as any[]).filter((e) => e.offsetParent !== null)[i] as any).click(), i);
+      await settle(p);
+      // The number is drawn after the push is sent.
+      for (let k = 0; k < 10 && !mobileCode((await state(p)).text); k++) await Bun.sleep(1000);
+    }
+    await p.bringToFront();
+    return { ...(await state(p)), chose: "mobile" as const };
+  });
+  if (first.chose === "none-needed") return report(first);
+  if (first.chose !== "mobile") {
+    console.log(JSON.stringify({ url: first.url, challenge: first.challenge, mobile: false, reason: first.chose }));
+    return HUMAN;
+  }
+  const r = await awaitApproval({
+    first,
+    timeoutMs: timeoutSec * 1000,
+    poll: () => withBrowser(async (b) => state(await ownPage(b, id))),
+    notify: (code, url) => {
+      tasksCli(["dispatch", id, "--reason", mobileReason(code, url), "--option", "承認した（推奨）", "--option", "中止"]);
+      console.error(JSON.stringify({ mobile: true, code, url }));
+    },
+    resume: () => tasksCli(["record", id, "--ball", "mine", "--note", "GitHub Mobile で承認された"]),
+  });
+  if (r.approved) {
+    await withBrowser(async (b) => remember(await ownPage(b, id), id));
+    return report(r.last);
+  }
+  // The number on the ledger is void now: the question goes back to the browser check.
+  await withBrowser(async (b) => (await ownPage(b, id)).bringToFront());
+  tasksCli(["dispatch", id, "--reason", `GitHub Mobile の承認が${r.expired ? "期限切れになった" : "期限内に無かった"}。Firefox で本人確認を通して (${r.last.url})`, "--option", "認証した（推奨）", "--option", "中止"]);
+  console.log(JSON.stringify({ url: r.last.url, challenge: r.last.challenge, mobile: true, approved: false, expired: !!r.expired }));
+  return HUMAN;
 }
 
 if (import.meta.main) {
