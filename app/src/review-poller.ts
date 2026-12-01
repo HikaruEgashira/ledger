@@ -23,8 +23,21 @@ query($q: String!, $cursor: String) {
   }
 }
 `;
+// pending_check scopes read the check on the head in the same search page, so no per-PR request is made.
+export const CHECK_QUERY = `
+query($q: String!, $cursor: String, $app: Int!, $check: String!) {
+  rateLimit { cost remaining }
+  search(query: $q, type: ISSUE, first: 50, after: $cursor) {
+    nodes { ... on PullRequest { url headRefOid author { login }
+      commits(last: 1) { nodes { commit { checkSuites(first: 5, filterBy: { appId: $app }) {
+        nodes { checkRuns(first: 5, filterBy: { checkName: $check }) { nodes { conclusion } } } } } } } } }
+    pageInfo { endCursor hasNextPage }
+  }
+}
+`;
+export type PendingCheck = { name: string; appId: number };
 
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; pending_check_app_id?: number; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
@@ -35,6 +48,8 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
   for (const s of scopes) {
     if (!existsSync(join(root, s.profile))) throw new PollerExit(`${where}: scope ${s.name} profile not found`);
     // review_required alone selects every org PR that branch rules block on a review.
+    if (!!s.pending_check !== Number.isInteger(s.pending_check_app_id))
+      throw new PollerExit(`${where}: scope ${s.name} pending_check needs pending_check_app_id`);
     if (s.authors?.length && s.repo) throw new PollerExit(`${where}: scope ${s.name} needs exactly one of authors or repo`);
     // stale_hours alone selects every org PR nobody has touched for that long.
     if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours && !s.pending_check)
@@ -92,28 +107,28 @@ const runGh: Gh = (args) => {
   return r.stdout;
 };
 
-export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgName = org()): Map<string, string> {
+export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgName = org(), check?: PendingCheck): Map<string, string> {
   const urlRe = new RegExp(`^https://github\\.com/${escapeRe(orgName)}/[^/]+/pull/[1-9][0-9]*$`);
   const query = `${q} is:pr is:open archived:false` + (since ? ` updated:>=${since}` : "");
   const heads = new Map<string, string>();
   let cursor: string | null = null;
   for (;;) {
-    const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `q=${query}`];
+    const args = check
+      ? ["api", "graphql", "-f", `query=${CHECK_QUERY}`, "-f", `q=${query}`, "-F", `app=${check.appId}`, "-f", `check=${check.name}`]
+      : ["api", "graphql", "-f", `query=${QUERY}`, "-f", `q=${query}`];
     if (cursor) args.push("-f", `cursor=${cursor}`);
     const data = JSON.parse(gh(args)).data;
     if (data.rateLimit.remaining < MIN_REMAINING) throw new PollerExit("GraphQL rate limit low; skipping until next poll");
-    for (const n of data.search.nodes) if (n && urlRe.test(n.url ?? "")) heads.set(n.url, n.headRefOid);
+    for (const n of data.search.nodes) if (n && urlRe.test(n.url ?? "") && (!check || checkBlocks(n))) heads.set(n.url, n.headRefOid);
     if (!data.search.pageInfo.hasNextPage) return heads;
     cursor = data.search.pageInfo.endCursor;
   }
 }
 
-/** True when the head has the named check and none of its runs succeeded; repos without the check are not ours to unblock. */
-export function checkBlocks(url: string, head: string, name: string, gh: Gh = runGh): boolean {
-  const repo = url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "");
-  const out = gh(["api", `repos/${repo}/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`, "--jq", "[.check_runs[].conclusion]"]);
-  const conclusions: (string | null)[] = JSON.parse(out);
-  return conclusions.length > 0 && !conclusions.includes("success");
+/** True when the head has the check and none of its runs succeeded; repos without the app are not ours to unblock. */
+export function checkBlocks(node: any): boolean {
+  const runs = (node.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []).flatMap((suite: any) => suite?.checkRuns?.nodes ?? []);
+  return runs.length > 0 && !runs.some((r: any) => r?.conclusion === "SUCCESS");
 }
 
 // Globs (`*` only) filtered after search: GitHub caps a search query at 256 chars, so long -repo: lists do not fit.
@@ -128,9 +143,9 @@ export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = run
   for (const s of scopes) {
     const excluded = repoExcluder(s.exclude_repo_patterns);
     // A stale PR is by definition not updated since the last poll, so its scope ignores the incremental cursor.
-    for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName))
-      if (!found.has(url) && !excluded(url) && (!s.pending_check || checkBlocks(url, head, s.pending_check, gh)))
-        found.set(url, [head, s.name]);
+    const check = s.pending_check ? { name: s.pending_check, appId: s.pending_check_app_id! } : undefined;
+    for (const [url, head] of fetchScope(qualifier(s, orgName), s.stale_hours ? null : since, gh, orgName, check))
+      if (!found.has(url) && !excluded(url)) found.set(url, [head, s.name]);
   }
   return found;
 }
