@@ -31,9 +31,15 @@ describe("applyLive after this ledger's own approval", () => {
     expect(r.status).toBe("approved");
     expect(r.evidence_sha256).toBe(SHA);
   });
+  it("keeps the verdict when GitHub stamps the approval's bump a second after submitted_at", () => {
+    const r = row();
+    expect(applyLive(r, live("2026-11-29T16:24:12Z"))).toEqual([]);
+    expect(r.status).toBe("approved");
+    expect(r.evidence_sha256).toBe(SHA);
+  });
   it("still invalidates on activity after the approval", () => {
     const r = row();
-    expect(applyLive(r, live("2026-11-29T16:24:12Z")).map((e) => e.event)).toEqual(["PR_UPDATED"]);
+    expect(applyLive(r, live("2026-11-29T16:24:17Z")).map((e) => e.event)).toEqual(["PR_UPDATED"]);
     expect(r.status).toBe("queued");
     expect(r.evidence_path).toBeNull();
   });
