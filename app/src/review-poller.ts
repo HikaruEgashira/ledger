@@ -39,6 +39,8 @@ export type PendingCheck = { name: string; appId: number };
 
 export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; include_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; pending_check?: string; pending_check_app_id?: number; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
+// Per-process GraphQL usage so each poll line shows its own cost.
+export const graphqlUsage = { cost: 0, remaining: null as number | null };
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
 
@@ -120,6 +122,8 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
       : ["api", "graphql", "-f", `query=${QUERY}`, "-f", `q=${query}`];
     if (cursor) args.push("-f", `cursor=${cursor}`);
     const data = JSON.parse(gh(args)).data;
+    graphqlUsage.cost += data.rateLimit.cost ?? 0;
+    graphqlUsage.remaining = data.rateLimit.remaining;
     if (data.rateLimit.remaining < MIN_REMAINING) throw new PollerExit("GraphQL rate limit low; skipping until next poll");
     for (const n of data.search.nodes) if (n && urlRe.test(n.url ?? "") && (!check || checkBlocks(n))) heads.set(n.url, n.headRefOid);
     if (!data.search.pageInfo.hasNextPage) return heads;
@@ -215,7 +219,9 @@ export function main(argv: string[]): number {
     return 2;
   }
   try {
-    console.log(poll({ dryRun: argv.includes("--dry-run"), full: argv.includes("--full") }));
+    const t0 = Date.now();
+    const result = JSON.parse(poll({ dryRun: argv.includes("--dry-run"), full: argv.includes("--full") }));
+    console.log(stableStringify({ ...result, at: new Date(t0).toISOString(), duration_ms: Date.now() - t0, graphql_cost: graphqlUsage.cost, graphql_remaining: graphqlUsage.remaining }));
     return 0;
   } catch (e) {
     if (e instanceof PollerExit) {
