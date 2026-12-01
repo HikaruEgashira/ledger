@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { allowedUrl, assertTask, authChallenge, awaitApproval, collect, mobileCode, mobileReason, pickMobile } from "./browserctl.ts";
+import { allowedUrl, APPROVED, assertTask, authChallenge, awaitApproval, closeHumanTurn, collect, mobileCode, mobileDispatchArgs, mobileReason, pickMobile } from "./browserctl.ts";
+import { readTasks, writeTasks } from "./tasks.ts";
 
 describe("browserctl", () => {
   test("only https on allowed hosts", () => {
@@ -76,5 +77,24 @@ describe("GitHub Mobile", () => {
     const gone = await awaitApproval({ ...clock, first: seen("auth"), timeoutMs: 60_000, everyMs: 1000, poll: async () => ({ ...seen("auth"), text: "Verification request timed out.\nRetry" }), notify: () => {}, resume: () => resumed++ });
     expect(gone).toMatchObject({ approved: false, expired: true });
     expect(resumed).toBe(0);
+  });
+});
+
+describe("the agent closes the human's turn", () => {
+  test("while waiting the ledger shows the number and no options", () => {
+    const a = mobileDispatchArgs("browser:gh-intel/x#1", "42", "https://github.com/x");
+    expect(a).not.toContain("--option");
+    expect(a.join(" ")).toContain("GitHub Mobile で承認してください（番号 42）");
+  });
+  test("approval is answered 認証した by the agent, and the ball comes back", () => {
+    const { mkdtempSync } = require("node:fs");
+    const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/browser-`);
+    const ledger = `${dir}/tasks.jsonl`;
+    const id = "browser:gh-intel/x#1";
+    writeTasks(ledger, [{ id, source: "browser", axis: "review", url: "https://github.com/gh-intel/x/issues/1", title: "t", ball: "human", question: "GitHub Mobile で承認してください（番号 42）", options: [] } as any]);
+    const calls: string[][] = [];
+    closeHumanTurn(id, ledger, ((c: string[]) => (calls.push(c), { code: 0, stdout: "", stderr: "", timedOut: false })) as any);
+    expect(readTasks(ledger)[0]!.answer).toMatchObject({ choice: APPROVED, by: "auto" });
+    expect(calls[0]!.join(" ")).toContain(`record ${id} --ball mine`);
   });
 });
