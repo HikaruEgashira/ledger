@@ -7,6 +7,7 @@ import {
   type Point,
   type Unit,
 } from "./dashboard.ts";
+import { lanes, type Phase } from "./timeline.ts";
 import { countErrors, filterLogs, groupLogs, inRange, linkLabel, normalizeEntry, setSources, type LevelFilter, type LogEntry, type Range } from "./logfilter.ts";
 
 const COLUMNS = [
@@ -35,7 +36,7 @@ const COLUMNS = [
 const collapsed = new Set(["completed", "closed", "delivery_abandoned"]);
 const kinds = new Set<string>(JSON.parse(localStorage.getItem("kinds") ?? '["review","authored"]'));
 const state: { view: string; unit: Unit; author: string; level: LevelFilter; source: string; q: string; group: string; range: Range; link: string } = {
-  view: ["#dash", "#log", "#decide"].includes(location.hash) ? location.hash.slice(1) : "board",
+  view: ["#dash", "#timeline", "#log", "#decide"].includes(location.hash) ? location.hash.slice(1) : "board",
   unit: "day",
   author: "",
   level: "error",
@@ -293,6 +294,36 @@ function renderDash(rows: Card[]) {
   p3.append(table);
   document.getElementById("dash")!.replaceChildren(p1, p3);
 }
+const PHASE: Record<Phase, string> = { added: "--s1", approved: "--s2", merged: "--s3" };
+// Each lane is a link so click, middle-click and keyboard all open the ticket.
+function renderTimeline(rows: Card[]) {
+  const t = lanes(rows.filter((r) => r.status !== "delivery_abandoned"), state.unit);
+  const pct = (v: number) => `${((v - t.from) / (t.to - t.from)) * 100}%`;
+  const head = el("div", "tl-head");
+  head.append(legend(Object.entries(PHASE)), el("span", "meta", `${t.lanes.length} items`));
+  const list = el("div", "tl");
+  for (const l of t.lanes) {
+    const r = l.card;
+    const a = el("a", "tl-row" + (l.open ? " open" : "")) as HTMLAnchorElement;
+    a.href = r.url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = `${r.title ?? ""}\n${r.status} · ${fmtJst(r.added_at)} → ${l.open ? "now" : fmtJst(new Date(l.end).toISOString())}`;
+    const name = el("span", "tl-name");
+    name.append(el("b", null, r.pr_number ? `${r.repository.split("/").at(-1)}#${r.pr_number}` : r.repository), " ", r.title ?? "");
+    const track = el("span", "tl-track");
+    for (const s of l.segments) {
+      const bar = el("span", "tl-bar");
+      bar.style.left = pct(s.from);
+      bar.style.width = `calc(${pct(s.to)} - ${pct(s.from)})`;
+      bar.style.background = `var(${PHASE[s.phase]})`;
+      track.append(bar);
+    }
+    a.append(name, track);
+    list.append(a);
+  }
+  document.getElementById("timeline")!.replaceChildren(head, list);
+}
 
 function syncAuthors(rows: Card[]) {
   const sel = document.getElementById("author") as HTMLSelectElement;
@@ -459,6 +490,7 @@ async function refreshDecisions() {
 function render() {
   document.body.classList.toggle("dash", state.view === "dash");
   document.body.classList.toggle("log", state.view === "log");
+  document.body.classList.toggle("timeline", state.view === "timeline");
   document.body.classList.toggle("decide", state.view === "decide");
   const open = pending.filter((p) => !p.held).length;
   const dbadge = document.getElementById("decidecount")!;
@@ -474,6 +506,7 @@ function render() {
   for (const b of document.querySelectorAll<HTMLInputElement>("#kind input")) b.checked = kinds.has(b.value);
   const rows = last.filter((r) => kinds.has(r.kind ?? "review") && (!state.author || r.author === state.author));
   if (state.view === "dash") renderDash(rows);
+  else if (state.view === "timeline") renderTimeline(rows);
   else if (state.view === "log") renderLog();
   else if (state.view === "decide") renderDecide();
   else renderBoard(rows);
