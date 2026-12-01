@@ -93,7 +93,7 @@ import { tmpdir } from "node:os";
 import { join as pj } from "node:path";
 import { CLOSE, HOLD, RETRY, decide, pendingDecisions, readDecisions, readDispatched } from "./authored-prs.ts";
 
-test("decide releases the head except on hold, and rejects stale answers", () => {
+test("decide releases the head and rejects stale answers", () => {
   const dir = mkdtempSync(pj(tmpdir(), "dec-"));
   const ledger = pj(dir, "authored_prs.jsonl");
   md(pj(dir, "logs"));
@@ -102,8 +102,7 @@ test("decide releases the head except on hold, and rejects stale answers", () =>
   expect(pendingDecisions([row], readDispatched(ledger), {})[0].options).toEqual(["A", "B", RETRY, CLOSE, HOLD]);
   expect(() => decide(ledger, "u", "old", "A")).toThrow();
   expect(() => decide(ledger, "u", "h", "C")).toThrow();
-  decide(ledger, "u", "h", HOLD);
-  expect(pendingDecisions([row], readDispatched(ledger), readDecisions(ledger))[0].held).toBe(true);
+  wf(ledger, JSON.stringify(row) + "\n");
   decide(ledger, "u", "h", "A");
   expect(readDispatched(ledger).u).toBeUndefined();
   expect(authoredTargets([row], readDispatched(ledger), readDecisions(ledger))[0].updated).toContain(readDecisions(ledger).u.at);
@@ -211,4 +210,17 @@ test("park holds the head without a question until a push or new reviewer activi
   expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual([]);
   expect(authoredTargets([{ ...row, head_sha: "h2" }], {}, {}, p)).toHaveLength(1);
   expect(authoredTargets([{ ...row, responded_reviewers: ["r"] }], {}, {}, p)).toHaveLength(1);
+});
+
+test("hold parks the head and drops the question", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "hold-"));
+  const ledger = pj(dir, "authored_prs.jsonl");
+  md(pj(dir, "logs"));
+  const row = arow({ url: "u", head_sha: "h" });
+  wf(ledger, JSON.stringify(row) + "\n");
+  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "wait?", at: "2026-01-01T00:00:00Z" } }));
+  decide(ledger, "u", "h", HOLD);
+  expect(pendingDecisions([row], readDispatched(ledger), readDecisions(ledger))).toEqual([]);
+  expect(readParked(ledger).u?.note).toBe("Hold: wait?");
+  expect(authoredTargets([row], readDispatched(ledger), readDecisions(ledger), readParked(ledger))).toEqual([]);
 });
