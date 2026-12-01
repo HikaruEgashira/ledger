@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -40,8 +40,10 @@ describe("tasks", () => {
     expect(() => validate(I({ via: "other" as any }))).toThrow();
     let { rows } = merge([], [I({ via: "keyword" })], now);
     expect(rows[0]!.via).toBe("keyword");
-    expect(merge(rows, [I()], now).rows[0]!.via).toBe("keyword"); // same activity keeps it
-    expect(merge(rows, [I({ activity: "2" })], now).rows[0]!.via).toBeUndefined(); // now addressed to me
+    expect(merge(rows, [I({ via: "keyword", activity: "2" })], now).rows[0]!.via).toBe("keyword");
+    expect(merge(rows, [I()], now).rows[0]!.via).toBeUndefined(); // a non-keyword search saw it
+    const mine = merge([], [I()], now).rows;
+    expect(merge(mine, [I({ via: "keyword", activity: "2" })], now).rows[0]!.via).toBeUndefined(); // keyword never marks my thread
   });
   it("targets mine, due timers and answered questions", () => {
     const base = merge([], [I()], now).rows[0]!;
@@ -197,5 +199,17 @@ describe("watched person's task", () => {
     const [a, b] = readTasks(ledger);
     expect([a.ball, a.question, Boolean(a.follow_up_at)]).toEqual(["theirs", undefined, true]);
     expect([b.ball, b.answer.choice]).toEqual(["human", TAKE_OVER]);
+  });
+});
+
+describe("sync phases", () => {
+  it("splits keyword searches into their own run", () => {
+    const { mkdtempSync } = require("node:fs");
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const src = loadSources().filter((s) => s.name === "slack");
+    const main = syncPrompt(ledger, src, Date.now(), "main")!;
+    expect(JSON.parse(main.slice(main.indexOf("["))).every((p: any) => p.keywords.length === 0)).toBe(true);
+    const kw = syncPrompt(ledger, src, Date.now(), "keyword");
+    if (kw) expect(JSON.parse(kw.slice(kw.indexOf("["))).every((p: any) => !("recent_from" in p) && !("people" in p))).toBe(true);
   });
 });

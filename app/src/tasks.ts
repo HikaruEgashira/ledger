@@ -111,6 +111,9 @@ export function newer(next: string, prev: string): boolean {
   return next !== prev;
 }
 
+/** A thread stays keyword-only until any non-keyword search sees it; a keyword hit never marks a thread that involves me. */
+export const keepVia = (old: TaskRow, i: Incoming): "keyword" | undefined => (old.via === "keyword" && i.via === "keyword" ? "keyword" : undefined);
+
 export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { rows: TaskRow[]; changed: string[] } {
   const by = new Map(rows.map((r) => [r.id, r]));
   const changed: string[] = [];
@@ -123,14 +126,13 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
       changed.push(i.id);
     } else if (newer(i.activity, old.activity) && old.ball === "human" && !old.answer) {
       // A pending question waits for the human; new activity is context for the answer, not a reason to act alone.
-      by.set(i.id, { ...old, activity: i.activity, title: i.title, synced_at: now });
+      by.set(i.id, { ...old, activity: i.activity, title: i.title, via: keepVia(old, i), synced_at: now });
       changed.push(i.id);
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
-      // Whether the thread now involves me is re-read from each new activity, so `via` follows the latest hit.
-      by.set(i.id, { ...old, ...i, via: i.via, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
+      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
       changed.push(i.id);
-    } else by.set(i.id, { ...old, title: i.title, synced_at: now, ...(i.ball === "done" ? { ball: "done" as Ball } : {}) });
+    } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" ? { ball: "done" as Ball } : {}) });
   }
   return { rows: [...by.values()], changed };
 }
@@ -323,7 +325,9 @@ export function taskPeople(): Person[] {
 export const sourcePeople = (name: string, people = taskPeople()) =>
   people.filter((p) => typeof p.ids[name] === "string" && p.ids[name]!.trim()).map((p) => ({ name: p.name, id: p.ids[name]! }));
 
-export function syncPrompt(path: string, sources = enabledSources(), now = Date.now()): string {
+/** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
+export type SyncPhase = "main" | "keyword";
+export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
   const state = store.readJson<Record<string, string>>(keywordStatePath(path), {});
   const plan = sources.map((s) => ({
     source: s.name,
@@ -335,13 +339,25 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     alert_channels: sourceAlertChannels(s.name),
     people: sourcePeople(s.name),
   }));
-  return `Read ${SYNC_SKILL} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(plan)}`;
+  const run = phase === "main"
+    ? plan.map((p) => ({ ...p, keywords: [] }))
+    : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
+  if (!run.length) return null;
+  return `Read ${SYNC_SKILL} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
 }
 
 function sync(path: string): number {
   // Work tools are reachable only through the worker's MCP connectors; the skill pipes results into `upsert`.
-  const r = Bun.spawnSync(oneShot(workerCommand(), syncPrompt(path), BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, TASK_LEDGER: path } });
-  return r.exitCode ?? 1;
+  // Main first, so a thread that involves me is recorded without `via` before a keyword hit could see it.
+  let code = 0;
+  for (const phase of ["main", "keyword"] as const) {
+    const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
+    if (!prompt) continue;
+    const env = { ...process.env, TASK_LEDGER: path, TASK_SYNC_PHASE: phase };
+    const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env });
+    code ||= r.exitCode ?? 1;
+  }
+  return code;
 }
 
 function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
@@ -390,7 +406,9 @@ if (import.meta.main) {
   if (cmd === "upsert") {
     const now = new Date().toISOString();
     const lines = (await Bun.stdin.text()).split("\n").filter((l) => l.trim());
-    const incoming = lines.map((l) => validate(JSON.parse(l))); // all-or-nothing
+    // `via` comes only from the run that spawned this upsert; whatever the model wrote is dropped.
+    const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
+    const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })); // all-or-nothing
     const { rows, changed } = merge(readTasks(path), incoming, now);
     writeTasks(path, rows);
     for (const c of changed) console.log(`changed\t${c}`);

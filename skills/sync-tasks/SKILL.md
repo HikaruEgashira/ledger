@@ -24,7 +24,7 @@ If a source fails, keep going with the others, upsert what they returned, and ex
 Write one JSON object per line to stdin of `bun app/src/tasks.ts upsert`, all sources in one call, with each source's cursor and keyword flags as its connector says:
 
 ```json
-{"source":"<name>","axis":"review","url":"<item URL: thread root permalink / issue URL>","title":"<one-line request, Japanese>","counterpart":"<display name>","activity":"<ISO time of the latest activity>","ball":"triage","for":"<People name; omit for mine>","via":"keyword (only for keyword-only hits; omit otherwise)","summary":"<2-3 lines of what is asked>"}
+{"source":"<name>","axis":"review","url":"<item URL: thread root permalink / issue URL>","title":"<one-line request, Japanese>","counterpart":"<display name>","activity":"<ISO time of the latest activity>","ball":"triage","for":"<People name; omit for mine>","summary":"<2-3 lines of what is asked>"}
 ```
 
 ```sh
