@@ -13,11 +13,11 @@ urls:
 
 ## Collect
 
-The prompt gives a recent window and a backfill window for this source. With `slack_search_public_and_private` (`with:me`, `include_bots: true`, `response_format: detailed`, `include_context: false`; concise drops the permalinks), follow `cursor` to the last page. A person's `id` is their Slack user ID; for them search `<@<id>> -from:<@<id>>` instead of `with:me` (`with:` ignores other people and returns unrelated hits), recent and backfill only:
+Run only the searches the prompt gives inputs for: keyword searches come in their own run, without windows, people or alert channels. With `slack_search_public_and_private` (`with:me`, `include_bots: true`, `response_format: detailed`, `include_context: false`; concise drops the permalinks), follow `cursor` to the last page. A person's `id` is their Slack user ID; for them search `<@<id>> -from:<@<id>>` instead of `with:me` (`with:` ignores other people and returns unrelated hits), recent and backfill only:
 
 - recent: `after:<recent window start date>`, `sort: timestamp`, `sort_dir: asc`. Run it first. Report `--recent-covered-until slack=<ISO of the newest recent hit you emitted>`.
 - backfill: `after:<backfill window start date>`, `sort: timestamp`, `sort_dir: asc`. Report `--covered-until slack=<ISO of the newest backfill hit you emitted>`.
-- keywords: for each `{q, after}` the prompt lists for slack, one search with `q` as given (no `with:me`), `after:<date of after>`, newest first, at most 2 pages, stopping at the first hit older than `after`. Report the ones you ran with `--keywords-searched slack='<JSON array of q>'`. A thread found only by a keyword (nobody asks or mentions me there and I have not posted in it) gets `"via": "keyword"`; a thread the recent or backfill search also returned goes in without it.
+- keywords: for each `{q, after}` the prompt lists for slack, one search with `q` as given (no `with:me`), `after:<date of after>`, newest first, at most 2 pages, stopping at the first hit older than `after`. Report the ones you ran with `--keywords-searched slack='<JSON array of q>'`.
 
 - alert channels: for each channel ID the prompt lists under `alert_channels`, one search `in:<#ID>` with `include_bots: true`, `after:<recent window start date>`, newest first, at most 2 pages. Emit every alert thread root (bot or app posts such as CloudWatch alarms), even when nobody mentions me, with `axis: "review"` and a summary that names the alarm, the resource and the account. Their OK/recovery notices go in too; the worker closes them.
 
