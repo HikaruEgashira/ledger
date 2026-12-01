@@ -4,8 +4,8 @@ import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
-import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, escalateStuck, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
-import { examples, readHandled, watch, writeHandled } from "./auto-decide.ts";
+import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, escalateStuck, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
+import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { localConfig } from "./lib/org.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
@@ -118,12 +118,16 @@ async function authoredLoop() {
   }
 }
 // After a human answer, watch for more; QUIET_MS after the latest one, auto-answer similar pending questions in a child.
+// A newly dispatched question carrying a recommendation also triggers a run, so it never waits for an unrelated human answer.
 async function autoDecideLoop() {
+  let recommended = "";
   for (;;) {
     try {
       const w = watch(examples().last, readHandled(), Date.now());
-      if (w.state === "due") {
-        writeHandled(AUTHORED_LEDGER, w.last);
+      const rec = recommendedKey();
+      if (w.state === "due" || (rec && rec !== recommended)) {
+        recommended = rec;
+        if (w.state === "due") writeHandled(AUTHORED_LEDGER, w.last);
         await Bun.spawn([process.execPath, join(ROOT, "app/src/auto-decide.ts")], { stdio: ["ignore", "inherit", "inherit"] }).exited;
       }
     } catch (e) {
@@ -139,7 +143,7 @@ async function queueLoop() {
   let failures = 0;
   for (;;) {
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions()) : [], TASKS ? taskTargets(readTasks()) : []);
+      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : []);
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
       failures = 0;
     } catch (e) {
