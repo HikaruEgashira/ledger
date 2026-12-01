@@ -177,7 +177,8 @@ export function groups(rows: TaskRow[]): Map<string, { primary: string; members:
 }
 const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.primary === id;
 
-export function taskTargets(rows: TaskRow[], now = Date.now()): TaskTarget[] {
+export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
+  const rows = inScope(all);
   const out: TaskTarget[] = [];
   const gs = groups(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -211,7 +212,8 @@ export interface PendingTask {
   options: string[];
   held: boolean;
 }
-export function pendingTasks(rows: TaskRow[]): PendingTask[] {
+export function pendingTasks(all: TaskRow[]): PendingTask[] {
+  const rows = inScope(all);
   const gs = groups(rows);
   return rows
     .filter((r) => isPrimary(gs, r.id) && r.ball === "human" && r.question && (!r.answer || r.answer.choice === HOLD))
@@ -315,8 +317,12 @@ const sourceKeywords = (name: string) => sourceList(name, "keywords");
 const sourceExcluded = (name: string) => new Set(sourceList(name, "exclude_scopes"));
 export const excludedScope = (id: string, excluded: (source: string) => Set<string> = sourceExcluded): boolean => {
   const [source, scope] = id.split(":");
-  return !!source && !!scope && excluded(source).has(scope);
+  if (!source || !scope) return false;
+  for (const e of excluded(source)) if (e.endsWith("*") ? scope.startsWith(e.slice(0, -1)) : scope === e) return true;
+  return false;
 };
+// Rows taken in before their scope was excluded stay in the ledger but leave the inbox.
+const inScope = (rows: TaskRow[]) => rows.filter((r) => !excludedScope(r.id));
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
 
@@ -495,7 +501,8 @@ if (import.meta.main) {
 }
 
 /** Board card: review axis reads like a review request, respond axis like an own PR (same columns, no new panel). */
-export function taskCards(rows: TaskRow[]) {
+export function taskCards(all: TaskRow[]) {
+  const rows = inScope(all);
   const gs = groups(rows);
   return rows.filter((r) => isPrimary(gs, r.id)).map((r) => {
     const n = gs.get(r.id)!.members.length;
