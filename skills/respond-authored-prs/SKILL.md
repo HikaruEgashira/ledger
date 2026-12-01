@@ -13,7 +13,10 @@ any other PR outside its stack (see Stacks), and do not use the review ledger (`
 The job is done only when the ball is with someone else:
 
 - every reviewer is pending (yellow) again, or the PR is ready to merge, or
-- you dispatched the PR to the human (see below).
+- you dispatched the PR to the human (see below), or
+- you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
+  when the next move is someone else's (approval, a base fix, an answer you carried out)
+  but GitHub still shows the ball on the author. A push or new reviewer activity unparks it.
 
 The queue verifies this with a live re-check after you exit:
 
@@ -45,6 +48,11 @@ signing or authentication fails, stop and dispatch; never bypass it.
 - `ci_failed`: read the failing check logs and fix the root cause. For policy
   checks (labels, milestones, PR metadata) apply what the check asks for when the
   repository's own rules determine the value; otherwise dispatch.
+  When the failure is not caused by this PR (red on the base too, flaky or missing
+  infra credentials, a check that only passes after a reviewer's approval), do not
+  retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then
+  `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
+  unrelated failure only ends in a "自動対応をN回試しました" question.
 - `conflicting`: merge the base branch into the head branch and resolve keeping
   the PR's intent. Never dispatch a conflict: take both sides when they are independent (e.g. dependency bumps plus this PR's additions), and regenerate generated files (lockfiles, `dist/`) with the repo's own commands instead of hand-merging them.
   The conflict is yours to finish even when it is semantic (the base merged a policy or design that contradicts this PR): what already landed on the base wins, because it was reviewed and merged. Keep the base's side, then re-apply only the part of this PR that still fits it (including follow-ups the base requires, such as matching required check names); rewrite the PR title and description to the narrowed scope, which is the one exception to the no-description-edit rule below. When nothing of the PR survives, close it with a comment naming the base PR that superseded it. A pending conflict dispatch for this PR is obsolete: carry this out instead of waiting for the answer.

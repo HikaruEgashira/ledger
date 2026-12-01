@@ -218,12 +218,29 @@ export function readDispatched(path = AUTHORED_LEDGER): Record<string, Dispatch>
   return store.readJson(dispatchPath(path), {});
 }
 
+// Parked heads wait on others after a decision was carried out; a push or new reviewer activity unparks them.
+export interface Park {
+  head: string;
+  activity: string;
+  note: string;
+  at: string;
+}
+const parkPath = (ledger: string) => join(dirname(ledger), "logs", "authored-parked.json");
+export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
+  try {
+    return store.readJson(parkPath(path), {});
+  } catch {
+    return {};
+  }
+}
+export const isParked = (row: AuthoredRow, p: Record<string, Park>) => p[row.url]?.head === row.head_sha && p[row.url]?.activity === activityKey(row);
+
 // A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
 export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && d[row.url]?.head === row.head_sha;
 
 /** The response is complete once the ball is with the reviewers (or a human took it over). */
-export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) =>
-  row.status !== "mine_changes_requested" || isDispatched(row, d);
+export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>, p: Record<string, Park> = {}) =>
+  row.status !== "mine_changes_requested" || isDispatched(row, d) || isParked(row, p);
 
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
 export const activityKey = (row: AuthoredRow) => [row.reason, ...row.pending_reviewers, ...row.responded_reviewers].join(",");
@@ -236,9 +253,9 @@ export interface AuthoredTarget {
   priority: number;
 }
 /** Own PRs whose ball is with the author; drafts stay the author's choice. */
-export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}): AuthoredTarget[] {
+export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}, p: Record<string, Park> = {}): AuthoredTarget[] {
   return rows
-    .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d))
+    .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d) && !isParked(r, p))
     .map((r) => ({ url: r.url, scope: `authored-${r.reason}` as const, head: r.head_sha, updated: [activityKey(r), dec[r.url]?.at ?? ""].join("|"), priority: 60 }));
 }
 
@@ -352,7 +369,7 @@ function check(path: string, url: string, strict = true): number {
   const row = toRow(live, new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
-  const ok = live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path)) : row.status !== "mine_changes_requested");
+  const ok = live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested");
   console.log(`${ok ? "done" : "still-mine"}\t${url}\t${row.status}\t${row.reason}`);
   return ok ? 0 : 1;
 }
@@ -367,6 +384,22 @@ function suppressCi(path: string, url: string): void {
   console.log(`ci-suppressed\t${url}\t${row.head_sha}`);
 }
 
+/** Hand the ball to others at this head without a question; clears any open question for the PR. */
+export function park(path: string, url: string, note: string): Park {
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (!row) throw new Error(`not in authored list: ${url}`);
+  if (!note.trim()) throw new Error("--note is required");
+  const p = readParked(path);
+  p[url] = { head: row.head_sha, activity: activityKey(row), note: note.trim().slice(0, 500), at: new Date().toISOString() };
+  writeJson(parkPath(path), p);
+  const d = readDispatched(path);
+  if (d[url]) {
+    delete d[url];
+    writeJson(dispatchPath(path), d);
+  }
+  return p[url]!;
+}
+
 function dispatch(path: string, url: string, reason: string, options: string[]): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
@@ -379,11 +412,12 @@ function dispatch(path: string, url: string, reason: string, options: string[]):
 /** Exhausted responders never reach a human by themselves; hand each stuck head over as a new question. */
 export function escalateStuck(path: string, q: Queue): string[] {
   const d = readDispatched(path);
+  const p = readParked(path);
   const out: string[] = [];
   for (const r of readAuthored(path)) {
     const j = q[r.url];
     if (j?.kind !== "authored" || j.state !== "exhausted" || j.head !== r.head_sha) continue;
-    if (r.status !== "mine_changes_requested" || r.reason === "draft" || d[r.url]?.head === r.head_sha) continue;
+    if (r.status !== "mine_changes_requested" || r.reason === "draft" || d[r.url]?.head === r.head_sha || isParked(r, p)) continue;
     dispatch(path, r.url, `自動対応を${j.attempts}回試しましたが ${r.reason} が解消しません。どうしますか？`, ["手元で対応する"]);
     out.push(r.url);
   }
@@ -617,16 +651,18 @@ if (import.meta.main) {
       yes: { type: "boolean", default: false },
       reason: { type: "string" },
       option: { type: "string", multiple: true },
+      note: { type: "string" },
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL|suppress-ci URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]...|decision URL|suppress-ci URL|park URL --note TEXT}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
   if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1]), 0));
+  if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
   if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], values.reason!, values.option ?? []), 0));
   if (cmd === "decision") {
     const a = readDecisions(values.ledger!)[positionals[1]];

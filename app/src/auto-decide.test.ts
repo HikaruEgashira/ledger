@@ -51,3 +51,19 @@ test("parseAnswers takes a recommendation only when the worker marked it", () =>
   const raw = ["u", "v", "w"].map((url, i) => ({ url, choice: [p[0]!.options[0], "Cをする", "E"][i], precedent: RECOMMENDED }));
   expect(parseAnswers(raw, p, []).map((a) => a.url)).toEqual(["u", "v"]);
 });
+
+import { readTasks } from "./tasks.ts";
+import { recommendedKey, TASK_REF } from "./auto-decide.ts";
+test("run answers a recommended task question with no precedent at all", () => {
+  const dir = mkdtempSync(join(tmpdir(), "auto-t-"));
+  const ledger = join(dir, "authored_prs.jsonl");
+  mkdirSync(join(dir, "logs"));
+  writeFileSync(ledger, "");
+  const task = { id: "slack:1", source: "slack", axis: "respond", url: "https://x", title: "t", counterpart: "c", ball: "human", activity: "a", question: "どう返す？", options: ["Aと返す（推奨）", "B"], intake_at: "t", synced_at: "t" };
+  writeFileSync(join(dir, "tasks.jsonl"), JSON.stringify(task) + "\n");
+  expect(recommendedKey(ledger)).toContain(TASK_REF + "slack:1");
+  const out = run(ledger, () => JSON.stringify({ answers: [{ url: TASK_REF + "slack:1", choice: "Aと返す（推奨）", precedent: RECOMMENDED }], memory: [] }));
+  expect(out).toHaveLength(1);
+  expect(readTasks(join(dir, "tasks.jsonl"))[0]!.answer).toMatchObject({ choice: "Aと返す（推奨）", by: "auto" });
+  expect(recommendedKey(ledger)).toBe("");
+});
