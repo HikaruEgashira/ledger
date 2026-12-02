@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, authFailureUntil, AUTH_FAILURE_PAUSE_MS, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -260,5 +260,19 @@ describe("concurrency", () => {
     expect(concurrency({})).toBe(50);
     expect(concurrency({ concurrency: 0 })).toBe(50);
     expect(concurrency({ concurrency: "100" })).toBe(50);
+  });
+});
+
+describe("authFailureUntil", () => {
+  const now = Date.parse("2026-12-02T00:00:00Z");
+  const res = (result: string, is_error = true) => JSON.stringify({ type: "result", subtype: "success", is_error, result });
+  it("pauses on an expired OAuth session or 403 auth failure", () => {
+    expect(authFailureUntil(`x\n${res("Failed to authenticate: OAuth session expired and could not be refreshed")}\n`, now)).toBe(now + AUTH_FAILURE_PAUSE_MS);
+    expect(authFailureUntil(res("Failed to authenticate. API Error: 403 Forbidden"), now)).toBe(now + AUTH_FAILURE_PAUSE_MS);
+  });
+  it("ignores tool output and non-error results mentioning it", () => {
+    expect(authFailureUntil(JSON.stringify({ type: "user", message: "Failed to authenticate" }), now)).toBeNull();
+    expect(authFailureUntil(res("Failed to authenticate", false), now)).toBeNull();
+    expect(authFailureUntil(res("done"), now)).toBeNull();
   });
 });
