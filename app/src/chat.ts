@@ -96,6 +96,16 @@ export function toolEvents(stdout: string): Event[] {
   }
   return out;
 }
+/** Why a run made no tool call: the CLI's own error result only, never the model's text. */
+export function failure(stdout: string): string {
+  for (const line of stdout.split("\n").reverse()) {
+    try {
+      const o = JSON.parse(line);
+      if (o?.type === "result") return o.is_error ? String(o.result ?? o.subtype).slice(0, 200) : "no tool call";
+    } catch {}
+  }
+  return "no result";
+}
 const unwrap = (s: string): string => {
   try {
     const o = JSON.parse(s);
@@ -117,8 +127,10 @@ type Exec = (prompt: string, tool: string) => Promise<Event[]>;
 async function run(prompt: string, tool: string): Promise<Event[]> {
   const p = Bun.spawn(toolOnly(prompt, tool), { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   const out = await new Response(p.stdout).text();
-  await p.exited;
-  return toolEvents(out);
+  const code = await p.exited;
+  const ev = toolEvents(out);
+  if (!ev.length) throw new Error(`worker exit ${code}: ${failure(out)}`);
+  return ev;
 }
 
 export async function fetchThread(db: Database, id: string, exec: Exec = run): Promise<number> {
@@ -128,7 +140,7 @@ export async function fetchThread(db: Database, id: string, exec: Exec = run): P
     "slack_read_thread",
   );
   const reads = ev.filter((e) => e.tool.endsWith("slack_read_thread") && !e.error);
-  if (!reads.length) throw new Error("thread read failed");
+  if (!reads.length) throw new Error(`thread read failed (${ev.map((e) => `${e.tool}${e.error ? ":error" : ""}`).join(", ") || "no call"})`);
   const msgs = reads.flatMap((e) => parseThread(unwrap(e.result)));
   storeThread(db, id, msgs);
   return msgs.length;
