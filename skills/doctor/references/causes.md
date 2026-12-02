@@ -6,3 +6,18 @@
 - Cause: a peer succeeded between the first failure and the outage, and `peer_ok` stuck, so later outage failures counted as the PR's own.
 - Recovery: `doctor.py revive --execute URL`.
 - Fix: e1637eb resets `peer_ok` on every failure.
+
+## Linked task members stuck in triage
+- Symptom: a Slack task linked to a Jira primary stays `triage` for days.
+- Cause: members left triage only through `record`/`dispatch` on the primary; a run that found nothing to record, or a primary waiting on a human, never settled them.
+- Fix: `tasks.ts check` settles members after a settled run; a human-waiting primary is targeted when a member moves.
+
+## Queued ledger row with no scope
+- Symptom: `queued`, `intake.source` null, no active review request (dismissed-own-review intake, manual intake, expired request).
+- Cause: `targets()` required a poller scope or an active request.
+- Fix: unscoped queued rows run as `direct`.
+
+## Error row never retried
+- Symptom: `error` with a transient `last_error` (HTTP 500, `gh pr view timed out`); live data goes stale.
+- Cause: `UNAVAILABLE_RE` in `reviewctl/core.ts` missed these, so sync never revisited them.
+- Fix: the regex covers `HTTP 50x` and verification timeouts.
