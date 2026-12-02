@@ -12,7 +12,8 @@ import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
-import { chatSchema, fetchThread, readThread, sendReply, threadsFor } from "./chat.ts";
+import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
+import { chatSchema, dmSync, fetchThread, readThread, sendReply, threadsFor } from "./chat.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
@@ -157,8 +158,28 @@ async function queueLoop() {
     await Bun.sleep(15_000);
   }
 }
+// Expired worker login: alert on this Mac and the dashboard at once; the DM can only go out after workers recover.
+let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
+function authCheck() {
+  try {
+    authState = authTick(ROOT, {
+      alert: (s) => {
+        console.error(JSON.stringify({ event: "AUTH_EXPIRED", since: s.expired_since, reason: s.reason }));
+        Bun.spawnSync(["osascript", "-e", 'display notification "worker の Claude ログインが切れています" with title "ledger"']);
+      },
+      dm: (r) => {
+        const user = localConfig(join(ROOT, "config/config.toml")).notify_slack_user;
+        if (typeof user !== "string" || !user) return true;
+        return dmSync(user, `ledger: worker の Claude ログインが ${r.from} から ${r.to} まで切れていて、その間の worker は動いていませんでした。`);
+      },
+    });
+  } catch (e) {
+    console.error(`error: auth watch: ${(e as Error).message}`);
+  }
+}
 async function loop() {
   for (;;) {
+    authCheck();
     await monitorTick();
     await mergeTick();
     await deploymentTick();
@@ -180,6 +201,7 @@ async function loop() {
 function events(req: Request): Response {
   let seen: number | null = null;
   let sentSync: typeof syncState | null = null;
+  let sentAuth: AuthState | null = null;
   let timer: Timer;
   const stream = new ReadableStream({
     start(c) {
@@ -189,6 +211,8 @@ function events(req: Request): Response {
         seen = mtime;
         if (syncState !== sentSync) c.enqueue(`event: sync\ndata: ${JSON.stringify(syncState)}\n\n`);
         sentSync = syncState;
+        if (authState !== sentAuth) c.enqueue(`event: auth\ndata: ${JSON.stringify(authState)}\n\n`);
+        sentAuth = authState;
       }, 1000);
       req.signal.addEventListener("abort", () => clearInterval(timer));
     },
