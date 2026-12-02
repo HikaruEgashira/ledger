@@ -12,12 +12,13 @@ import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
+import { chatSchema, fetchThread, readThread, sendReply, threadsFor } from "./chat.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const db = openDb(ROOT);
+const db = chatSchema(openDb(ROOT));
 const DIST = resolve(import.meta.dir, "../dist");
 const HOSTS = ["127.0.0.1", "localhost", "::1"];
 const CSP =
@@ -276,6 +277,32 @@ async function answerTask(req: Request): Promise<Response> {
   }
 }
 
+// Chat: only threads linked to a ledger card are readable or postable; posting needs the dashboard's send button.
+const chatThread = (id: string) => readTasks().find((r) => r.id === id && threadsFor(r.url, [r]).length);
+async function chatRefresh(req: Request): Promise<Response> {
+  if (!sameOriginPost(req)) return new Response("forbidden", { status: 403 });
+  try {
+    const { url } = (await req.json()) as { url: string };
+    const rows = threadsFor(String(url), readTasks());
+    await Promise.all(rows.map((r) => fetchThread(db, r.id)));
+    return json(rows.map((r) => readThread(db, r)));
+  } catch (e) {
+    return new Response((e as Error).message, { status: 502 });
+  }
+}
+async function chatSend(req: Request): Promise<Response> {
+  if (!sameOriginPost(req)) return new Response("forbidden", { status: 403 });
+  try {
+    const { id, text } = (await req.json()) as { id: string; text: string };
+    const row = chatThread(String(id));
+    if (!row) return new Response("unknown thread", { status: 404 });
+    await sendReply(db, row.id, String(text));
+    return json(readThread(db, row));
+  } catch (e) {
+    return new Response((e as Error).message, { status: 502 });
+  }
+}
+
 async function asset(pathname: string): Promise<Response> {
   const path = resolve(DIST, "." + (pathname === "/" ? "/index.html" : pathname));
   const file = Bun.file(path);
@@ -311,6 +338,9 @@ Bun.serve({
     "/api/tasks": () => { try { const t = readTasks(); return json({ tasks: t, pending: pendingTasks(t) }); } catch (e) { return fail(e); } },
     "/api/tasks/decide": answerTask,
     "/api/sync": forceSync,
+    "/api/chat": (req) => { try { return json(threadsFor(new URL(req.url).searchParams.get("url") ?? "", readTasks()).map((r) => readThread(db, r))); } catch (e) { return fail(e); } },
+    "/api/chat/refresh": chatRefresh,
+    "/api/chat/send": chatSend,
   },
   fetch: (req) => asset(new URL(req.url).pathname),
 });

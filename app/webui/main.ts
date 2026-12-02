@@ -108,7 +108,7 @@ function showLogsFor(link: string) {
 let side: string | null = null;
 function openSide(url: string | null) {
   side = url;
-  if (url) void loadSummary(url), void loadTodos(url);
+  if (url) void loadSummary(url), void loadTodos(url), void loadChat(url);
   render();
 }
 // Agentic summary written by the worker itself right after its session ended (session_summary).
@@ -130,6 +130,73 @@ async function loadTodos(url: string) {
     todos.set(url, await res.json());
     if (side === url) render();
   } catch {}
+}
+// Chat: linked Slack threads verbatim from the local store; the box is kept across renders so typing survives polling.
+type ChatMsg = { ts: string; user: string; name: string; at: string; text: string };
+type ChatThread = { id: string; url: string; title: string; fetched_at: string | null; messages: ChatMsg[] };
+const chatBox = el("div", "side-chat");
+let chatFor: string | null = null;
+async function chatPost(path: string, body: unknown): Promise<Response> {
+  return fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+}
+async function loadChat(url: string, refresh = false) {
+  if (chatFor !== url) chatBox.replaceChildren(), (chatFor = url);
+  try {
+    const res = await fetch(`/api/chat?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    const cached: ChatThread[] = res.ok ? await res.json() : [];
+    if (side === url) drawChat(url, cached);
+    // Opening a card re-reads Slack only when the stored copy is missing or older than 10 minutes.
+    if (!refresh && !cached.some((t) => !t.fetched_at || Date.now() - Date.parse(t.fetched_at) > 600_000)) return;
+    chatBox.querySelector(".chat-status")?.replaceChildren("Slack から取得中…");
+    const r = await chatPost("/api/chat/refresh", { url });
+    if (side !== url) return;
+    if (r.ok) drawChat(url, await r.json());
+    else chatBox.querySelector(".chat-status")?.replaceChildren(`取得失敗: ${await r.text()}`);
+  } catch {}
+}
+function drawChat(url: string, threads: ChatThread[]) {
+  if (!threads.length) return chatBox.replaceChildren();
+  const drafts = new Map([...chatBox.querySelectorAll<HTMLTextAreaElement>("textarea")].map((t) => [t.dataset.id!, t.value]));
+  const head = el("h3", null, "チャット");
+  const reload = el("button", "chat-reload", "更新");
+  reload.onclick = () => void loadChat(url, true);
+  head.append(" ", reload);
+  const nodes: HTMLElement[] = [head, el("div", "side-sub chat-status")];
+  for (const t of threads) {
+    const link = el("a", "side-sub", t.fetched_at ? `取得 ${fmtJst(t.fetched_at).slice(5, 16)}` : "未取得（更新で取得）") as HTMLAnchorElement;
+    link.href = t.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const list = el("ol", "chat-msgs");
+    for (const m of t.messages) {
+      const li = el("li");
+      li.append(el("div", "chat-meta", `${m.name} · ${m.at}`), el("div", "chat-text", m.text));
+      list.append(li);
+    }
+    const form = el("form", "chat-form") as HTMLFormElement;
+    const box = el("textarea") as HTMLTextAreaElement;
+    box.dataset.id = t.id;
+    box.rows = 3;
+    box.placeholder = "スレッドに返信";
+    box.value = drafts.get(t.id) ?? "";
+    const send = el("button", null, "送信") as HTMLButtonElement;
+    send.type = "submit";
+    const status = el("span", "side-sub");
+    form.append(box, send, status);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!box.value.trim()) return;
+      send.disabled = true;
+      status.textContent = "送信中…";
+      const r = await chatPost("/api/chat/send", { id: t.id, text: box.value }).catch(() => null);
+      send.disabled = false;
+      if (!r?.ok) return void (status.textContent = `送信失敗: ${r ? await r.text() : "network"}`);
+      box.value = "";
+      void loadChat(url);
+    };
+    nodes.push(link, list, form);
+  }
+  chatBox.replaceChildren(...nodes);
 }
 // Decide items are not always on the board: fall back to what the pending decision knows.
 function sideCard(url: string): Card | undefined {
@@ -181,7 +248,7 @@ function renderSide() {
   const todoList = el("ol", "side-todos");
   for (const t of td) todoList.append(el("li", t.status, t.status === "in_progress" && t.activeForm ? t.activeForm : t.subject));
   const todo = td.length ? [el("h3", null, `Todo · ${td.filter((t) => t.status === "completed").length}/${td.length}`), todoList] : [];
-  root.replaceChildren(head, sub, prog, bar, steps, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+  root.replaceChildren(head, sub, prog, bar, steps, ...todo, ...summary, chatBox, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
