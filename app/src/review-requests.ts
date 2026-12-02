@@ -395,7 +395,6 @@ function syncDirectRequests(
       }
       const previous = row.review_request;
       const meta = metadata(request, observedAt);
-      row.review_request = meta;
       let event: string;
       if (!!isBlank(previous) || !!isBlank(previous.active)) event = "REQUEST_ADDED";
       else if (
@@ -404,7 +403,9 @@ function syncDirectRequests(
         )
       )
         event = "REQUEST_UPDATED";
+      // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
       else continue;
+      row.review_request = meta;
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
     }
     for (const url of dismissedUrls) {
