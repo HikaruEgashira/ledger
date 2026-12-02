@@ -161,18 +161,31 @@ function graphql(args: string[]): any {
   return JSON.parse(r.stdout);
 }
 
-function fetchAll(): any[] {
+// A failed page keeps the pages already read; newest first, so a later failure costs the least-active PRs.
+export function fetchAll(query: (args: string[]) => any = graphql): { nodes: any[]; error: string | null } {
   const out: any[] = [];
   let cursor: string | null = null;
   for (;;) {
-    const args = ["-f", `query=${QUERY}`, "-F", `q=is:pr is:open author:@me archived:false org:${org()}`];
+    const args = ["-f", `query=${QUERY}`, "-F", `q=is:pr is:open author:@me archived:false org:${org()} sort:updated-desc`];
     if (cursor) args.push("-F", `cursor=${cursor}`);
-    const s = graphql(args)?.data?.search;
-    if (!s) throw new Error("unexpected GraphQL response");
+    let s: any;
+    try {
+      s = query(args)?.data?.search;
+      if (!s) throw new Error("unexpected GraphQL response");
+    } catch (e) {
+      if (!out.length) throw e;
+      return { nodes: out, error: (e as Error).message };
+    }
     out.push(...s.nodes.filter((n: any) => n?.url));
-    if (!s.pageInfo.hasNextPage) return out;
+    if (!s.pageInfo.hasNextPage) return { nodes: out, error: null };
     cursor = s.pageInfo.endCursor;
   }
+}
+
+/** Partial sync: fresh rows win, unread rows keep their last state (merge re-checks live state before acting). */
+export function mergePartial(fresh: AuthoredRow[], prev: AuthoredRow[]): AuthoredRow[] {
+  const seen = new Set(fresh.map((r) => r.url));
+  return [...fresh, ...prev.filter((r) => !seen.has(r.url))].sort((a, b) => a.url.localeCompare(b.url));
 }
 
 const PROBE = `query($o: String!) { organization(login: $o) { repositories(first: 1) { nodes { nameWithOwner } } } }`;
@@ -193,7 +206,15 @@ export function writeAuthored(path: string, rows: AuthoredRow[]): void {
 function sync(path: string): AuthoredRow[] {
   const now = new Date().toISOString();
   const sup = readCiSuppressed(path);
-  const rows = fetchAll().map((n) => toRow(n, now, sup)).sort((a, b) => a.url.localeCompare(b.url));
+  const { nodes, error } = fetchAll();
+  const fresh = nodes.map((n) => toRow(n, now, sup)).sort((a, b) => a.url.localeCompare(b.url));
+  if (error) {
+    console.error(`warn: authored sync partial (${fresh.length} fresh): ${error}`);
+    const rows = mergePartial(fresh, readAuthored(path));
+    writeAuthored(path, rows);
+    return rows;
+  }
+  const rows = fresh;
   if (!rows.length) {
     let res: any;
     try {
