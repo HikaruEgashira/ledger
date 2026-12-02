@@ -5,6 +5,8 @@ ghtkn_read_app = "example-org/read"
 # ghtkn_write_app = "example-org/write"
 launchd_label_prefix = "com.example"
 notify_slack_user = "U00000000"
+# MCP server name of the Slack connector the dashboard chat reads threads and posts replies through.
+chat_slack_mcp = "slack"
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
 # Optional: admin-merge (bypass branch protection) own PRs left only on a required review: mergeable, green CI,
