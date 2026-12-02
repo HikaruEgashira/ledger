@@ -19,6 +19,8 @@ SERVICES = [SERVE, "com.c-fo.review-team-poller", "com.c-fo.review-request-sync"
 OWED_LEDGER = {"queued", "error", "recovering", "approval_pending_verification"}
 OWED_AUTHORED = {"mine_changes_requested", "mine_ready_to_merge"}
 OWED_TASK = {"triage"}
+# Only the company's own work counts; other orgs are personal side work.
+ORG_PREFIX = "https://github.com/C-FO/"
 
 
 def now():
@@ -88,9 +90,18 @@ def owed():
     return items
 
 
+def holds():
+    """Intentional holds from the app's own predicates (app/src/doctor-holds.ts)."""
+    r = subprocess.run(["bun", "app/src/doctor-holds.ts"], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"doctor-holds failed: {r.stderr.strip()[-500:]}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
 def scan(grace):
     t = now()
     out = []
+    held = holds()
     for label in SERVICES:
         state = launchd(label)
         if state not in ("running", "not running"):  # periodic jobs sit at "not running" between runs
@@ -100,6 +111,10 @@ def scan(grace):
         out.append({"kind": "auth_expired", "since": auth["expired_since"]})
     q = json.loads(body("logs/queue.json") or "{}")
     for key, it in owed().items():
+        if key.startswith("https://github.com/") and not key.startswith(ORG_PREFIX):
+            continue
+        if key in held:
+            continue
         job = q.get(key)
         since = ts(it.get("since"))
         if job and job.get("state") == "running" and pid_alive(job.get("pid") or 0):

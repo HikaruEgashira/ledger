@@ -11,7 +11,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 
 ## 1. Find stalled work
 
-`python3 -I skills/doctor/doctor.py scan [--grace-hours N]` lists everything whose next move is ours and has had no progress for N hours (default 1):
+`python3 -I skills/doctor/doctor.py scan [--grace-hours N]` lists the company's own work (C-FO PRs and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
 
 - `github`: an open PR directly requesting the user's review (from GitHub, not the ledger).
 - `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification`.
@@ -20,7 +20,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 
 An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (a launchd job not running) and `auth_expired`.
 
-The scan has no notion of causes, so it also shows items that are intentionally held. Holding something on purpose must leave a trace (a ledger status, a parked/waived record); a stall without one is a bug.
+Intentional holds are skipped using the app's own predicates (`app/src/doctor-holds.ts`: draft, scope exclusion, approved at head, parked, dispatched to a human, merge loop). When you find a new intentional hold, add its predicate there rather than to the scan; a hold that leaves no trace the app can check is a bug.
 
 ## 2. Diagnose each stalled item
 
