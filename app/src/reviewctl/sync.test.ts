@@ -63,6 +63,8 @@ describe("syncRows on GitHub stalls", () => {
       "HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
       "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
       "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)",
+      "HTTP 500 (https://api.github.com/graphql)",
+      "post-approval verification failed: gh pr view timed out",
       'Post "https://api.github.com/graphql": dial tcp 1.2.3.4:443: i/o timeout',
       "GraphQL: Something went wrong while executing your query on 2026-11-19T00:00:00Z.",
       `Post "https://api.github.com/graphql": read tcp 10.0.0.1:5000->1.2.3.4:443: read: can't assign requested address`,

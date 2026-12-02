@@ -114,8 +114,8 @@ export function scopeExcluder(scopes: { name: string; repo?: string; repos?: str
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    const scope = rowScope(r) ?? (r.review_request?.active ? DIRECT : null);
-    if (!scope) continue;
+    // A queued row with no poller scope came in directly (request, dismissed review, manual): it still owes a review.
+    const scope = rowScope(r) ?? DIRECT;
     if (excluded(r.url, scope, r.live?.updatedAt)) continue;
     if (r.live?.isDraft) continue; // drafts are not ready for review; they re-enter once marked ready
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
