@@ -136,6 +136,10 @@ describe("groups", () => {
     const rows = [T("jira:PSIRT-1", "jira", [], { ball: "theirs", follow_up_at: "2099-01-01T00:00:00Z" }), T("slack:C1:1.1", "slack", ["https://x.atlassian.net/browse/PSIRT-1"], { ball: "triage" })];
     expect(taskTargets(rows).map((t) => t.url)).toEqual(["jira:PSIRT-1"]);
   });
+  it("reopens a primary waiting on a human when a linked member gets new activity", () => {
+    const rows = [T("jira:PSIRT-1", "jira", [], { ball: "human", question: "q" }), T("slack:C1:1.1", "slack", ["https://x.atlassian.net/browse/PSIRT-1"], { ball: "triage" })];
+    expect(taskTargets(rows).map((t) => t.url)).toEqual(["jira:PSIRT-1"]);
+  });
 });
 
 describe("monotonic activity", () => {

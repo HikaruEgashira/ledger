@@ -188,7 +188,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
     const moved = members.some((m) => m.ball === "triage"); // new activity on a linked thread/issue
-    if (r.ball !== "mine" && r.ball !== "triage" && !due && !answered && !(moved && r.ball !== "human")) continue;
+    if (r.ball !== "mine" && r.ball !== "triage" && !due && !answered && !moved) continue;
     out.push({
       url: r.id,
       kind: "task",
@@ -496,6 +496,8 @@ if (import.meta.main) {
   }
   const r = readTasks(path).find((r) => r.id === id);
   const ok = settled(r);
+  // A run that left the primary settled covers its members even when it had nothing new to record.
+  if (ok) settleMembers(path, id!);
   console.log(`${ok ? "done" : "still-mine"}\t${id}\t${r?.ball ?? "missing"}`);
   process.exit(ok ? 0 : 1);
 }
