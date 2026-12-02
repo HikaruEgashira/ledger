@@ -224,3 +224,23 @@ test("hold parks the head and drops the question", () => {
   expect(readParked(ledger).u?.note).toBe("Hold: wait?");
   expect(authoredTargets([row], readDispatched(ledger), readDecisions(ledger), readParked(ledger))).toEqual([]);
 });
+
+import { fetchAll, mergePartial } from "./authored-prs.ts";
+const page = (urls: string[], next: boolean) => ({ data: { search: { nodes: urls.map((url) => ({ url })), pageInfo: { hasNextPage: next, endCursor: "c" } } } });
+test("partial sync: a failed later page keeps the pages already read", () => {
+  let i = 0;
+  const r = fetchAll(() => {
+    if (i++ === 0) return page(["a"], true);
+    throw new Error("gh: HTTP 502");
+  });
+  expect(r.nodes.map((n) => n.url)).toEqual(["a"]);
+  expect(r.error).toContain("502");
+});
+test("partial sync: a failed first page still throws", () => {
+  expect(() => fetchAll(() => { throw new Error("gh: HTTP 502"); })).toThrow("502");
+});
+test("partial sync: fresh rows replace stale ones and unread rows are kept", () => {
+  const row = (url: string, reason: string) => ({ url, reason }) as unknown as AuthoredRow;
+  const out = mergePartial([row("b", "mergeable")], [row("a", "blocked"), row("b", "blocked")]);
+  expect(out.map((r) => `${r.url}:${r.reason}`)).toEqual(["a:blocked", "b:mergeable"]);
+});
