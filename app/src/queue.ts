@@ -48,7 +48,7 @@ export interface Job {
   exit_code?: number | null;
   evidence?: string | null;
   revivals?: number;
-  /** It failed while another worker succeeded, so the failure is the PR's own and an outage revival does not apply. */
+  /** Another worker succeeded since this job's latest failure, so that failure is the PR's own and an outage revival does not apply. */
   peer_ok?: boolean;
   /** Model override this attempt ran on; "default" means worker_command as configured. */
   model?: string;
@@ -175,6 +175,7 @@ export function plan(
         finished_at: iso,
         state: ok ? "done" : job.attempts >= MAX_ATTEMPTS ? "exhausted" : "waiting",
         next_at: ok ? undefined : new Date(now + BACKOFF_MS).toISOString(),
+        peer_ok: undefined,
       };
       succeeded ||= ok;
     } else if (job.kind === "authored" && job.state === "done") {
