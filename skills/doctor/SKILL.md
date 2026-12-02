@@ -1,30 +1,47 @@
 ---
 name: doctor
-description: Scan review-factory for work that is stuck but should run (exhausted or dead queue jobs, stopped launchd services, expired Claude login) and recover it. Use when a PR or task "leaked", the queue looks stalled, or after a login/network outage.
+description: Find review-factory work that owes a move but is not moving, whatever the cause, then diagnose and recover it. Use when a PR or task "leaked", the queue looks stalled, after a login/network outage, or as a periodic health check.
 ---
 
 # Doctor
 
-Run from the repository root. Scripts need `dangerouslyDisableSandbox` (launchctl and other processes are hidden in the sandbox).
+Stalls have many causes and new ones keep appearing. Do not search for known causes: start from what should be moving, find what is not, then investigate each one.
 
-## Scan
+Run from the repository root with `dangerouslyDisableSandbox` (launchctl and other processes are hidden in the sandbox).
 
-`python3 -I skills/doctor/doctor.py scan` prints one JSON line per finding:
+## 1. Find stalled work
 
-- `service`: a launchd job is not running. Recover with `launchctl kickstart -k gui/$(id -u)/<label>`.
-- `auth_expired`: the worker's Claude login is gone. Ask the user to log in and stop here; reviving now only burns attempts again.
-- `exhausted` with `cause: outage`: the last attempt made no API call (login expiry, host outage). Revive it.
-- `exhausted` with `cause: own_failure`: read that session in `logs/review-poller/worker.log` and report the cause. Do not revive blindly.
-- `dead_running`: the queue says running but the pid is gone. Revive it.
-- `stale_waiting`: due for over an hour but not started. Check `logs/reviewctl-serve*.log` for pause or concurrency limits.
+`python3 -I skills/doctor/doctor.py scan [--grace-hours N]` lists everything whose next move is ours and has had no progress for N hours (default 1):
 
-## Revive
+- `github`: an open PR directly requesting the user's review (from GitHub, not the ledger).
+- `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification`.
+- `authored`: the user's PRs in `mine_changes_requested` / `mine_ready_to_merge`.
+- `task`: tasks with ball `triage`.
 
-`python3 -I skills/doctor/doctor.py revive` is a dry run listing outage-exhausted and dead jobs; add `--execute` to apply, or pass URLs (or `jira:KEY`) to pick jobs.
+An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (a launchd job not running) and `auth_expired`.
 
-- The queue's source of truth is the `files` row `logs/queue.json`, not `records` (a mirror). The server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again.
-- Never edit the DB while the server runs: the next tick overwrites the change.
+The scan has no notion of causes, so it also shows items that are intentionally held. Holding something on purpose must leave a trace (a ledger status, a parked/waived record); a stall without one is a bug.
 
-## Verify
+## 2. Diagnose each stalled item
 
-Re-run `scan` and confirm the revived jobs are `waiting` or `running`. Report each job and its cause. If the same cause keeps recurring, fix it in `app/src/queue.ts` with a test.
+Follow the item through the pipeline and stop at the first stage that did not do its job:
+
+1. Intake: is it in the ledger / authored / tasks store? If not, check the source scopes and the sync logs (`logs/review-*-sync*.log`, `logs/review-poller/poller*.log`).
+2. Targeting: is it in the queue? If not, read `targets()` in `app/src/queue.ts` (and the authored/task equivalents) to see which condition drops it.
+3. Execution: if the job failed, read its session in `logs/review-poller/worker.log` by `session_id`. A last result with `duration_api_ms":0` means the worker never reached the API (login, network).
+4. Verdict: if the job finished, read why the ledger did not advance (`decision.reasons`, `last_error`).
+
+Check `references/causes.md` for causes seen before. When the cause is new, append it there: symptom, how to confirm, recovery, and the code fix if one landed.
+
+## 3. Recover
+
+- Queue job stuck (exhausted, dead pid): `python3 -I skills/doctor/doctor.py revive --execute URL ...`. The queue's source of truth is the `files` row `logs/queue.json` (`records` is a mirror) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
+- Service down: `launchctl kickstart -k gui/$(id -u)/<label>`.
+- `auth_expired`: ask the user to log in; reviving before that only burns attempts.
+- Upstream gap (intake, targeting, verdict): fix the cause rather than forcing the item in.
+
+When a cause can recur, fix it in code with a test (commit and push to main) so the next scan does not see it again.
+
+## 4. Verify
+
+Re-run `scan`, confirm each recovered item is now running or done, and report each item with its cause and what was done.
