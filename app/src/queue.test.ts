@@ -73,13 +73,13 @@ describe("queue completion", () => {
 
 describe("queue targets", () => {
   const row = (o: object) => ({ url: "https://github.com/example-org/r/pull/1", priority: 50, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h" }, ...o });
-  it("picks queued scoped rows and pending verifications, skipping approved heads", () => {
+  it("picks queued rows (unscoped ones as direct) and pending verifications, skipping approved heads", () => {
     expect(targets([row({ status: "queued" })], none).length).toBe(1);
     expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
     expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
     expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
     expect(targets([row({ status: "approval_pending_verification", approval: { head_sha: "h", verification: "pending" } })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", intake: {} })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", intake: {} })], none)[0].scope).toBe("direct");
     expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
     expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
     const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
