@@ -160,3 +160,11 @@ export async function sendReply(db: Database, id: string, text: string, exec: Ex
   if (sent[0]!.input.message !== body || sent[0]!.input.thread_ts !== ts || sent[0]!.input.channel_id !== channel) throw new Error("sent message differs from the form");
   await fetchThread(db, id, exec).catch(() => 0);
 }
+
+/** One DM to `user` with exactly `text`, for notices that must not wait on a server round trip; true only if it went out unchanged. */
+export function dmSync(user: string, text: string): boolean {
+  const argv = toolOnly(`Call slack_send_message exactly once with channel_id ${user} and message set to the "message" string of this JSON, unchanged: ${JSON.stringify({ message: text })}. Do not call anything else. Then reply only: done`, "slack_send_message");
+  const r = Bun.spawnSync(argv, { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5 * 60_000 });
+  const sent = toolEvents(r.stdout.toString()).filter((e) => e.tool.endsWith("slack_send_message"));
+  return sent.length === 1 && !sent[0]!.error && sent[0]!.input.message === text;
+}

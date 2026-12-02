@@ -457,6 +457,12 @@
         min-height: 0;
         display: flex;
       }
+      #auth {
+        padding: 6px 16px;
+        background: var(--red);
+        color: #fff;
+        font-size: 13px;
+      }
       #side {
         display: none;
         width: 380px;
@@ -741,6 +747,7 @@
       </select>
       <button id="sync" title="next own-PR sync (click to sync now)"></button>
     </nav>
+    <div id="auth" hidden></div>
     <div class="stage">
       <main id="board"></main>
       <section id="dash"></section>
