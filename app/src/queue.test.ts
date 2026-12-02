@@ -141,6 +141,14 @@ describe("queue outage recovery", () => {
     const q: Queue = { [T(1).url]: { ...marked, state: "exhausted", attempts: MAX_ATTEMPTS, next_at: undefined }, ...finishing(0) };
     expect(plan(q, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
   });
+  it("revives a job whose later failures came after the peer success (outage began mid-retry)", () => {
+    const failed: Queue = { [T(1).url]: { ...T(1), state: "waiting", attempts: 1, enqueued_at: "", next_at: new Date(Date.now() + BACKOFF_MS).toISOString() } };
+    const marked = plan({ ...failed, ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url];
+    const failedAgain = plan({ [T(1).url]: { ...marked, state: "running", attempts: MAX_ATTEMPTS, pid: 7, exit_code: 1 } }, [T(1)], 2, dead).queue[T(1).url];
+    expect(failedAgain.state).toBe("exhausted");
+    expect(failedAgain.peer_ok).toBeUndefined();
+    expect(plan({ [T(1).url]: failedAgain, ...finishing(0) }, [T(1)], 3, dead).queue[T(1).url].revivals).toBe(1);
+  });
 });
 
 describe("authored jobs", () => {
