@@ -72,6 +72,11 @@ const cache = new Map<string, { at: number; usage: Usage | null }>();
  * `null` account means none can run now; `until` is the earliest reset among them.
  */
 export function pickAccount(accounts: Account[], now = Date.now(), fetch = fetchUsage): Pick {
+  // Without a fallback there is nothing to switch to: skip the usage check and rely on the post-hoc 429 pause.
+  if (accounts.length === 1) {
+    const a = accounts[0]!;
+    return { account: a, token: a.token_file || a.token_keychain ? (token(a) ?? undefined) : undefined };
+  }
   const reasons: string[] = [];
   let until = Infinity;
   for (const a of accounts) {
