@@ -11,6 +11,10 @@
 !/config/
 !/packages/
 !/.github/
+!/formal/
+!/.claude/
+/.claude/*
+!/.claude/skills/
 /config/*
 !/config/*.example.*
 
@@ -20,3 +24,4 @@ app/.claude/
 .DS_Store
 packages/*/node_modules
 packages/*/dist/
+formal/.lake/

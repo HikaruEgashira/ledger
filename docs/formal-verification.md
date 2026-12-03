@@ -1,0 +1,67 @@
+# タスク状態機械の形式検証
+
+ledger と hikaevi (gh-intel/hikaevi) のタスク状態機械を Lean 4 で証明しています。対象は Issue の段階 (`packages/core/src/stage.ts`)、hikaevi の Issue 1 件の lifecycle (dispatch、hold、再試行、検証)、PR 行の status (`packages/core/src/pr.ts`、hikaevi `scripts/review_worker.py`) です。証明は `formal/`、実行は `formal/check.sh` です。
+
+## 何を約束し、何を約束しないか
+
+「どの Issue も必ず done になる」は無条件では偽です。オーナーが `factory:paused` を外さない、provider が永遠に拒否する、人が close する、オーナーの `done:<sha>` が毎回誤っている、のいずれでも done に届きません。そこで次の 2 つの公平性の仮定 (`formal/Formal/Liveness.lean` の `Fair`) を置き、その下で証明します。
+
+- **F0 (quiescence)**: 進捗を戻す出来事は有限回しか起きない。対象は pause、provider の拒否 (`markRefusal`)、Triage からオーナーへの質問、オーナーの `done:<sha>` の検証失敗、reopen です。
+- **F1 (responsiveness)**: 終端でない間は、いずれかの担当が必ずいつか 1 手進める。hikaevi では次の連言です。provider hold は `REFUSAL_PROBE_MS` (1 時間) 後に probe に変わる (`src/reconcile.mjs` の `refusalState`)。queued の Issue は overdue / hourly の pass と `STALE_QUEUED` の sweep が再 dispatch する。dispatch された agent は workflow の deadline 内に終わる。human_required / backlog の Issue にはオーナーがいつか答える (retry、evidence、情報、close のいずれか)。
+
+これ以外の仮定はありません。`sorry`、`axiom`、`native_decide` は使わず、`formal/Axioms.lean` が各定理の依存を Lean 標準の `propext`、`Classical.choice`、`Quot.sound` に限ることを CI で確かめます。
+
+## 仕様と定理
+
+| # | 仕様 | 定理 | 根拠のコード |
+|---|---|---|---|
+| C1 | GitHub で closed のときに限り段階は completed / closed | `Formal.issueStage_terminal_iff` | `stage.ts` `issueStage` |
+| C2 | open で `done:` ラベルがあれば、hold ラベルがあっても verifying | `Formal.done_label_verifying` | 同上 (ラベルの優先順) |
+| C3 | open、`done:` 無し、`factory:paused` 有りなら human_required | `Formal.paused_human_required` | 同上 |
+| C4 | factory 自身の `factory:held` は `factory:paused` として読む | `Formal.held_reads_as_paused` | hikaevi `src/ledger.mjs` `withStoredLabels`、`docs/labels.md` |
+| C5 | モデルの状態を板の段階に写すと `issueStage` と一致する | `Formal.Issue.stage_abstraction` | `stage.ts` と hikaevi のラベル語彙 |
+| S1 | 終端 (done / closed) から factory の遷移は無い。出られるのは人の reopen だけ | `Formal.Issue.terminal_absorbing` | hikaevi `scripts/heal.py` `ISSUE_TERMINAL_SWEEPS` の退役、`ISSUE_ACTIONS` の `reopened` |
+| S2 | dispatch は `factory:paused` / `factory:held` と provider hold が無いときだけ | `Formal.Issue.holds_block_dispatch` | hikaevi `src/invoke.mjs` `AGENT_KINDS` と `providerHold`、`src/reconcile.mjs` `triageHold` |
+| S2b | paused の Issue を Triage は queue に入れない | `Formal.Issue.pause_blocks_admission` | hikaevi `docs/labels.md` (外すと Triage が指名される) |
+| S3 | done になるのは verifying から、`done:` の evidence があるときの検証だけ | `Formal.Issue.done_requires_evidence` | hikaevi `docs/labels.md` の `done:<sha>` / `done:pr-<N>` |
+| S4 | 再試行は有界: attempts ≤ `REPAIR_ATTEMPTS`、retirements ≤ `MAX_RETIREMENTS`、progress の免除 ≤ `MAX_PROGRESS_RETIREMENTS`、手動 retry ≤ `MANUAL_RETRY_LIMIT` | `Formal.Issue.step_inv` (`Inv`) | hikaevi `scripts/heal.py`、`scripts/intake.py` |
+| S5 | closed に入るのは明示の close (Triage の not planned、人の close) だけ | `Formal.Issue.closed_only_by_close` | hikaevi `scripts/intake.py`、`scripts/heal.py` |
+| S6 | 不変条件を満たす非終端状態では、close でも撹乱でもない遷移が常に 1 つ以上ある (deadlock しない) | `Formal.Issue.progress_enabled` | — |
+| L0 | 撹乱でない遷移は rank を真に減らす | `Formal.Issue.rank_decreases` | — |
+| L1 | F0 ∧ F1 の下で、どの時点からでも終端に到達する | `Formal.Issue.eventually_terminal`、`eventually_terminal_from` | — |
+| L2 | F0 ∧ F1 の下で、いずれ終端に留まり続ける | `Formal.Issue.eventually_always_terminal` | — |
+| L3 | F0 ∧ F1 の下で、誰も close しなければ done に到達し留まる | `Formal.Issue.reaches_done_unless_closed` | — |
+| L4 | 新しい Issue (`init`) は L1–L3 の前提を満たす | `Formal.Issue.fresh_issue_reaches_done` | — |
+| P1 | active と終端 (completed、closed、delivery_abandoned) の status は交わらない | `Formal.Pr.terminal_not_active` | `pr.ts` |
+| P2 | pre-merge の status はすべて active | `Formal.Pr.pre_merge_active` | `pr.ts` `PRE_MERGE` |
+| P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | hikaevi `review_worker.py` `DECISIONS` |
+| P4 | release 待ちの status は merge 後 | `Formal.Pr.release_waiting_post_merge` | `review_worker.py` `RELEASE_WAITING` |
+| P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、hikaevi `src/ledger.mjs` |
+| P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `review_worker.py` `release_action` |
+| P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
+
+## 証明の要点
+
+Issue 1 件の状態は `formal/Formal/Issue.lean` の `St` (phase、attempts、retirements、progress、manual、provider hold、paused、evidence、evidence の出所) です。遷移 `apply` の 19 個の event はそれぞれコードの 1 手に対応し、対応はファイル冒頭の表にあります。
+
+liveness は rank 関数で示します。rank は (残りの手動 retry、残りの再投入、残りの progress 免除、残りの attempts、phase、provider hold、pause) の辞書式順を 1 つの自然数に詰めたもので、終端で 0 です。撹乱でない遷移はすべて rank を真に減らし (L0)、F0 の後は rank が増えません。F1 で遷移が起き続けるので、自然数の rank は無限には減れず、終端に届きます。
+
+## モデルとコードの結び付け (conformance)
+
+`formal/Conformance.lean` がモデルの事実を `formal/conformance/model.json` に出力します。CI は 2 段で突き合わせます。
+
+1. 証明 ↔ golden: `formal/check.sh` が `model.json` を再生成し、commit 済みのものと違えば失敗します。
+2. golden ↔ コード: ledger では `formal/conformance/check-core.mjs` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。hikaevi では `tests/formal-conformance.test.mjs` が `src/ledger.mjs` の `issueStage` と `withStoredLabels`、`scripts/heal.py` の再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`review_worker.py` の `DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT` を同じ `model.json` (fixture) と比べ、CI ではその fixture が ledger の main のものと同じかも確かめます。
+
+## 検証していないこと
+
+- 遷移そのもの (`apply`) はコードから手で写したモデルです。conformance が機械的に比べるのは段階の分類関数、定数、status の語彙だけで、`scripts/heal.py` や `scripts/intake.py` の分岐が `fail` と同じ順に判断することは読んで確かめたものです。
+- 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
+- `factory:retry` は hikaevi では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
+- `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
+- PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
+- Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
+
+## 保守
+
+コードを変えたら [`.claude/skills/verify-task-state-machine`](../.claude/skills/verify-task-state-machine/SKILL.md) に従って確かめます。検証を通さずに入った変更をまとめて追いつかせるときは [`.claude/skills/maintain-task-state-machine-verification`](../.claude/skills/maintain-task-state-machine-verification/SKILL.md) を使います。
