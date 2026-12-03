@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -255,11 +255,26 @@ describe("ignoreReason", () => {
   it("quiets waiting rows without source activity for task_stale_days", () => {
     const now = Date.parse("2026-12-03T00:00:00Z");
     const old = "2026-11-20T00:00:00Z", slackOld = String(Date.parse(old) / 1000);
-    expect(ignoreReason(row({ activity: old }), bots, none, 7, now)).toBe("stale");
+    expect(ignoreReason(row({ activity: old }), bots, none, 7, now)).toBeNull(); // waits close via staleDone instead
     expect(ignoreReason(row({ activity: slackOld, ball: "human" }), bots, none, 7, now)).toBe("stale");
     expect(ignoreReason(row({ activity: old, ball: "human", answer: { choice: "x", at: "", by: "human" } }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: old, ball: "mine" }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: "2026-12-01T00:00:00Z" }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: old }), bots, none, 0, now)).toBeNull();
+  });
+});
+
+describe("staleDone", () => {
+  const now = Date.parse("2026-12-03T00:00:00Z");
+  const row = (id: string, o: Partial<TaskRow>): TaskRow => ({ id, source: "jira", axis: "respond", url: "u", title: id, counterpart: "A", ball: "theirs", activity: "2026-10-01T00:00:00Z", intake_at: "2026-10-01T00:00:00Z", synced_at: "", ...o });
+  it("closes waits on them untouched for the configured days", () => {
+    expect(staleDone([row("jira:AB-1", {})], now, 30)).toEqual(["jira:AB-1"]);
+    expect(staleDone([row("jira:AB-1", { activity: "2026-11-20T00:00:00Z" })], now, 30)).toEqual([]);
+    expect(staleDone([row("jira:AB-1", { ball: "human" })], now, 30)).toEqual([]);
+    expect(staleDone([row("jira:AB-1", {})], now, 0)).toEqual([]);
+  });
+  it("keeps a wait whose linked member moved", () => {
+    const rows = [row("jira:AB-1", {}), row("slack:C1:1.1", { source: "slack", links: ["https://x.atlassian.net/browse/AB-1"], activity: String(Date.parse("2026-11-30T00:00:00Z") / 1000) })];
+    expect(staleDone(rows, now, 30)).toEqual([]);
   });
 });
