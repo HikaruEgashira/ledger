@@ -94,7 +94,7 @@ bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I re
 bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 ```
 
-A tracked PR is handled there: record this task `done` with that note. A PR addressed to me that is not tracked is an intake gap: report it in `--note`, do not dispatch it.
+A tracked PR is handled there: record this task `done` with that note. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A PR addressed to me that is not tracked is an intake gap: report it in `--note`, do not dispatch it.
 
 ## Changes as pull requests
 
