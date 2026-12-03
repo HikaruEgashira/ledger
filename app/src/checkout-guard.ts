@@ -1,0 +1,120 @@
+// Two workers sharing one checkout under ~/ghq switched its branch under each other, left it on a detached HEAD and
+// popped each other's stash (gh-intel/hikaevi#1413). A delegate works in its own worktree (`gh wt add`); the main
+// checkout under ~/ghq stays the person's. This Claude Code PreToolUse hook denies a delegate's git write in a main
+// checkout. Reads (status, log, diff, fetch, worktree add) pass, and so does anything run from a linked worktree.
+import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+
+/** Subcommands that change the working tree, the index, HEAD or the stash of the checkout they run in. */
+const WRITES = new Set([
+  "checkout", "switch", "stash", "commit", "reset", "merge", "rebase", "pull", "cherry-pick", "revert", "restore",
+  "add", "rm", "mv", "am", "apply", "clean", "bisect", "tag",
+]);
+// `branch` only writes with a flag that moves or deletes; `git branch` alone lists.
+const BRANCH_WRITE = /^-(d|D|m|M|f|c|C)$|^--(delete|move|force|copy)$/;
+
+/** Opt-out for a person (or the central session) who means to write to the main checkout. */
+export const OVERRIDE = "LEDGER_SHARED_CHECKOUT_OK=1";
+
+/** The top of the git checkout holding `dir`, and whether it is a main checkout (.git is a directory). */
+export function checkoutOf(dir: string): { top: string; main: boolean } | null {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    const git = join(d, ".git");
+    if (existsSync(git)) return { top: d, main: statSync(git).isDirectory() };
+    if (dirname(d) === d) return null;
+  }
+}
+
+/** Whether `dir` lies in a main checkout under the shared root (~/ghq by default). */
+export const sharedCheckout = (dir: string, root = join(homedir(), "ghq")): string | null => {
+  const c = checkoutOf(dir);
+  return c && c.main && (c.top + "/").startsWith(resolve(root) + "/") ? c.top : null;
+};
+
+const words = (s: string): string[] => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
+const expand = (p: string, cwd: string) => resolve(cwd, p.replace(/^~(?=\/|$)/, homedir()));
+
+/** The git writes in a shell command, each with the directory it runs in (following `cd` and `git -C`). */
+export function gitWrites(command: string, cwd: string): { dir: string; sub: string }[] {
+  const out: { dir: string; sub: string }[] = [];
+  let here = cwd;
+  for (const part of command.split(/&&|\|\||;|\||\n/)) {
+    const w = words(part.trim());
+    while (w.length && /^[A-Z_][A-Z0-9_]*=/.test(w[0])) w.shift();
+    if (w[0] === "cd" && w[1]) {
+      here = expand(w[1], here);
+      continue;
+    }
+    const g = w.indexOf("git");
+    if (g < 0 || (g > 0 && !["command", "exec", "env", "time", "nice", "sudo"].includes(w[g - 1]))) continue;
+    let dir = here;
+    let i = g + 1;
+    for (; i < w.length && w[i].startsWith("-"); i++) {
+      if (w[i] === "-C" && w[i + 1]) dir = expand(w[++i], dir);
+      else if (w[i] === "-c" || w[i] === "--git-dir" || w[i] === "--work-tree") i++;
+    }
+    const sub = w[i];
+    if (!sub) continue;
+    if (WRITES.has(sub) || (sub === "branch" && w.slice(i + 1).some((a) => BRANCH_WRITE.test(a)))) {
+      // `git stash list|show` and `git tag` with no name only read.
+      if (sub === "stash" && ["list", "show"].includes(w[i + 1])) continue;
+      if (sub === "tag" && (w.length === i + 1 || ["-l", "--list"].includes(w[i + 1]))) continue;
+      out.push({ dir, sub });
+    }
+  }
+  return out;
+}
+
+/** Who must not write to a shared checkout: a ledger job, a subagent, or a session started in a linked worktree. */
+export function isDelegate(input: { agent_id?: string }, env: Record<string, string | undefined>): boolean {
+  if (env.LEDGER_JOB) return true;
+  if (input.agent_id) return true;
+  const start = env.CLAUDE_PROJECT_DIR;
+  if (start && isAbsolute(start)) {
+    const c = checkoutOf(start);
+    if (c && !c.main) return true;
+    if ((resolve(start) + "/").startsWith(join(homedir(), ".t3/worktrees") + "/")) return true;
+  }
+  return false;
+}
+
+export type HookInput = { tool_name?: string; tool_input?: { command?: string }; cwd?: string; agent_id?: string; session_id?: string };
+
+export function preToolUse(input: HookInput, env: Record<string, string | undefined> = process.env, root?: string): { top: string; sub: string; reason: string } | null {
+  if (input.tool_name !== "Bash") return null;
+  const command = input.tool_input?.command ?? "";
+  if (!command || command.includes(OVERRIDE)) return null;
+  if (!isDelegate(input, env)) return null;
+  for (const { dir, sub } of gitWrites(command, input.cwd ?? process.cwd())) {
+    const top = sharedCheckout(dir, root);
+    if (!top) continue;
+    return {
+      top,
+      sub,
+      reason:
+        `共有の checkout ${top} で \`git ${sub}\` は禁止 (gh-intel/hikaevi#1413)。担当専用の worktree を作り、そこで作業せよ: ` +
+        `\`cd ${top} && gh wt add --new <branch>\` の後、表示された worktree に cd して続ける。` +
+        `共有の checkout では読み取り (status, log, diff, fetch) のみ許す。利用者の明示の指示がある場合に限り、コマンドの先頭に ${OVERRIDE} を付ける。`,
+    };
+  }
+  return null;
+}
+
+if (import.meta.main) {
+  let input: HookInput = {};
+  try {
+    input = JSON.parse((await Bun.stdin.text()) || "{}");
+  } catch {}
+  const hit = preToolUse(input);
+  if (hit) {
+    // Metric: denied writes to a shared checkout, per day.
+    try {
+      const logs = join(resolve(import.meta.dir, "../.."), "logs");
+      mkdirSync(logs, { recursive: true });
+      appendFileSync(join(logs, "shared-checkout.jsonl"), JSON.stringify({ event: "SHARED_CHECKOUT_DENIED", top: hit.top, sub: hit.sub, session: input.session_id, cwd: input.cwd, at: new Date().toISOString() }) + "\n");
+    } catch {}
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: hit.reason } }));
+  }
+  process.exit(0);
+}

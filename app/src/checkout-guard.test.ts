@@ -1,0 +1,44 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gitWrites, isDelegate, OVERRIDE, preToolUse, sharedCheckout } from "./checkout-guard";
+
+const root = mkdtempSync(join(tmpdir(), "guard-"));
+const main = join(root, "github.com/o/r");
+const wt = join(root, "github.com/o/feat");
+mkdirSync(join(main, ".git"), { recursive: true });
+mkdirSync(wt, { recursive: true });
+writeFileSync(join(wt, ".git"), "gitdir: x\n");
+const env = { LEDGER_JOB: "1" };
+const bash = (command: string, cwd = main) => ({ tool_name: "Bash", tool_input: { command }, cwd });
+
+describe("gitWrites", () => {
+  test("finds writes after cd and -C", () => {
+    expect(gitWrites("cd /a && git checkout main", "/x")).toEqual([{ dir: "/a", sub: "checkout" }]);
+    expect(gitWrites("git -C /b stash pop", "/x")).toEqual([{ dir: "/b", sub: "stash" }]);
+  });
+  test("ignores reads", () => {
+    for (const c of ["git status", "git log --oneline", "git fetch", "git stash list", "git branch", "git tag", "git worktree add ../w b", "echo git commit"])
+      expect(gitWrites(c, "/x")).toEqual([]);
+  });
+  test("branch delete is a write", () => expect(gitWrites("git branch -D x", "/x")).toEqual([{ dir: "/x", sub: "branch" }]));
+});
+
+describe("sharedCheckout", () => {
+  test("main checkout under root", () => expect(sharedCheckout(join(main, "src"), root)).toBe(main));
+  test("linked worktree is not shared", () => expect(sharedCheckout(wt, root)).toBeNull());
+  test("outside root is not shared", () => expect(sharedCheckout(main, join(root, "other"))).toBeNull());
+});
+
+describe("preToolUse", () => {
+  test("denies a delegate's write in the main checkout", () => expect(preToolUse(bash("git checkout -b x"), env, root)?.sub).toBe("checkout"));
+  test("passes a delegate's read", () => expect(preToolUse(bash("git status && git diff"), env, root)).toBeNull());
+  test("passes writes in a worktree", () => expect(preToolUse(bash("git commit -m x", wt), env, root)).toBeNull());
+  test("follows cd from a worktree into the main checkout", () => expect(preToolUse(bash(`cd ${main} && git stash`, wt), env, root)?.top).toBe(main));
+  test("passes the person's own session", () => expect(preToolUse(bash("git commit -m x"), {}, root)).toBeNull());
+  test("passes with the override", () => expect(preToolUse(bash(`${OVERRIDE} git commit -m x`), env, root)).toBeNull());
+  test("subagent is a delegate", () => expect(isDelegate({ agent_id: "a" }, {})).toBe(true));
+  test("session started in a linked worktree is a delegate", () => expect(isDelegate({}, { CLAUDE_PROJECT_DIR: wt })).toBe(true));
+  test("session started in a main checkout is not", () => expect(isDelegate({}, { CLAUDE_PROJECT_DIR: main })).toBe(false));
+});
