@@ -42,6 +42,29 @@ describe("queue plan", () => {
   });
 });
 
+describe("requested reviews", () => {
+  const run = (t: Target) => {
+    const r = plan({}, [t], 0, dead);
+    r.start[0].pid = 9;
+    r.start[0].exit_code = 0;
+    return r.queue;
+  };
+  it("retries a requested review that exited clean but left the row queued", () => {
+    const t = { ...T(1), requested: true };
+    const q = plan(run(t), [t], 1, dead).queue;
+    expect(q[t.url].state).toBe("waiting");
+    expect(q[t.url].next_at).toBeDefined();
+  });
+  it("keeps an unrequested clean hold done", () => {
+    expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
+  });
+  it("marks requested only for queued rows with an active request", () => {
+    const row = (active: boolean) => ({ url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, review_request: { active } });
+    expect(targets([row(true)], none)[0].requested).toBe(true);
+    expect(targets([row(false)], none)[0].requested).toBeUndefined();
+  });
+});
+
 describe("queue completion", () => {
   const recorded = (n: number, evidence: string | null): Target => ({ ...T(n), evidence });
   it("treats a clean exit with a recorded verdict as done until the PR changes", () => {

@@ -58,6 +58,8 @@ export interface Job {
   log_offset?: number;
   /** The attempt died on the account's usage limit, not on the PR: retry after the reset without spending budget. */
   rate_limited_until?: string;
+  /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
+  requested?: boolean;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
@@ -71,6 +73,8 @@ export interface Target {
   priority: number;
   /** Ledger `evidence_sha256`; only a worker's `record` changes it (sync refreshes `decision` too). */
   evidence?: string | null;
+  /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
+  requested?: boolean;
 }
 
 export function rowScope(row: Row): string | null {
@@ -125,9 +129,10 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // A rejected or unknown approval write never landed on GitHub, so the head still needs a review.
     const landed = !UNLANDED_APPROVALS.has(r.approval?.verification);
     const evidence = r.evidence_sha256 ?? null;
+    const requested = r.review_request?.active === true;
     // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.
     if (r.status === "queued" && !(approvedHead && approvedHead === head && landed && evidence && !verifying))
-      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence });
+      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}) });
     else if (r.status === "approval_pending_verification" && verifying)
       out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence });
   }
@@ -168,7 +173,10 @@ export function plan(
     }
     if (job.state === "running") {
       // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
-      const ok = job.exit_code === 0;
+      // Except when I was asked: a requested review whose row is still queued ended in a silent hold, which leaves the author waiting on me.
+      const silentHold = !job.kind && !!t.requested && job.exit_code === 0;
+      if (silentHold) console.log(JSON.stringify({ event: "REQUESTED_HOLD", url, attempt: job.attempts, at: iso }));
+      const ok = job.exit_code === 0 && !silentHold;
       next[url] = {
         ...job,
         pid: undefined,
@@ -182,7 +190,7 @@ export function plan(
       // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
       const out = job.attempts >= MAX_ATTEMPTS;
       next[url] = { ...job, state: out ? "exhausted" : "waiting", next_at: out ? undefined : new Date(now + BACKOFF_MS).toISOString() };
-    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence };
+    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested };
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
@@ -251,9 +259,13 @@ function argv(root: string, job: Job): string[] {
   const scope = (config.scopes ?? []).find((s: any) => s.name === job.scope);
   // Direct requests get the full review; only scoped team PRs narrow to their profile.
   const focus = scope ? ` Read ${scope.profile} and check only those viewpoints.` : "";
+  // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
+  const mode = job.requested
+    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); a silent hold is a failed run."
+    : " I am not a requested reviewer on this PR: approve when every gate passes, otherwise write nothing to the PR.";
   return [
     ...command.slice(0, -1),
-    command.at(-1) + focus + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    command.at(-1) + focus + mode + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 

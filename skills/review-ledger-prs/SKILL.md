@@ -112,6 +112,13 @@ This boundary never waives stale-ref checks, failed or pending required CI,
 unresolved current threads, active changes requested, reproducible functional
 or security findings, or any other approval gate in the policy.
 
+## Requested vs unrequested
+
+The queue prompt says which one applies; the ledger's `review_request.active` is the source.
+
+- Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and leave the row as it is.
+- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review`/`wait` hold. Any blocker other than `CI pending` or `CI failed` becomes a change request that lists each blocker and the action that clears it, including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). The queue retries a requested run that exits with the row still `queued`.
+
 ## Review reporting
 
 Report one concise disposition line, followed only by what still blocks
@@ -286,7 +293,8 @@ points per hour) with every other session on the same token. Spend it once:
   ```
 
 - `review`, `wait_ci`, or `wait`: continue investigation or monitoring. These
-  are not human-dispatch reasons.
+  are not human-dispatch reasons. On a requested PR, `review`/`wait` is not an
+  end state: send `request-changes` per "Requested vs unrequested".
 
 - If a guarded review write has an unknown outcome, verify externally that no
   matching review was created, then reconcile the exact current-ref attempt
