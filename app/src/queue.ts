@@ -315,21 +315,6 @@ export function rateLimitUntil(output: string, now: number): number | null {
   }
 }
 
-/** Pause after a worker cannot authenticate: the token needs a human re-login, so retrying every tick only burns attempts. */
-export const AUTH_FAILURE_PAUSE_MS = 30 * 60_000;
-
-/** If worker output shows the CLI could not authenticate, when to try again; otherwise null. */
-export function authFailureUntil(output: string, now: number): number | null {
-  for (const line of output.split("\n")) {
-    if (!line.includes("Failed to authenticate")) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r.type === "result" && r.is_error && String(r.result ?? "").startsWith("Failed to authenticate")) return now + AUTH_FAILURE_PAUSE_MS;
-    } catch {}
-  }
-  return null;
-}
-
 export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
 /** Epoch ms until which no worker may start, or 0. */
 export function pausedUntil(root: string): number {
@@ -346,16 +331,14 @@ function readFrom(path: string, offset: number): string {
   }
 }
 
-/** Returns false when the exit was an account-wide stop (usage limit, auth), so no per-run follow-up applies. */
-function recordExit(root: string, url: string, pid: number | undefined, code: number | null): boolean {
+function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
   const q = readQueue(root);
   const job = q[url];
-  if (!job || job.pid !== pid) return true;
+  if (!job || job.pid !== pid) return;
   job.exit_code = code;
   if (code !== 0) {
     // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
-    const out = readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
-    const until = rateLimitUntil(out, Date.now()) ?? authFailureUntil(out, Date.now());
+    const until = rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
       if (until > pausedUntil(root)) {
@@ -365,11 +348,10 @@ function recordExit(root: string, url: string, pid: number | undefined, code: nu
     }
   }
   writeQueue(root, q);
-  if (job.rate_limited_until) return false; // the limit says nothing about this PR or model tier
+  if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.kind && GATED_KINDS.has(job.kind))
     record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
-  return true;
 }
 
 // Exit codes land in a file so a serve restart cannot lose them and turn a finished review into a retry.
@@ -457,7 +439,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const sid = job.session_id;
         child.on("error", (e) => console.error(`error: queue spawn ${job.url}: ${e.message}`));
         child.on("exit", (code) => {
-          if (!recordExit(root, job.url, child.pid, code)) return;
+          recordExit(root, job.url, child.pid, code);
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
           if (localConfig(join(root, "config/config.toml")).session_summary === true) void summarize(root, job.url, args, sid, env);
         });

@@ -43,7 +43,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
   - ledger: user 側の `communication` skill に「文章の規則（Slack 以外の文章全般）」の節として日本語向けに翻案して追加した。3 skill の返信、note、PR 本文、コミットメッセージ、レビュー文面から参照する
   - 境界: Slack 投稿の文体と下書き運用は `communication` の既存の規則が優先する。worker の自動返信には下書き運用を適用しない
   - 外した部分: 英語固有の規則（冠詞、"-ing"、em dash、sentence case の見出し）
-  - 注意: `communication` は ledger の repo の外（`~/.claude-code/skills/communication`）にある。無い環境では参照が空振りする
+  - 注意: `communication` は ledger の repo の外（`~/.claude/skills/communication`）にある。無い環境では参照が空振りする
 
 ## 取り入れなかったもの
 
