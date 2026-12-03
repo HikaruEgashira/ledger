@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { exec } from "./lib/util.ts";
-import { decideTask, readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
+import { decideTask, idFromUrl, readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
 import { cloudflareLogin, cloudflareReason, evidenceComment, parsePlan, riskyStep, verifyPlan, type Plan, type Step } from "./browserplan.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -38,10 +38,13 @@ export function authChallenge(p: { url: string; text: string; credInput: boolean
 
 /** Collect: one search call for every open labeled issue of the owners; one task per issue. */
 export function collect(run = exec): Incoming[] {
+  return collectBodies(run).map((x) => x.incoming);
+}
+export function collectBodies(run = exec): { incoming: Incoming; body: string }[] {
   const q = `${OWNERS.map((o) => `org:${o}`).join(" ")} is:issue is:open label:${LABEL}`;
   const r = run(["gh", "api", "-X", "GET", "search/issues", "-f", `q=${q}`, "-f", "per_page=50", "--jq", ".items"], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new Error(`search failed: ${r.stderr.trim()}`);
-  return (JSON.parse(r.stdout || "[]") as any[]).map((i) => ({
+  return (JSON.parse(r.stdout || "[]") as any[]).map((i) => ({ body: String(i.body ?? ""), incoming: {
     source: "browser",
     axis: "review" as const,
     id: "",
@@ -51,7 +54,80 @@ export function collect(run = exec): Incoming[] {
     activity: i.updated_at,
     ball: "mine" as const,
     summary: String(i.body ?? "").slice(0, 300),
-  }));
+  } }));
+}
+
+// --- tick: the resident server's deterministic pass (no model) ----------------------------
+// Each tick takes in the labeled issues and runs their browser-steps. A run that ended on the requester (exit 1) is not
+// retried until the issue body changes: its own failure comment bumps the issue's updated_at.
+export const RUNS = join(ROOT, "logs", "browser-runs.json");
+type Runs = Record<string, { body: string; code: number; at: string }>;
+export const bodyKey = (body: string) => String(Bun.hash(body));
+/** Answers that let `run` go on: identity approved, Cloudflare login done, the risky step approved. */
+const GO = /^(認証した|ログインした|実行する)/;
+const STOP = /^(中止|実行しない)/;
+export type TickAction = { id: string; act: "run" | "relaunch-run" | "stop" | "settle" };
+export function tickPlan(rows: TaskRow[], open: { id: string; body: string }[], runs: Runs): TickAction[] {
+  const live = new Map(open.map((o) => [o.id, o.body]));
+  const out: TickAction[] = [];
+  for (const r of rows) {
+    if (r.source !== "browser" || r.ball === "done") continue;
+    const body = live.get(r.id);
+    // The label is gone (browser:done by hand, closed, or taken back): nothing is left for the browser.
+    if (body === undefined) {
+      if (r.ball === "mine") out.push({ id: r.id, act: "settle" });
+      continue;
+    }
+    if (r.ball === "human" && r.answer) {
+      if (STOP.test(r.answer.choice)) out.push({ id: r.id, act: "stop" });
+      else if (GO.test(r.answer.choice)) out.push({ id: r.id, act: r.answer.choice.startsWith("ログインした") ? "relaunch-run" : "run" });
+      continue;
+    }
+    if (r.ball !== "mine") continue;
+    const last = runs[r.id];
+    if (last && last.code === 1 && last.body === bodyKey(body)) continue;
+    out.push({ id: r.id, act: "run" });
+  }
+  return out;
+}
+async function tick(): Promise<number> {
+  const found = collectBodies();
+  const now = new Date().toISOString();
+  const open = found.map((f) => ({ id: idFromUrl(f.incoming.url) ?? "", body: f.body }));
+  const runs: Runs = existsSync(RUNS) ? JSON.parse(readFileSync(RUNS, "utf8")) : {};
+  // A failed run's own comment is new activity; taking it in would put the ball back on me with nothing to do.
+  const fresh = found.filter((f, i) => !(runs[open[i]!.id]?.code === 1 && runs[open[i]!.id]!.body === bodyKey(f.body)));
+  if (fresh.length) {
+    const up = exec(["bun", TASKS_CLI, "upsert"], { input: fresh.map((f) => JSON.stringify(f.incoming)).join("\n") + "\n", timeoutMs: 60_000 });
+    if (up.code !== 0) throw new Error(`upsert failed: ${up.stderr.trim()}`);
+  }
+  const rows = readTasks();
+  for (const a of tickPlan(rows, open, runs)) {
+    const row = rows.find((r) => r.id === a.id)!;
+    if (a.act === "settle") {
+      tasksCli(["record", a.id, "--ball", "done", "--note", `${LABEL} が外れた`]);
+    } else if (a.act === "stop") {
+      const { repo, number } = issueOf(a.id);
+      gh(["issue", "comment", number, "-R", repo, "--body", `利用者が「${row.answer!.choice}」と答えたため、ledger はこの代理操作を止めた。`]);
+      tasksCli(["record", a.id, "--ball", "theirs", "--follow-up", followUp(), "--note", `利用者の答え: ${row.answer!.choice}`]);
+    } else {
+      if (a.act === "relaunch-run") await relaunch("bidi"), await Bun.sleep(5000);
+      if (row.ball === "human") tasksCli(["record", a.id, "--ball", "mine", "--note", `利用者の答え「${row.answer!.choice}」で再開`]);
+      let code: number;
+      try {
+        // The row as answered: runPlan reads the answer to know which risky step the owner approved.
+        code = await runPlan(a.id, row);
+      } catch (e) {
+        console.error(`run ${a.id}: ${(e as Error).message}`);
+        code = 2;
+      }
+      runs[a.id] = { body: bodyKey(open.find((o) => o.id === a.id)!.body), code, at: now };
+      mkdirSync(dirname(RUNS), { recursive: true });
+      writeFileSync(RUNS, JSON.stringify(runs, null, 2));
+    }
+    console.log(JSON.stringify({ tick: a.act, id: a.id }));
+  }
+  return 0;
 }
 
 // --- GitHub Mobile -----------------------------------------------------------------
@@ -253,6 +329,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const i of collect()) console.log(JSON.stringify(i));
     return 0;
   }
+  if (cmd === "tick") return tick();
   if (cmd === "run" && id) {
     return runPlan(id, assertTask(id));
   }
@@ -263,7 +340,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const ops = ["open", "goto", "read", "click", "fill", "shot", "handoff", "close"];
   if (!cmd || !ops.includes(cmd) || !id) {
-    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | mobile ID [TIMEOUT_SEC] | close ID | run ID | relaunch normal|bidi");
+    console.error("usage: browserctl.ts collect | tick | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | mobile ID [TIMEOUT_SEC] | close ID | run ID | relaunch normal|bidi");
     return 2;
   }
   assertTask(id);
@@ -330,6 +407,8 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 const TASKS_CLI = join(ROOT, "app", "src", "tasks.ts");
+/** `record --ball theirs` requires a follow-up time: look again after two days. */
+const followUp = () => new Date(Date.now() + 2 * 86_400_000).toISOString();
 function tasksCli(args: string[], run = exec) {
   const r = run(["bun", TASKS_CLI, ...args], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new Error(`tasks.ts ${args[0]} failed: ${r.stderr.trim()}`);
@@ -428,7 +507,7 @@ async function runPlan(id: string, row: TaskRow): Promise<number> {
   const { plan, missing } = parsePlan(body);
   if (!plan) {
     gh(["issue", "comment", number, "-R", repo, "--body", `ledger はこの手順を実行できない。本文に次が足りない:\n${missing.map((m) => `- ${m}`).join("\n")}\n\n形式: HikaruEgashira/ledger docs/browser-proxy.md`]);
-    tasksCli(["record", id, "--ball", "theirs", "--note", `browser-steps が不足: ${missing.join("; ")}`]);
+    tasksCli(["record", id, "--ball", "theirs", "--follow-up", followUp(), "--note", `browser-steps が不足: ${missing.join("; ")}`]);
     return 1;
   }
   const t0 = Date.now();
@@ -485,7 +564,7 @@ async function runPlan(id: string, row: TaskRow): Promise<number> {
 
   function fail(why: string) {
     gh(["issue", "comment", number, "-R", repo, "--body", `ledger の代理操作が完了しなかった: ${why}`]);
-    tasksCli(["record", id, "--ball", "theirs", "--note", why.split("\n")[0]!]);
+    tasksCli(["record", id, "--ball", "theirs", "--follow-up", followUp(), "--note", why.split("\n")[0]!]);
     return 1;
   }
 }

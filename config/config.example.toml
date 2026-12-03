@@ -21,6 +21,8 @@ chat_slack_mcp = "slack"
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
 # task_sources = ["slack", "jira"]
+# Run the browser proxy on the resident server: take in factory:needs-browser issues and run their browser-steps (docs/browser-proxy.md).
+# browser_proxy = true
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
 # task_slack_keywords = ["your-handle", "\"exact phrase\""]
 # Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).
