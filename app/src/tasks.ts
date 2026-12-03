@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (tasks.jsonl) on the same queue as PRs: review = they asked me, respond = I asked them.
 import { requireRecommendation } from "./lib/recommend.ts";
+import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -514,6 +515,9 @@ if (import.meta.main) {
       title: { type: "string" },
       link: { type: "string", multiple: true },
       "no-recommend": { type: "string" },
+      kind: { type: "string" },
+      "monthly-usd": { type: "string" },
+      "plan-search": { type: "string" },
       phase: { type: "string" },
     },
   });
@@ -521,7 +525,7 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY]|decide ID --choice T|check ID}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -599,7 +603,8 @@ if (import.meta.main) {
     const cur = readTasks(path).find((r) => r.id === id);
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
-    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question: v.reason, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
+    const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
+    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
     settleMembers(path, id!);
     console.log(`dispatched\t${id}`);
     process.exit(0);

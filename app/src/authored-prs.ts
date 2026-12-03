@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Sync the authenticated user's own open PRs into authored_prs.jsonl (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
+import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -675,11 +676,14 @@ if (import.meta.main) {
       option: { type: "string", multiple: true },
       note: { type: "string" },
       "no-recommend": { type: "string" },
+      kind: { type: "string" },
+      "monthly-usd": { type: "string" },
+      "plan-search": { type: "string" },
     },
   });
   const cmd = positionals[0] ?? "list";
   if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY]|decision URL|suppress-ci URL|park URL --note TEXT}");
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
@@ -687,7 +691,7 @@ if (import.meta.main) {
   if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1]), 0));
   if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
   if (cmd === "dispatch") requireRecommendation(values.option ?? [], values["no-recommend"]);
-  if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], values.reason!, values.option ?? []), 0));
+  if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], gate(positionals[1], values.reason!, { kind: values.kind, monthlyUsd: values["monthly-usd"], planSearch: values["plan-search"] }), values.option ?? []), 0));
   if (cmd === "decision") {
     const a = readDecisions(values.ledger!)[positionals[1]];
     if (a) console.log(`question\t${a.question}\nchoice\t${a.choice}\nhead\t${a.head}\nat\t${a.at}`);
