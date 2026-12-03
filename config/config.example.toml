@@ -33,6 +33,8 @@ chat_slack_mcp = "slack"
 # Channels never taken in, whatever search finds them (test channels and the like).
 # A trailing * matches by prefix: "D*" drops every DM, "PROJ-*" a whole Jira project.
 # task_slack_exclude_scopes = ["C00000000", "D*"]
+# Posters whose threads are notifications only (bots, app relays): never triaged, whatever the channel.
+# task_ignore_counterparts = ["Jira", "GitHub", "Some Bot"]
 # Run launchd jobs only in this hour window (start inclusive, end exclusive); omit to run always.
 # active_hours_start = 9
 # active_hours_end = 18
