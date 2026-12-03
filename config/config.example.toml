@@ -103,8 +103,6 @@ profile = "skills/review-ledger-prs/references/team-review-profile.md"
 # [[claude_accounts]]
 # name = "sub"
 # token_file = "/Users/me/.config/claude-accounts/sub"   # an OAuth token from `claude setup-token`
-# token_keychain = "review-factory-claude-sub"   # or keep that token in the macOS keychain:
-#   security add-generic-password -U -a "$USER" -s review-factory-claude-sub -w   (prompts for the token)
 # A worker that hits the usage limit (429) pauses only its account until the reset; the job retries on the next account.
 # [[claude_accounts]]
 # name = "fallback"
