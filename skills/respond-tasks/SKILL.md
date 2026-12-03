@@ -60,7 +60,7 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 2. Axis = who originated the request, judged from the substance. Who posted, who is mentioned, or which tool relayed it does not decide it; a message posted by a bot or tool on someone's behalf is that person's.
 3. One request is one task: link the places it lives (see "One request, one group") instead of closing them separately.
 4. Acknowledgements count as replies (the connector says what counts, such as reactions). Before treating anything as open, check whether it was already settled elsewhere (linked PR merged, LGTM written in the doc, reply or button pressed in the source).
-5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`.
+5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive draft, see "Proactive draft pull requests".
 6. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
@@ -106,7 +106,15 @@ When the request is a code or configuration change (add an allowlist entry, fix 
 4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the labels and reviewers the repository and the user's instructions require.
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
-The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle (which range, which repo, whether at all), dispatch with concrete options instead.
+The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle (which range, which repo, whether at all), dispatch with concrete options instead, except for proactive drafts below.
+
+## Proactive draft pull requests
+
+When nobody asked for a change but the thread shows one would unblock what the counterpart wants next (an inference profile or model entry for their account, an allowlist entry, a config they would otherwise hunt for), make it yourself instead of closing the task:
+
+1. Follow "Changes as pull requests" steps 1-3, finding the repository and path from the thread, linked files and recent similar PRs.
+2. Open it as a draft (`gh pr create --draft`), with no reviewer assigned. Where the thread left a choice open, take the option most consistent with existing code, and list the open choices under `## Scope` for the counterpart to confirm.
+3. Reply in the thread with one line (what the draft enables) and the PR link, `link` the PR, and record `theirs` with a follow-up. The counterpart or the user decides whether to mark it ready.
 
 ## Defer to the human
 
