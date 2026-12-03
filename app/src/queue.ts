@@ -65,6 +65,8 @@ export interface Job {
   nudge_session?: string;
   /** The one resume after a wait ending was used; a second wait ending is a failure. */
   nudged?: boolean;
+  /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
+  editable?: boolean;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
@@ -80,6 +82,8 @@ export interface Target {
   evidence?: string | null;
   /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
   requested?: boolean;
+  /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
+  editable?: boolean;
 }
 
 export function rowScope(row: Row): string | null {
@@ -120,6 +124,9 @@ export function scopeExcluder(scopes: { name: string; repo?: string; repos?: str
   };
 }
 
+/** Authors whose PRs the worker may edit: dependency bots never answer review feedback themselves. */
+export const EDITABLE_AUTHORS = new Set(["app/dependabot", "dependabot[bot]", "app/renovate", "renovate[bot]"]);
+
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
@@ -136,9 +143,10 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const evidence = r.evidence_sha256 ?? null;
     // Asked on GitHub, or in a work-tool request the task inbox linked to this PR.
     const requested = r.review_request?.active === true || !!r.ask;
+    const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.
     if (r.status === "queued" && !(approvedHead && approvedHead === head && landed && evidence && !verifying))
-      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}) });
+      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
     else if (r.status === "approval_pending_verification" && verifying)
       out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence });
   }
@@ -185,7 +193,7 @@ export function plan(
     if (job.state === "running") {
       // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
       // Except when I was asked: a requested review whose row is still queued ended in a silent hold, which leaves the author waiting on me.
-      const silentHold = !job.kind && !!t.requested && job.exit_code === 0;
+      const silentHold = !job.kind && !!(t.requested || t.editable) && job.exit_code === 0;
       if (silentHold) console.log(JSON.stringify({ event: "REQUESTED_HOLD", url, attempt: job.attempts, at: iso }));
       const ok = job.exit_code === 0 && !silentHold;
       next[url] = {
@@ -197,15 +205,15 @@ export function plan(
         peer_ok: undefined,
       };
       succeeded ||= ok;
-    } else if (!job.kind && t.requested && job.state === "done") {
+    } else if (!job.kind && (t.requested || t.editable) && job.state === "done") {
       // A hold settled before the requested rule (or before the request arrived) is still a silent hold on a requested PR.
       const out = job.attempts >= MAX_ATTEMPTS;
-      next[url] = { ...job, requested: true, state: out ? "exhausted" : "waiting", next_at: undefined };
+      next[url] = { ...job, requested: t.requested, editable: t.editable, state: out ? "exhausted" : "waiting", next_at: undefined };
     } else if (job.kind === "authored" && job.state === "done") {
       // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
       const out = job.attempts >= MAX_ATTEMPTS;
       next[url] = { ...job, state: out ? "exhausted" : "waiting", next_at: out ? undefined : new Date(now + BACKOFF_MS).toISOString() };
-    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested };
+    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested, editable: t.editable };
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
@@ -285,9 +293,12 @@ function argv(root: string, job: Job): string[] {
   const mode = job.requested
     ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); a silent hold is a failed run."
     : " I am not a requested reviewer on this PR: approve when every gate passes, otherwise write nothing to the PR.";
+  const edit = job.editable
+    ? " A dependency bot opened this PR, so nobody else will act on it: fix its blockers yourself (see \"Dependency bot PRs\" in the skill) by pushing to its head branch, then review the new head."
+    : "";
   return [
     ...command.slice(0, -1),
-    command.at(-1) + focus + mode + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    command.at(-1) + focus + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 
