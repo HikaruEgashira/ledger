@@ -37,7 +37,8 @@ describe("preToolUse", () => {
   test("passes writes in a worktree", () => expect(preToolUse(bash("git commit -m x", wt), env, root)).toBeNull());
   test("follows cd from a worktree into the main checkout", () => expect(preToolUse(bash(`cd ${main} && git stash`, wt), env, root)?.top).toBe(main));
   test("passes the person's own session", () => expect(preToolUse(bash("git commit -m x"), {}, root)).toBeNull());
-  test("passes with the override", () => expect(preToolUse(bash(`${OVERRIDE} git commit -m x`), env, root)).toBeNull());
+  test("passes with the override in the environment", () => expect(preToolUse(bash("git commit -m x"), { ...env, [OVERRIDE]: "1" }, root)).toBeNull());
+  test("ignores the override written in the command", () => expect(preToolUse(bash(`${OVERRIDE}=1 git commit -m x`), env, root)?.sub).toBe("commit"));
   test("subagent is a delegate", () => expect(isDelegate({ agent_id: "a" }, {})).toBe(true));
   test("session started in a linked worktree is a delegate", () => expect(isDelegate({}, { CLAUDE_PROJECT_DIR: wt })).toBe(true));
   test("session started in a main checkout is not", () => expect(isDelegate({}, { CLAUDE_PROJECT_DIR: main })).toBe(false));

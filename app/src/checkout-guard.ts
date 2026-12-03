@@ -14,8 +14,9 @@ const WRITES = new Set([
 // `branch` only writes with a flag that moves or deletes; `git branch` alone lists.
 const BRANCH_WRITE = /^-(d|D|m|M|f|c|C)$|^--(delete|move|force|copy)$/;
 
-/** Opt-out for a person (or the central session) who means to write to the main checkout. */
-export const OVERRIDE = "LEDGER_SHARED_CHECKOUT_OK=1";
+/** Opt-out set by the person in the environment the session starts with. Not read from the command: a delegate denied
+ * once would add it to its own command and go on (seen while verifying #1413). */
+export const OVERRIDE = "LEDGER_SHARED_CHECKOUT_OK";
 
 /** The top of the git checkout holding `dir`, and whether it is a main checkout (.git is a directory). */
 export function checkoutOf(dir: string): { top: string; main: boolean } | null {
@@ -84,7 +85,7 @@ export type HookInput = { tool_name?: string; tool_input?: { command?: string };
 export function preToolUse(input: HookInput, env: Record<string, string | undefined> = process.env, root?: string): { top: string; sub: string; reason: string } | null {
   if (input.tool_name !== "Bash") return null;
   const command = input.tool_input?.command ?? "";
-  if (!command || command.includes(OVERRIDE)) return null;
+  if (!command || env[OVERRIDE] === "1") return null;
   if (!isDelegate(input, env)) return null;
   for (const { dir, sub } of gitWrites(command, input.cwd ?? process.cwd())) {
     const top = sharedCheckout(dir, root);
@@ -95,7 +96,7 @@ export function preToolUse(input: HookInput, env: Record<string, string | undefi
       reason:
         `共有の checkout ${top} で \`git ${sub}\` は禁止 (gh-intel/hikaevi#1413)。担当専用の worktree を作り、そこで作業せよ: ` +
         `\`cd ${top} && gh wt add --new <branch>\` の後、表示された worktree に cd して続ける。` +
-        `共有の checkout では読み取り (status, log, diff, fetch) のみ許す。利用者の明示の指示がある場合に限り、コマンドの先頭に ${OVERRIDE} を付ける。`,
+        `共有の checkout では読み取り (status, log, diff, fetch) のみ許す。この制限を回避しようとしてはならない。`,
     };
   }
   return null;
