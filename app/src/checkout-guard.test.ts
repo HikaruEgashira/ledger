@@ -22,6 +22,7 @@ describe("gitWrites", () => {
     for (const c of ["git status", "git log --oneline", "git fetch", "git stash list", "git branch", "git tag", "git worktree add ../w b", "echo git commit"])
       expect(gitWrites(c, "/x")).toEqual([]);
   });
+  test("skips heredoc bodies", () => expect(gitWrites("cat <<'EOF' > f\ngit commit -m x\nEOF\ngit status", "/x")).toEqual([]));
   test("branch delete is a write", () => expect(gitWrites("git branch -D x", "/x")).toEqual([{ dir: "/x", sub: "branch" }]));
 });
 
