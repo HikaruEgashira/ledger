@@ -60,7 +60,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 
 ## 検証していないこと
 
-- 再発ラダー (R1–R5) は任意の有限ラダーで成り立つ定理です。`RECURRENCE_LADDER` は依頼の表 (haiku/high から mythos/high まで 9 段) で、opus/low と mythos/low の間の段は opus/medium、opus/high と置いています。hikaevi のコードにラダーの表がまだ無いため、hikaevi の conformance test は表が入るまで todo です。
+- 再発ラダー (R1–R5) は任意の有限ラダーで成り立つ定理です。`RECURRENCE_LADDER` は hikaevi の `src/modelTiers.json` の表 (haiku/high から mythos/high まで 8 段) と同じで、opus/low と mythos/low の間の段は opus/high の 1 段です。hikaevi の conformance test がこの表とコードの表を比べます。
 
 - 遷移そのもの (`apply`) はコードから手で写したモデルです。conformance が機械的に比べるのは段階の分類関数、定数、status の語彙だけで、`scripts/heal.py` や `scripts/intake.py` の分岐が `fail` と同じ順に判断することは読んで確かめたものです。
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
