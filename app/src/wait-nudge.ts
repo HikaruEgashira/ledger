@@ -1,7 +1,7 @@
 // A worker (or a delegate) that ends its turn declaring it will wait for a notification leaves work undone: nothing
 // wakes it again (gh-intel/hikaevi#1411). This detects that ending and words the one push back.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 /** The prompt of the one resume: wait in the foreground, then check, then carry the work to its DoD. */
 export const NUDGE =
@@ -52,12 +52,37 @@ export function finalMessage(log: string, sessionId: string): string {
 
 // Claude Code Stop hook (T3 delegates and any other Claude session): block the stop once when the last message ends
 // on a wait with no DoD evidence. `stop_hook_active` is set on the turn the block caused, so it never loops.
-export function stopHook(input: { stop_hook_active?: boolean; transcript_path?: string; last_assistant_message?: string }): { decision: "block"; reason: string } | null {
-  if (input.stop_hook_active) return null;
+// Claude Code labels every Stop block "stop hook problem" (notification key stop-hook-error), so a block is shown to the
+// person as a problem even when it worked. Block only where there is work to carry to a DoD: a session outside any git
+// work tree (a chat in ~/Library/Caches, a one-off `claude -p`) has no PR to finish and gets no block.
+export const inWorkTree = (cwd: string | undefined): boolean => {
+  if (!cwd) return true;
+  for (let d = resolve(cwd); ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) return true;
+    if (dirname(d) === d) return false;
+  }
+};
+
+/** The last `bytes` of a file: transcripts reach hundreds of MB and the hook has 10 s. */
+function readTail(path: string, bytes = 2_000_000): string {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const n = Math.min(size, bytes);
+    const buf = Buffer.alloc(n);
+    readSync(fd, buf, 0, n, size - n);
+    return buf.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function stopHook(input: { stop_hook_active?: boolean; transcript_path?: string; last_assistant_message?: string; cwd?: string }): { decision: "block"; reason: string } | null {
+  if (input.stop_hook_active || !inWorkTree(input.cwd)) return null;
   let text = input.last_assistant_message ?? "";
   if (!text && input.transcript_path) {
     try {
-      for (const line of readFileSync(input.transcript_path, "utf8").split("\n")) {
+      for (const line of readTail(input.transcript_path).split("\n")) {
         try {
           const e = JSON.parse(line);
           if (e.type !== "assistant") continue;

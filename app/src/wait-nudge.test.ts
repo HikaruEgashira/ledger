@@ -25,5 +25,8 @@ describe("wait-nudge", () => {
   test("the stop hook blocks once", () => {
     expect(stopHook({ last_assistant_message: "deploy の完了を待ちます" })?.decision).toBe("block");
     expect(stopHook({ stop_hook_active: true, last_assistant_message: "deploy の完了を待ちます" })).toBeNull();
+    // Outside a git work tree there is no PR to finish: no block, so no "stop hook problem" notification.
+    expect(stopHook({ cwd: "/", last_assistant_message: "deploy の完了を待ちます" })).toBeNull();
+    expect(stopHook({ cwd: import.meta.dir, last_assistant_message: "deploy の完了を待ちます" })?.decision).toBe("block");
   });
 });

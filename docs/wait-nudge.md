@@ -16,6 +16,10 @@
 | ledger の worker (`queue.ts`) | `task`・`authored` の job が終了し、`check` が非 0 (ball が自分のまま) | worker.log の stream-json から同じ session の最後のメッセージを読み、判定に当たれば同じ session を `--resume` で 1 回だけ再開する。attempt は消費しない。2 回目は失敗として扱い、通常の backoff に戻す |
 | Claude Code の Stop hook (T3 の delegate を含む) | ターンの終了 | `bun app/src/wait-nudge.ts stop-hook` が判定に当たれば `decision: block` で終了を止める。`stop_hook_active` の間は止めないため、1 回だけである |
 
+git の work tree の外 (`~/Library/Caches` の会話、単発の `claude -p`) で動くセッションには仕上げる PR が無いため、Stop hook は止めない。
+
+Claude Code は、Stop hook が終了を止めるたびに `stop hook problem · ctrl+o to see` (notification key `stop-hook-error`) を表示する。`decision: block`、exit 2、`suppressOutput` のどれでも同じ表示になり、hook の故障ではない。差し戻しが働いた印として読む。
+
 再開の指示は、前面の Bash で `/bin/sleep` を挟んで状態を確かめ、DoD まで続け、PR の URL と CI の状態を書くことである。
 
 ## 指標
