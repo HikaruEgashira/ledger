@@ -459,6 +459,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           ...process.env,
           ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
           ...todoEnv(job.session_id),
+          // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout (gh-intel/hikaevi#1413).
+          LEDGER_JOB: "1",
           QUEUE_EXIT_FILE: exit,
           QUEUE_URL: job.url,
           QUEUE_BUN: process.execPath,
