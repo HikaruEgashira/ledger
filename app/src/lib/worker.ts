@@ -18,7 +18,7 @@ export function oneShot(command: string[], prompt: string, opts: { model?: strin
   if (opts.json) out.push("--output-format", "json");
   return [...out, "-p", prompt];
 }
-/** Every claude launch goes through scripts/claude-auth.sh: the setup-token from the Keychain, never the interactive login. */
+/** Every claude launch goes through scripts/claude-auth.sh: the setup-token from env.age (age), never the interactive login. */
 export const AUTH_WRAPPER = join(ROOT, "scripts", "claude-auth.sh");
 export const authed = (command: string[], root = ROOT): string[] =>
   command[1] === join(root, "scripts", "claude-auth.sh") ? command : ["/bin/sh", join(root, "scripts", "claude-auth.sh"), ...command];
