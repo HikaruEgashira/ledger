@@ -1,6 +1,6 @@
 ---
 name: sync-tasks
-description: Collect items from work tools (Slack, Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into tasks.jsonl. Use when `bun app/src/tasks.ts sync` starts a run. Read-only toward every tool.
+description: Collect items from work tools (Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into tasks.jsonl. Use when `bun app/src/tasks.ts sync` starts a run. Read-only toward every tool.
 ---
 
 # Sync work-tool tasks (event inbox)

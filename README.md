@@ -1,6 +1,6 @@
 # Ledger: a local-first always-on agent
 
-自分の手元で常駐し、自分の代わりに仕事を片付け続ける agent です。自分宛てのレビュー依頼、自分の PR、業務ツール（Slack、Jira など）のスレッドやチケットを 1 つの台帳で受け、「自分の番」のものを処理し続けます。人に残すのは、ポリシー上 agent が決めてはいけない判断だけです。
+自分の手元で常駐し、自分の代わりに仕事を片付け続ける agent です。自分宛てのレビュー依頼、自分の PR、業務ツール（Jira など）のスレッドやチケットを 1 つの台帳で受け、「自分の番」のものを処理し続けます。人に残すのは、ポリシー上 agent が決めてはいけない判断だけです。
 
 - **local-first**: 自分のマシンで動きます。台帳・状態・判断の記録は手元の SQLite に置き、GitHub や業務ツールには自分の認証（ghtkn、MCP）で接続します。画面は loopback だけで開きます。
 - **always-on**: launchd が同期と queue を回し続けます。新しい出来事は inbox に入り、相手待ちには期限を、判断待ちには催促を持たせて、手を離しても止まりません。
@@ -31,7 +31,7 @@ flowchart LR
   ledger --> queue["queue"]
   queue --> worker["agent が処理"]
   worker -->|自分の番が終わった| wait["相手の番<br/>（期限で再確認）"]
-  worker -->|人の判断が必要| human["判断を依頼<br/>（Web / Slack DM）"]
+  worker -->|人の判断が必要| human["判断を依頼<br/>（Web / GitHub Issue）"]
   human -->|回答| worker
   wait -->|相手が動いた| queue
   worker --> done["完了"]
@@ -57,13 +57,13 @@ flowchart LR
 - **board**: 台帳の各項目を状態ごとに並べます。
 - **dashboard**: 受け取り・合意・リリース・完了の累積フローです。
 - **log**: 各プロセスのログを時間範囲・レベル・項目で絞り込みます。
-- **decide**: 人の判断待ちに回答します。同じ質問は Slack の DM にも届き、スレッドへの返信でも回答できます。
+- **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo`、既定は gh-intel/hikaevi）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。本人ログインの GitHub Mobile の番号も同じ Issue に出し、番号が変わるたびに編集します。
 
 スクリーンショットはデモデータです（`bun app/src/demo.ts`）。
 
 ## 業務ツールをつなぐ
 
-業務ツールは MCP サーバー経由で扱い、ツールごとの接続定義を `skills/sources/<name>/SOURCE.md` に置きます。定義には、URL から項目を識別する規則と、worker がそのツールで依頼を集めて返信する手順を書きます。Slack と Jira が同梱されていて、ディレクトリを足せば別のツールも同じ台帳・queue・判断の流れに乗ります。
+業務ツールは MCP サーバー経由で扱い、ツールごとの接続定義を `skills/sources/<name>/SOURCE.md` に置きます。定義には、URL から項目を識別する規則と、worker がそのツールで依頼を集めて返信する手順を書きます。Jira が同梱されていて、ディレクトリを足せば別のツールも同じ台帳・queue・判断の流れに乗ります。
 
 ## セットアップ
 
@@ -83,6 +83,6 @@ launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`�
 - [承認・dispatch ポリシー](skills/review-ledger-prs/references/policy.md)
 - [delivery lifecycle](skills/review-ledger-prs/references/delivery-lifecycle.md)
 - [業務ツールの同期](skills/sync-tasks/SKILL.md) と [対応](skills/respond-tasks/SKILL.md)
-- [判断の Slack DM](skills/decide-dm/SKILL.md)
+- [判断の GitHub 通知](app/src/decide-gh.ts)
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [ブラウザの代理操作](docs/browser-proxy.md)

@@ -165,6 +165,7 @@ export function closeHumanTurn(id: string, path = TASK_LEDGER, run = exec) {
   decideTask(path, id, APPROVED, true, "auto");
   const r = run(["bun", join(ROOT, "app", "src", "tasks.ts"), "--ledger", path, "record", id, "--ball", "mine", "--note", "GitHub Mobile で承認された (agent が検出)"], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new Error(`record failed: ${r.stderr.trim()}`);
+  if (run === exec) notifyNow(id);
 }
 type Seen = { url: string; challenge: string | null; text: string };
 /**
@@ -412,6 +413,12 @@ const followUp = () => new Date(Date.now() + 2 * 86_400_000).toISOString();
 function tasksCli(args: string[], run = exec) {
   const r = run(["bun", TASKS_CLI, ...args], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new Error(`tasks.ts ${args[0]} failed: ${r.stderr.trim()}`);
+  if (args[0] === "dispatch") notifyNow(args[1]!);
+}
+/** The human's turn reaches GitHub at once (a GitHub Mobile number lasts about a minute); runs beside the polling. */
+function notifyNow(id: string) {
+  if (process.env.LEDGER_NO_NOTIFY) return;
+  Bun.spawn(["bun", join(ROOT, "app", "src", "decide-gh.ts"), "sync", id], { stdio: ["ignore", "inherit", "inherit"] });
 }
 
 /** Press the GitHub Mobile control chosen by pickMobile (the one tested rule); false when the page has none. */
