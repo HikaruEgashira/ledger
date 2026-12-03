@@ -10,7 +10,9 @@ export interface TierPolicy {
   promote: { min: number; rate: number };
   demote: { min: number; rate: number };
   cooldown_days: number;
-  scopes: Record<string, { model: string; gated?: boolean }>;
+  scopes: Record<string, { model: string; gated?: boolean; effort?: string }>;
+  /** Default reasoning effort (ledger passes it to the worker; hikaevi omits it). */
+  effort?: string;
 }
 
 export interface Outcome {
@@ -34,6 +36,7 @@ export interface Tier {
   model: string;
   seed: string;
   source: "seed" | "learned";
+  effort?: string;
 }
 
 export interface EvolveOptions {
@@ -49,8 +52,10 @@ export const seedFor = (scope: string, policy: TierPolicy): string => policy.sco
 export function tierFor(scope: string, learned: Learned | undefined, policy: TierPolicy): Tier {
   const seed = seedFor(scope, policy);
   const model = learned?.[scope]?.model;
-  if (model !== undefined && policy.ladder.includes(model)) return { model, seed, source: model === seed ? "seed" : "learned" };
-  return { model: seed, seed, source: "seed" };
+  const effort = policy.scopes[scope]?.effort ?? policy.effort;
+  const base = effort === undefined ? {} : { effort };
+  if (model !== undefined && policy.ladder.includes(model)) return { model, seed, source: model === seed ? "seed" : "learned", ...base };
+  return { model: seed, seed, source: "seed", ...base };
 }
 
 /** One gated step per scope. Only outcomes since the scope's last change are judged, so a new tier is evaluated on its own runs. */
@@ -89,4 +94,19 @@ export function evolve(
     }
   }
   return { learned: next, changes };
+}
+
+/** Route for a run: the tier, the seed as fallback when a provider refuses the tier, and a log-safe reason. */
+export function route(scope: string, learned: Learned | undefined, policy: TierPolicy): { model: string; fallback: string; reason: string; effort?: string } {
+  const t = tierFor(scope, learned, policy);
+  const name = String(scope).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "unknown";
+  return { model: t.model, fallback: t.seed, reason: `tier:${name}:${t.source}`, ...(t.effort === undefined ? {} : { effort: t.effort }) };
+}
+
+/** ledger's legacy learned entry {tier: {model, effort} | null} -> unified entry; null means demoted to `fallbackModel`. */
+export function fromLegacyLearned(
+  legacy: Record<string, { tier: { model: string } | null; at: string; reason: string }>,
+  fallbackModel: string,
+): Learned {
+  return Object.fromEntries(Object.entries(legacy).map(([k, v]) => [k, { model: v.tier?.model ?? fallbackModel, at: v.at, reason: v.reason }]));
 }
