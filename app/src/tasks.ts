@@ -321,8 +321,28 @@ export const excludedScope = (id: string, excluded: (source: string) => Set<stri
   for (const e of excluded(source)) if (e.endsWith("*") ? scope.startsWith(e.slice(0, -1)) : scope === e) return true;
   return false;
 };
-// Rows taken in before their scope was excluded stay in the ledger but leave the inbox.
-const inScope = (rows: TaskRow[]) => rows.filter((r) => !excludedScope(r.id));
+/** Assignee placeholders a connector writes when nobody owns the item. */
+const UNASSIGNED = new Set(["", "未アサイン", "未割当", "未設定", "unassigned"]);
+/** Posters whose threads are notifications (bots, app relays), config `task_ignore_counterparts`. */
+const ignoredCounterparts = () => {
+  const v: unknown = localConfig().task_ignore_counterparts;
+  return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
+};
+/** Why nobody needs to look at a row, by fixed rule on its fields; null = in the inbox. */
+export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCounterparts(), excluded = (id: string) => excludedScope(id)): string | null {
+  if (excluded(r.id)) return "excluded_scope";
+  if (counterparts.has(r.counterpart.trim())) return "ignored_counterpart";
+  // A watched person's item they hold: I only ever take one over when it reaches me, never chase it for them.
+  if (r.for && r.ball === "theirs") return "watched_theirs";
+  // An item I filed that nobody owns is my own backlog, not a wait: follow-ups have nobody to nudge.
+  if (r.axis === "respond" && r.ball === "theirs" && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
+  return null;
+}
+// Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
+const inScope = (rows: TaskRow[]) => {
+  const cp = ignoredCounterparts();
+  return rows.filter((r) => !ignoreReason(r, cp));
+};
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
 
@@ -447,7 +467,9 @@ if (import.meta.main) {
     process.exit(0);
   }
   if (cmd === "list") {
-    for (const r of readTasks(path)) console.log([r.ball, r.axis, r.id, r.url, r.title].join("\t"));
+    // The ignore reason (or "-") shows what the inbox drops and why.
+    const cp = ignoredCounterparts();
+    for (const r of readTasks(path)) console.log([r.ball, r.axis, ignoreReason(r, cp) ?? "-", r.id, r.url, r.title].join("\t"));
     process.exit(0);
   }
   if (cmd === "show") {

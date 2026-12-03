@@ -18,7 +18,7 @@ Call `getAccessibleAtlassianResources` first and pass the returned `cloudId` to 
 - `review`: issues assigned to me that are not Done.
 - `respond`: issues I reported that are not Done. Skip issues created by automation without my request; when unsure, skip.
 
-`url` = the issue URL, `activity` = the issue's `updated`, `ball`: `mine` while my action is owed, `theirs` while waiting on the assignee, `done` when Done.
+`url` = the issue URL, `counterpart` = the assignee's display name (`""` when unassigned; never a placeholder), `activity` = the issue's `updated`, `ball`: `mine` while my action is owed, `theirs` while waiting on the assignee, `done` when Done.
 
 ## Act
 

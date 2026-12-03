@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -232,5 +232,24 @@ describe("excluded scopes", () => {
     expect(excludedScope("slack:C01DZ41BKUM:1.2", ex)).toBe(false);
     expect(excludedScope("jira:SECSENS-14272", ex)).toBe(true);
     expect(excludedScope("jira:SECURITY-950", ex)).toBe(false);
+  });
+});
+
+describe("ignoreReason", () => {
+  const row = (o: Partial<TaskRow>): TaskRow => ({ id: "jira:SEC-1", source: "jira", axis: "respond", url: "https://x.atlassian.net/browse/SEC-1", title: "t", counterpart: "Alice", ball: "theirs", activity: "a", intake_at: "", synced_at: "", ...o });
+  const none = () => false;
+  const bots = new Set(["Jira"]);
+  it("drops notification posters, watched people's waits and my unassigned filings", () => {
+    expect(ignoreReason(row({ counterpart: "Jira", ball: "triage" }), bots, none)).toBe("ignored_counterpart");
+    expect(ignoreReason(row({ for: "kaworu", axis: "review" }), bots, none)).toBe("watched_theirs");
+    expect(ignoreReason(row({ counterpart: "未アサイン" }), bots, none)).toBe("unassigned_own");
+    expect(ignoreReason(row({ counterpart: "" }), bots, none)).toBe("unassigned_own");
+    expect(ignoreReason(row({}), bots, () => true)).toBe("excluded_scope");
+  });
+  it("keeps assigned waits, watched items needing a decision and my own review requests", () => {
+    expect(ignoreReason(row({}), bots, none)).toBeNull();
+    expect(ignoreReason(row({ for: "kaworu", ball: "human" }), bots, none)).toBeNull();
+    expect(ignoreReason(row({ axis: "review", counterpart: "" }), bots, none)).toBeNull();
+    expect(ignoreReason(row({ counterpart: "未アサイン", ball: "triage" }), bots, none)).toBeNull();
   });
 });
