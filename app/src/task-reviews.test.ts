@@ -39,3 +39,11 @@ test("validate drops non-PR prs", () => {
   const v = validate({ source: "slack", axis: "review", url: "https://freee.slack.com/archives/C08HUHL0K1N/p1796122906605269", activity: "1", ball: "triage", prs: ["nope"] });
   expect(v.prs).toBeUndefined();
 });
+
+test("only my open review requests owe an intake, until linked", async () => {
+  const { owedReviews } = await import("./tasks.ts");
+  expect(owedReviews(row({ prs: [PR] }))).toEqual([PR]);
+  expect(owedReviews(row({ prs: [PR], reviews: [PR] }))).toEqual([]);
+  expect(owedReviews(row({ prs: [PR], for: "x" }))).toEqual([]);
+  expect(owedReviews(row({ prs: [PR], via: "keyword" }))).toEqual([]);
+});

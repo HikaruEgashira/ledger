@@ -56,6 +56,8 @@ export interface TaskRow {
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
+  /** PRs the request names (from sync). */
+  prs?: string[];
   /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
   reviews?: string[];
   intake_at: string;
@@ -435,7 +437,26 @@ export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
   });
   return true;
 }
+/** Requests whose PRs are not in the review ledger yet: run here (launchd env with gh), retried every sync until they land. */
+export const owedReviews = (r: TaskRow): string[] =>
+  r.axis === "review" && !r.for && !r.via && r.ball !== "done" ? (r.prs ?? []).filter((u) => !(r.reviews ?? []).includes(u)) : [];
+function intakeFromTasks(path: string): void {
+  for (const r of readTasks(path)) {
+    const owed = owedReviews(r);
+    if (!owed.length) continue;
+    const res = askReviews(owed, r.id);
+    for (const f of res.failed) console.error(`review-intake-failed\t${r.id}\t${f}`);
+    if (!res.asked.length) continue;
+    withLedgerLock(path, () => {
+      const all = readTasks(path);
+      const x = all.find((y) => y.id === r.id);
+      if (x && linkReviews(x, res.asked, new Date().toISOString())) writeTasks(path, all);
+    });
+    console.log(`review-asked\t${r.id}\t${res.asked.join(",")}`);
+  }
+}
 function settleFromLedger(path: string): void {
+  intakeFromTasks(path);
   const ledger = withLedgerLock(DEFAULT_LEDGER, () => readLedger(DEFAULT_LEDGER));
   withLedgerLock(path, () => {
     const rows = readTasks(path);
@@ -516,18 +537,6 @@ if (import.meta.main) {
       return m;
     });
     for (const c of changed) console.log(`changed\t${c}`);
-    // Only my own requests become reviews: a watched person's or a keyword hit is never acted on.
-    for (const i of incoming.filter((i) => i.prs?.length && i.axis === "review" && !i.for && !i.via)) {
-      const res = askReviews(i.prs!, i.id);
-      for (const f of res.failed) console.error(`review-intake-failed\t${i.id}\t${f}`);
-      if (!res.asked.length) continue;
-      withLedgerLock(path, () => {
-        const all = readTasks(path);
-        const r = all.find((x) => x.id === i.id);
-        if (r && linkReviews(r, res.asked, now)) writeTasks(path, all);
-      });
-      console.log(`review-asked\t${i.id}\t${res.asked.join(",")}`);
-    }
     const names = new Set(loadSources().map((s) => s.name));
     const pair = (flag: string, x: string): [string, string] => {
       const i = x.indexOf("=");
