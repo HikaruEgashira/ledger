@@ -1,6 +1,6 @@
 ---
 name: respond-tasks
-description: Act on exactly one work-tool item (Slack thread, Jira issue, or any connector under skills/sources) from tasks.jsonl whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
+description: Act on exactly one work-tool item (Jira issue, or any connector under skills/sources) from tasks.jsonl whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
 ---
 
 # Respond to one task

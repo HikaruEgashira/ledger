@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>@LABEL_PREFIX@.review-decide-dm</string>
+    <string>@LABEL_PREFIX@.review-decide-gh</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
         <string>@REPO_ROOT@/scripts/active-hours.sh</string>
         <string>@BUN@</string>
-        <string>@REPO_ROOT@/app/src/decide-dm.ts</string>
+        <string>@REPO_ROOT@/app/src/decide-gh.ts</string>
         <string>sync</string>
     </array>
 
@@ -36,7 +36,7 @@
     <string>@REPO_ROOT@</string>
 
     <key>StartInterval</key>
-    <integer>300</integer>
+    <integer>60</integer>
 
     <key>RunAtLoad</key>
     <true/>
@@ -45,9 +45,9 @@
     <string>Background</string>
 
     <key>StandardOutPath</key>
-    <string>@REPO_ROOT@/logs/review-decide-dm.log</string>
+    <string>@REPO_ROOT@/logs/review-decide-gh.log</string>
 
     <key>StandardErrorPath</key>
-    <string>@REPO_ROOT@/logs/review-decide-dm.error.log</string>
+    <string>@REPO_ROOT@/logs/review-decide-gh.error.log</string>
 </dict>
 </plist>

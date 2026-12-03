@@ -4,9 +4,10 @@ ghtkn_read_app = "example-org/read"
 # GHTKN app for review writes (approve / request changes); defaults to "<org>/write".
 # ghtkn_write_app = "example-org/write"
 launchd_label_prefix = "com.example"
-notify_slack_user = "U00000000"
-# MCP server name of the Slack connector the dashboard chat reads threads and posts replies through.
-chat_slack_mcp = "slack"
+# The human's turn (decisions, own login, GitHub Mobile numbers) goes out as a bot Issue in notify_repo, assigned to
+# notify_user, through notify_repo's human-turn workflow (app/src/decide-gh.ts). notify_app dispatches it (default: the write app).
+# notify_repo = "gh-intel/hikaevi"
+# notify_user = "your-github-login"
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
 # Optional: admin-merge (bypass branch protection) own PRs left only on a required review: mergeable, green CI,
@@ -20,21 +21,21 @@ chat_slack_mcp = "slack"
 # review axis = someone asked you; respond axis = you asked someone. Workers reply/update fully automatically.
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
-# task_sources = ["slack", "jira"]
+# task_sources = ["jira"]
 # Run the browser proxy on the resident server: take in factory:needs-browser issues and run their browser-steps (docs/browser-proxy.md).
 # browser_proxy = true
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
-# task_slack_keywords = ["your-handle", "\"exact phrase\""]
+# task_jira_keywords = ["your-handle", "\"exact phrase\""]
 # Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).
 # [[task_people]]
 # name = "alice"
-# ids = { slack = "U0123456789", jira = "<accountId>", github = "alice-gh" }  # source name -> stable ID in that tool
+# ids = { jira = "<accountId>", github = "alice-gh" }  # source name -> stable ID in that tool
 
 # Alert channels per connector (channel IDs): every alert posted there becomes a review task to investigate and fix.
-# task_slack_alert_channels = ["C00000000"]
+# task_jira_alert_channels = ["OPS"]
 # Channels never taken in, whatever search finds them (test channels and the like).
-# A trailing * matches by prefix: "D*" drops every DM, "PROJ-*" a whole Jira project.
-# task_slack_exclude_scopes = ["C00000000", "D*"]
+# A trailing * matches by prefix: "PROJ-*" drops a whole Jira project.
+# task_jira_exclude_scopes = ["PROJ-*"]
 # Posters whose threads are notifications only (bots, app relays): never triaged, whatever the channel.
 # task_ignore_counterparts = ["Jira", "GitHub", "Some Bot"]
 # Unanswered questions with no source activity for this many days leave the inbox until the next activity.

@@ -606,9 +606,7 @@ if (import.meta.main) {
     const r = rows.find((r) => r.id === id);
     const g = groups(rows).get(id!);
     // The group is the unit of work: show the primary and every linked member.
-    // A keyword hit is reported by DM: hand the worker the recipient.
-    const dm = r?.via === "keyword" ? { dm_user: localConfig().notify_slack_user } : {};
-    console.log(JSON.stringify(r ? { ...r, ...dm, group: g && { primary: g.primary, members: [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)) } } : null, null, 1));
+    console.log(JSON.stringify(r ? { ...r, group: g && { primary: g.primary, members: [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)) } } : null, null, 1));
     process.exit(r ? 0 : 1);
   }
   if (cmd === "record") {
