@@ -12,6 +12,7 @@ import { pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
+import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -60,6 +61,10 @@ export interface Job {
   rate_limited_until?: string;
   /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
   requested?: boolean;
+  /** The attempt ended on a wait (hikaevi#1411): the next start resumes this session with NUDGE instead of a new run. */
+  nudge_session?: string;
+  /** The one resume after a wait ending was used; a second wait ending is a failure. */
+  nudged?: boolean;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
@@ -172,6 +177,11 @@ export function plan(
       next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: job.rate_limited_until, rate_limited_until: undefined };
       continue;
     }
+    if (job.state === "running" && job.exit_code !== 0 && job.nudge_session) {
+      // Ended on a wait with the ball still mine: resume it once right away, without spending an attempt.
+      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: undefined };
+      continue;
+    }
     if (job.state === "running") {
       // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
       // Except when I was asked: a requested review whose row is still queued ended in a silent hold, which leaves the author waiting on me.
@@ -224,6 +234,13 @@ export function plan(
     j.exit_code = undefined;
   }
   return { queue: next, start };
+}
+
+/** The worker's argv resuming `sessionId` with `prompt` in place of the task prompt. */
+export function resumeArgs(args: string[], sessionId: string, prompt: string): string[] {
+  const i = args.lastIndexOf("-p");
+  if (i < 0) return args;
+  return [...args.slice(0, i), "--resume", sessionId, "-p", prompt];
 }
 
 export function pidAlive(pid: number): boolean {
@@ -352,6 +369,17 @@ function recordExit(root: string, url: string, pid: number | undefined, code: nu
       }
     }
   }
+  if (code !== 0 && !job.rate_limited_until && job.kind && job.session_id) {
+    // The check says the ball is still mine; a final message that only promises to wait is not an outcome (hikaevi#1411).
+    const last = finalMessage(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), job.session_id);
+    if (needsNudge(last)) {
+      const outcome = job.nudged ? "failed" : "resumed";
+      if (!job.nudged) Object.assign(job, { nudge_session: job.session_id, nudged: true });
+      const ev = { event: "WAIT_DECLARED", url, outcome, attempt: job.attempts, at: new Date().toISOString(), tail: last.slice(-200) };
+      store.appendText(join(root, "logs/wait-declared.jsonl"), JSON.stringify(ev) + "\n");
+      console.log(JSON.stringify(ev));
+    }
+  }
   writeQueue(root, q);
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.kind && GATED_KINDS.has(job.kind))
@@ -423,8 +451,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.log_offset = existsSync(logPath) ? statSync(logPath).size : 0;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
-        job.session_id = crypto.randomUUID();
-        const args = withSessionId(argv(root, job), job.session_id);
+        const resume = job.nudge_session;
+        job.nudge_session = undefined;
+        job.session_id = resume ?? crypto.randomUUID();
+        const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env = {
           ...process.env,
           ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),

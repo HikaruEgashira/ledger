@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
+import { describe, expect, it, test } from "bun:test";
+import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -288,5 +288,19 @@ describe("concurrency", () => {
     expect(concurrency({})).toBe(50);
     expect(concurrency({ concurrency: 0 })).toBe(50);
     expect(concurrency({ concurrency: "100" })).toBe(50);
+  });
+});
+
+describe("wait ending (hikaevi#1411)", () => {
+  const t = { url: "u", kind: "task" as const, scope: "respond", head: "h", updated: "x", priority: 1 };
+  test("a wait ending resumes once right away without spending an attempt", () => {
+    const job = { ...t, state: "running" as const, attempts: 1, enqueued_at: "", pid: 9, exit_code: 1, nudge_session: "s", nudged: true };
+    const { queue, start } = plan({ u: job }, [t], 0, () => false, 10, 10);
+    expect(start.map((j) => j.url)).toEqual(["u"]);
+    expect(queue.u!.attempts).toBe(1);
+    expect(queue.u!.nudge_session).toBe("s");
+  });
+  test("resume swaps the prompt and keeps the session", () => {
+    expect(resumeArgs(["claude", "-p", "task"], "s", "go")).toEqual(["claude", "--resume", "s", "-p", "go"]);
   });
 });
