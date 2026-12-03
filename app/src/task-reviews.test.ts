@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
-import { linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
+import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
 const PR = "https://github.com/C-FO/x/pull/105";
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
@@ -72,4 +72,12 @@ test("a re-request reopens a changes_requested row in the review ledger", () => 
   writeLedger(ledger, rows);
   askReviews([PR], "t1", ledger, view as any);
   expect(readLedger(ledger)[0].status).toBe("queued");
+});
+
+test("a task tied to a PR card folds into it instead of showing twice", () => {
+  const pr = { url: PR, action: "review" as string | null };
+  const other = row({ id: "slack:C1:9.9", url: "u2" });
+  const out = foldTaskCards([pr], [{ id: "slack:C1:1.2" }, { id: other.id }], [row({ reviews: [PR], counterpart: "Usui" }), other]);
+  expect(out.map((t) => t.id)).toEqual([other.id]);
+  expect(pr.action).toBe("review · slack: Usui");
 });

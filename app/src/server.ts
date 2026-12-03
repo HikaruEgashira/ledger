@@ -16,7 +16,7 @@ import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
 import { chatSchema, dmSync, fetchThread, readThread, sendReply, threadsFor } from "./chat.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
-import { decideTask, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
+import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const db = chatSchema(openDb(ROOT));
@@ -264,7 +264,9 @@ function rows(): Response {
     queue: tag(r.url),
   }));
   // Linked tasks show once, on their primary's card.
-  const tasks: Card[] = taskCards(readTasks()).map(({ id, ...c }) => ({ ...c, queue: tag(id) }));
+  // A task tied to a PR card (Slack thread asking for a review) folds into that card.
+  const taskRows = readTasks();
+  const tasks: Card[] = foldTaskCards([...review, ...authored], taskCards(taskRows), taskRows).map(({ id, ...c }) => ({ ...c, queue: tag(id) }));
   return json([...review, ...authored, ...tasks]);
 }
 
