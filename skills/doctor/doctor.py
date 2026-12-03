@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DB = os.path.join(ROOT, "review-factory.db")
 SERVE = "com.c-fo.reviewctl-serve"
-SERVICES = [SERVE, "com.c-fo.review-team-poller", "com.c-fo.review-request-sync", "com.c-fo.review-direct-sync", "com.c-fo.review-task-sync", "com.c-fo.review-decide-dm"]
+SERVICES = [SERVE, "com.c-fo.review-team-poller", "com.c-fo.review-request-sync", "com.c-fo.review-direct-sync", "com.c-fo.review-task-sync", "com.c-fo.review-mention-sync", "com.c-fo.review-decide-dm"]
 # Ledger states where the next move is ours; everything else waits on someone else or is terminal.
 OWED_LEDGER = {"queued", "error", "recovering", "approval_pending_verification"}
 OWED_AUTHORED = {"mine_changes_requested", "mine_ready_to_merge"}

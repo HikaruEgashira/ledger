@@ -129,7 +129,8 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // A rejected or unknown approval write never landed on GitHub, so the head still needs a review.
     const landed = !UNLANDED_APPROVALS.has(r.approval?.verification);
     const evidence = r.evidence_sha256 ?? null;
-    const requested = r.review_request?.active === true;
+    // Asked on GitHub, or in a work-tool request the task inbox linked to this PR.
+    const requested = r.review_request?.active === true || !!r.ask;
     // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.
     if (r.status === "queued" && !(approvedHead && approvedHead === head && landed && evidence && !verifying))
       out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}) });

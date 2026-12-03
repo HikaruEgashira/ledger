@@ -8,6 +8,9 @@ import { parseArgs } from "node:util";
 import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
 import { localConfig } from "./lib/org.ts";
 import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib/sources.ts";
+import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
+import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
+import { withLedgerLock } from "./lib/util.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const TASK_LEDGER = join(ROOT, "tasks.jsonl");
@@ -53,6 +56,8 @@ export interface TaskRow {
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
+  /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
+  reviews?: string[];
   intake_at: string;
   synced_at: string;
 }
@@ -78,6 +83,8 @@ export interface Incoming {
   for?: string;
   via?: "keyword";
   summary?: string;
+  /** GitHub PR URLs the request asks me to review. */
+  prs?: string[];
 }
 /** The id is derived from the URL, so DLP masking of a raw ts in agent output cannot corrupt the dedupe key. */
 export function idFromUrl(url: string): string | null {
@@ -95,7 +102,8 @@ export function validate(x: any): Incoming {
   const people = taskPeople().map((p) => p.name);
   if (x.for != null && !people.includes(x.for)) throw new Error(`invalid for: ${x.id}`);
   if (x.via != null && x.via !== "keyword") throw new Error(`invalid via: ${x.id}`);
-  return { ...x, title: String(x.title ?? "").slice(0, 200), counterpart: String(x.counterpart ?? "") };
+  const prs = prUrls(x.prs);
+  return { ...x, title: String(x.title ?? "").slice(0, 200), counterpart: String(x.counterpart ?? ""), prs: prs.length ? prs : undefined };
 }
 
 /** Merge one sync result: new activity re-reads the source's ball; unchanged activity keeps the worker's state. */
@@ -230,12 +238,14 @@ export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
 }
 
 function update(path: string, id: string, f: (r: TaskRow) => TaskRow): TaskRow {
+  return withLedgerLock(path, () => {
   const rows = readTasks(path);
   const i = rows.findIndex((r) => r.id === id);
   if (i < 0) throw new Error(`not in tasks: ${id}`);
   rows[i] = f(rows[i]!);
   writeTasks(path, rows);
   return rows[i]!;
+  });
 }
 
 export const historyPath = (ledger: string) => join(dirname(ledger), "logs", "task-decisions.jsonl");
@@ -380,7 +390,8 @@ export const sourcePeople = (name: string, people = taskPeople()) =>
   people.filter((p) => typeof p.ids[name] === "string" && p.ids[name]!.trim()).map((p) => ({ name: p.name, id: p.ids[name]! }));
 
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
-export type SyncPhase = "main" | "keyword";
+/** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
+export type SyncPhase = "main" | "keyword" | "mention";
 export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
   const state = store.readJson<Record<string, string>>(keywordStatePath(path), {});
   const plan = sources.map((s) => ({
@@ -395,22 +406,57 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
   }));
   const run = phase === "main"
     ? plan.map((p) => ({ ...p, keywords: [] }))
+    : phase === "mention"
+    ? plan.map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, recent_from: p.recent_from }))
     : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
   if (!run.length) return null;
   return `Read ${SYNC_SKILL} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
 }
 
-function sync(path: string): number {
+/** Tasks whose PRs the review ledger has settled go back to the worker to report the verdict where they were asked. */
+export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[], now: string): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.ball !== "theirs" || !r.reviews?.length) continue;
+    const verdict = reviewVerdict(r.reviews, ledgerRows);
+    if (!verdict) continue;
+    Object.assign(r, { ball: "mine", follow_up_at: undefined, note: `レビュー台帳で完了: ${verdict}`, synced_at: now });
+    out.push(r.id);
+  }
+  return out;
+}
+/** Requests naming PRs: the PRs enter the review ledger and the task waits on them (linked, so they group). */
+export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
+  const fresh = prs.filter((u) => !(r.reviews ?? []).includes(u));
+  if (!fresh.length) return false;
+  Object.assign(r, {
+    axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])],
+    follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: "レビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
+  });
+  return true;
+}
+function settleFromLedger(path: string): void {
+  const ledger = withLedgerLock(DEFAULT_LEDGER, () => readLedger(DEFAULT_LEDGER));
+  withLedgerLock(path, () => {
+    const rows = readTasks(path);
+    const done = settleReviews(rows, ledger, new Date().toISOString());
+    if (done.length) writeTasks(path, rows);
+    for (const id of done) console.log(`review-settled\t${id}`);
+  });
+}
+
+function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
   // Work tools are reachable only through the worker's MCP connectors; the skill pipes results into `upsert`.
   // Main first, so a thread that involves me is recorded without `via` before a keyword hit could see it.
   let code = 0;
-  for (const phase of ["main", "keyword"] as const) {
+  for (const phase of phases) {
     const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
     if (!prompt) continue;
     const env = { ...process.env, TASK_LEDGER: path, TASK_SYNC_PHASE: phase };
     const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env });
     code ||= r.exitCode ?? 1;
   }
+  settleFromLedger(path);
   return code;
 }
 
@@ -447,6 +493,7 @@ if (import.meta.main) {
       title: { type: "string" },
       link: { type: "string", multiple: true },
       "no-recommend": { type: "string" },
+      phase: { type: "string" },
     },
   });
   const path = v.ledger!;
@@ -456,16 +503,31 @@ if (import.meta.main) {
     console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY]|decide ID --choice T|check ID}");
     process.exit(2);
   }
-  if (cmd === "sync") process.exit(sync(path));
+  if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
   if (cmd === "upsert") {
     const now = new Date().toISOString();
     const lines = (await Bun.stdin.text()).split("\n").filter((l) => l.trim());
     // `via` comes only from the run that spawned this upsert; whatever the model wrote is dropped.
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)); // all-or-nothing
-    const { rows, changed } = merge(readTasks(path), incoming, now);
-    writeTasks(path, rows);
+    const { rows, changed } = withLedgerLock(path, () => {
+      const m = merge(readTasks(path), incoming, now);
+      writeTasks(path, m.rows);
+      return m;
+    });
     for (const c of changed) console.log(`changed\t${c}`);
+    // Only my own requests become reviews: a watched person's or a keyword hit is never acted on.
+    for (const i of incoming.filter((i) => i.prs?.length && i.axis === "review" && !i.for && !i.via)) {
+      const res = askReviews(i.prs!, i.id);
+      for (const f of res.failed) console.error(`review-intake-failed\t${i.id}\t${f}`);
+      if (!res.asked.length) continue;
+      withLedgerLock(path, () => {
+        const all = readTasks(path);
+        const r = all.find((x) => x.id === i.id);
+        if (r && linkReviews(r, res.asked, now)) writeTasks(path, all);
+      });
+      console.log(`review-asked\t${i.id}\t${res.asked.join(",")}`);
+    }
     const names = new Set(loadSources().map((s) => s.name));
     const pair = (flag: string, x: string): [string, string] => {
       const i = x.indexOf("=");
