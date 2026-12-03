@@ -14,6 +14,27 @@ Never block on the human for reversible work. The human supervises asynchronousl
 - Asked whether to do something, give your real judgment. Declining, or "this does not earn its place", is a valid outcome and needs no dispatch.
 - Do not dispatch to confirm what the thread or the decision memory already settles, or to ask permission for a step inside the stated intent.
 
+## Escalation scope (gh-intel/hikaevi#1414)
+
+Only these reach the human; everything else is carried out with the recommended option and a one-line reason in the note:
+
+| `--kind` | When |
+| --- | --- |
+| `cost` | New spend over 100 USD/month (`--monthly-usd` estimate). Security measures (GuardDuty, Security Hub, ...) at or under it are enabled without asking |
+| `irreversible` | Deleting data, transfer, making something public, creating an AWS account |
+| `policy` | A direction the user has not set and no plan settles |
+| `auth` | The user's own authentication |
+| `others` | Other people's property |
+
+Before dispatching, search the existing plans (roadmap issues, gh-intel/landing-zone plan issues such as #203):
+
+```sh
+bun app/src/escalation.ts search <words>          # prints: search<TAB><id>, then the hits
+bun app/src/escalation.ts resolved <id> <ref> --by <plan url>   # a plan already decides it: follow it, link it in the note
+```
+
+The dispatch commands refuse without `--kind` and a `--plan-search <id>` younger than 2 hours, and refuse `cost` at or under 100 USD/month. landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/escalation.ts stats` prints the weekly count and the share settled by plans.
+
 ## Dispatch
 
 Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy, scope beyond the stated intent), an irreversible action, data whose security level forbids the destination, access you do not have, or you are still unsure what is asked after reading the whole item and what it links to. Irreversible means force-push, deleting data, deploys, and messages that speak for the user to people outside the item; autonomy never extends to these.
@@ -21,8 +42,8 @@ Dispatch instead of acting when the next step needs a decision only the user can
 Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
 
 ```sh
-<ctl> dispatch <ref> --reason "<question>" --option "<A>（推奨）" --option "<B>"
-<ctl> dispatch <ref> --reason "<question>" --option "<A>" --option "<B>" --no-recommend "<why no option can be recommended>"
+<ctl> dispatch <ref> --kind <kind> --plan-search <id> --reason "<question>" --option "<A>（推奨）" --option "<B>"
+<ctl> dispatch <ref> --kind <kind> --plan-search <id> --reason "<question>" --option "<A>" --option "<B>" --no-recommend "<why no option can be recommended>"
 ```
 
 The command refuses a dispatch that neither marks one option `（推奨）` nor says why none can be recommended. A marked option that is reversible and does not speak for the user is not a question: carry it out instead.
