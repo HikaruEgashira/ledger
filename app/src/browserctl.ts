@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { exec } from "./lib/util.ts";
 import { decideTask, readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
+import { cloudflareLogin, cloudflareReason, evidenceComment, parsePlan, riskyStep, verifyPlan, type Plan, type Step } from "./browserplan.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const TABS = join(ROOT, "logs", "browser-tabs.json");
@@ -171,6 +172,10 @@ async function withBrowser<T>(fn: (b: any) => Promise<T>): Promise<T> {
   }
   const { default: puppeteer } = await import("puppeteer-core");
   let b: any;
+  onSignal(async () => {
+    await b?.disconnect().catch(() => {});
+    rmSync(LOCK, { recursive: true, force: true });
+  });
   try {
     for (let i = 0; ; i++) {
       try {
@@ -186,7 +191,24 @@ async function withBrowser<T>(fn: (b: any) => Promise<T>): Promise<T> {
     // Always end the session: a dropped session blocks the endpoint until Firefox restarts.
     await b?.disconnect().catch(() => {});
     rmSync(LOCK, { recursive: true, force: true });
+    onSignal(null);
   }
+}
+
+// A killed process (SIGTERM from launchd, SIGINT, pkill) must still end the BiDi session, or Firefox refuses every
+// later session until it restarts.
+let cleanup: (() => Promise<void>) | null = null;
+let trapped = false;
+function onSignal(fn: (() => Promise<void>) | null) {
+  cleanup = fn;
+  if (trapped || !fn) return;
+  trapped = true;
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+    process.on(sig, () => {
+      const c = cleanup;
+      cleanup = null;
+      (c ? c() : Promise.resolve()).finally(() => process.exit(128 + (sig === "SIGINT" ? 2 : sig === "SIGHUP" ? 1 : 15)));
+    });
 }
 
 export const marker = (id: string) => `ledger-browser:${id}`;
@@ -218,7 +240,9 @@ const settle = (p: any) => p.waitForNetworkIdle({ idleTime: 800, timeout: 15_000
 
 /** Exit 3 = a credential step: the tab is in front and the human's turn. */
 const HUMAN = 3;
+let lastSeen: { url: string; text: string; challenge: string | null } = { url: "", text: "", challenge: null };
 function report(s: { url: string; text: string; challenge: string | null }, max = 3000) {
+  lastSeen = { url: s.url, text: s.text, challenge: s.challenge };
   console.log(JSON.stringify({ url: s.url, challenge: s.challenge, text: s.text.slice(0, max) }));
   return s.challenge ? HUMAN : 0;
 }
@@ -229,13 +253,17 @@ export async function main(argv: string[]): Promise<number> {
     for (const i of collect()) console.log(JSON.stringify(i));
     return 0;
   }
+  if (cmd === "run" && id) {
+    return runPlan(id, assertTask(id));
+  }
+  if (cmd === "relaunch" && (id === "normal" || id === "bidi")) return relaunch(id);
   if (cmd === "mobile" && id) {
     assertTask(id);
     return mobile(id, Number(rest[0] ?? 600));
   }
   const ops = ["open", "goto", "read", "click", "fill", "shot", "handoff", "close"];
   if (!cmd || !ops.includes(cmd) || !id) {
-    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | mobile ID [TIMEOUT_SEC] | close ID");
+    console.error("usage: browserctl.ts collect | {open|goto} ID URL | read ID | click ID TEXT | fill ID SELECTOR VALUE | shot ID PATH | handoff ID | mobile ID [TIMEOUT_SEC] | close ID | run ID | relaunch normal|bidi");
     return 2;
   }
   assertTask(id);
@@ -373,6 +401,103 @@ async function mobile(id: string, timeoutSec: number): Promise<number> {
   tasksCli(["dispatch", id, "--reason", `GitHub Mobile の承認が${r.expired ? "期限切れになった" : "期限内に無かった"}。Firefox で本人確認を通して (${r.last.url})`, "--option", `${APPROVED}（推奨）`, "--option", "中止"]);
   console.log(JSON.stringify({ url: r.last.url, challenge: r.last.challenge, mobile: true, approved: false, expired: !!r.expired }));
   return HUMAN;
+}
+
+// --- run: execute the structured hand-off --------------------------------------------
+const issueOf = (id: string) => {
+  const m = /^browser:([^/]+\/[^#]+)#(\d+)$/.exec(id);
+  if (!m) throw new Error(`not an issue task: ${id}`);
+  return { repo: m[1]!, number: m[2]! };
+};
+function gh(args: string[], run = exec) {
+  const r = run(["gh", ...args], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${r.stderr.trim()}`);
+  return r.stdout;
+}
+const stepArgs = (s: Step): string[] =>
+  s.op === "read" ? ["read"] : s.op === "goto" ? ["goto", s.url] : s.op === "click" ? ["click", s.text] : s.op === "fill" ? ["fill", s.selector, s.value] : ["read"];
+
+/**
+ * Exit 0 = every step ran, the end state verified, evidence commented, label swapped to browser:done.
+ * Exit 3 = the human's turn is on the ledger (identity check, Cloudflare login, risky step); run again after it.
+ * Exit 1 = the plan is missing parts or the verification failed: commented on the issue, ball back to the requester.
+ */
+async function runPlan(id: string, row: TaskRow): Promise<number> {
+  const { repo, number } = issueOf(id);
+  const body = JSON.parse(gh(["api", `repos/${repo}/issues/${number}`])).body ?? "";
+  const { plan, missing } = parsePlan(body);
+  if (!plan) {
+    gh(["issue", "comment", number, "-R", repo, "--body", `ledger はこの手順を実行できない。本文に次が足りない:\n${missing.map((m) => `- ${m}`).join("\n")}\n\n形式: HikaruEgashira/ledger docs/browser-proxy.md`]);
+    tasksCli(["record", id, "--ball", "theirs", "--note", `browser-steps が不足: ${missing.join("; ")}`]);
+    return 1;
+  }
+  const t0 = Date.now();
+  let human = 0;
+  const step = async (args: string[]): Promise<number> => {
+    let c = await main([args[0]!, id, ...args.slice(1)]);
+    if (c !== HUMAN) return c;
+    if (cloudflareLogin(lastSeen.url)) {
+      const h = Date.now();
+      await relaunch("normal");
+      human += Date.now() - h;
+      tasksCli(["dispatch", id, "--reason", cloudflareReason(lastSeen.url), "--option", "ログインした（推奨）", "--option", "中止"]);
+      return HUMAN;
+    }
+    const h = Date.now();
+    c = await main(["mobile", id]);
+    human += Date.now() - h;
+    if (c !== 0) return HUMAN;
+    return main(["read", id]);
+  };
+  const open = readTabs()[id] ? ["goto", plan.start] : ["open", plan.start];
+  let c = await step(open);
+  if (c) return c;
+  for (const s of plan.steps) {
+    // The owner's 「実行する」 on the ledger approves exactly the step that question named.
+    const said = row.answer?.choice.startsWith("実行する") && row.question?.includes(`「${(s as any).text}」`);
+    if (riskyStep(s, plan.approved) && !said) {
+      tasksCli(["dispatch", id, "--reason", `不可逆・費用の発生する操作「${(s as any).text}」を実行してよいか (${repo}#${number})`, "--option", "実行しない（推奨）", "--option", "実行する"]);
+      return HUMAN;
+    }
+    if (s.op === "expect") {
+      if (!lastSeen.text.includes(s.text)) {
+        c = await step(["read"]);
+        if (c) return c;
+      }
+      if (!lastSeen.text.includes(s.text)) return fail(`画面に「${s.text}」が無い (${lastSeen.url})`);
+      continue;
+    }
+    c = await step(stepArgs(s));
+    if (c) return c;
+  }
+  // The form state survives a reload in Firefox: verify by the API, never by reloading the page.
+  const verify = plan.verify ? verifyPlan(plan.verify) : undefined;
+  const pageExcerpt = lastSeen.text;
+  await main(["shot", id, join(ROOT, "logs", "browser", `${id.replace(/[^\w.-]+/g, "_")}.png`)]).catch(() => 0);
+  const comment = evidenceComment({ plan, finalUrl: lastSeen.url, pageExcerpt, verify, humanSec: Math.round(human / 1000), totalSec: Math.round((Date.now() - t0) / 1000) });
+  if (verify && !verify.ok) return fail(`API の確認が通らない\n\n${comment}`);
+  gh(["issue", "comment", number, "-R", repo, "--body", comment]);
+  gh(["issue", "edit", number, "-R", repo, "--remove-label", LABEL, "--add-label", DONE_LABEL]);
+  await main(["close", id]).catch(() => 0);
+  tasksCli(["record", id, "--ball", "done", "--note", `browser:done (${Math.round((Date.now() - t0) / 1000)}s, human ${Math.round(human / 1000)}s)`]);
+  console.log(JSON.stringify({ done: true, url: lastSeen.url, verified: verify?.ok ?? null }));
+  return 0;
+
+  function fail(why: string) {
+    gh(["issue", "comment", number, "-R", repo, "--body", `ledger の代理操作が完了しなかった: ${why}`]);
+    tasksCli(["record", id, "--ball", "theirs", "--note", why.split("\n")[0]!]);
+    return 1;
+  }
+}
+
+/** Switch Firefox between a normal launch (Cloudflare login works) and BiDi (ledger drives it). Tabs come back with "restore previous session". */
+async function relaunch(mode: "normal" | "bidi"): Promise<number> {
+  exec(["osascript", "-e", 'tell application "Firefox" to quit'], { timeoutMs: 30_000 });
+  for (let i = 0; i < 30 && exec(["pgrep", "-x", "firefox"]).code === 0; i++) await Bun.sleep(1000);
+  const args = mode === "bidi" ? ["--args", "--remote-debugging-port", "9222", "--remote-allow-hosts", "localhost"] : [];
+  const r = exec(["open", "-a", "Firefox", ...args], { timeoutMs: 30_000 });
+  console.log(JSON.stringify({ relaunched: mode, code: r.code }));
+  return r.code;
 }
 
 if (import.meta.main) {
