@@ -34,7 +34,29 @@ sequenceDiagram
 ```
 
 - 受け渡しの単位は GitHub Issue と label `factory:needs-browser` である。hikaevi が close せずに label を付け、ledger が `browser:done` に付け替えて返す。Issue の close は元の担当 (hikaevi) が検証の後に行う。
-- Issue の本文には、目的、開始 URL、確かめる終了状態を書く。欠けていれば ledger はコメントで不足を伝え、相手の番に戻す。
+- Issue の本文には、手順を ```` ```browser-steps ```` の JSON ブロックで書く。欠けていれば `browserctl run` がコメントで不足を伝え、相手の番に戻す。
+
+## 手順の形式
+
+```json
+{
+  "goal": "gh-intel-monitor が push の event を購読していることを確かめる",
+  "start": "https://github.com/organizations/gh-intel/settings/apps/gh-intel-monitor/permissions",
+  "steps": [{ "op": "read" }, { "op": "expect", "text": "Subscribe to events" }],
+  "verify": { "api": "apps/gh-intel-monitor", "jq": ".events | join(\",\")", "expect": "push" },
+  "approved": []
+}
+```
+
+| 項目 | 意味 |
+| --- | --- |
+| `goal` | 目的。証跡のコメントに載る |
+| `start` | 最初に開く URL。許可した host だけ |
+| `steps` | `read`、`goto{url}`、`click{text}`、`fill{selector,value}`、`expect{text}` を順に実行する。`click` の text は可視の文字列 (`input[type=submit]` の value を含む) と完全一致させる |
+| `verify` | 終了状態を GitHub REST の GET で確かめる。`jq` の出力に `expect` が含まれれば成功とする。Firefox は再読み込みで入力の状態を復元するため、画面の再読み込みでは判定しない |
+| `approved` | 利用者が承認済みの不可逆・費用の操作の text。ここに無い削除・移管・public 化・課金などの `click` は decide に上げる |
+
+`bun app/src/browserctl.ts run <ID>` が 1 回で手順を通す。終了コードは、0 が `browser:done` まで完了、3 が人の番を台帳に載せた (答えの後に `run` をやり直す)、1 が不足または検証の失敗 (Issue にコメントし相手の番) である。
 
 ## 守る範囲
 
@@ -46,7 +68,7 @@ sequenceDiagram
 | 利用者のタブに触れない | `open` で開いたタブの browsing context id を `logs/browser-tabs.json` に記録し、それ以外のタブは読みも閉じもしない |
 | 資格情報を入力しない | URL・本文・可視の password / one-time-code 入力欄から認証画面を判定し、`click` と `fill` を拒否して終了コード 3 を返す。`handoff` がタブを前面に出し、人の番として decide に載せる |
 | 許可した host だけ | `https` の github.com、dash.cloudflare.com、*.gh-intel.com、AWS console だけを開き、それ以外の host では操作しない |
-| BiDi の session は 1 つ | `logs/browser.lock` で ledger 内の呼び出しを直列にし、他の保持者がいる間は再試行する。終了時は必ず `disconnect` する |
+| BiDi の session は 1 つ | `logs/browser.lock` で ledger 内の呼び出しを直列にし、他の保持者がいる間は再試行する。終了時は必ず `disconnect` し、SIGTERM・SIGINT・SIGHUP でも `disconnect` してから終わる (切断せずに落ちると Firefox の再起動まで繋がらない) |
 
 ## GitHub Mobile での本人確認
 
@@ -59,7 +81,15 @@ GitHub の本人確認 (sudo の Confirm access、ログインの 2 段階認証
 
 不可逆・費用の発生する手順 (削除、移管、public 化、課金) は、Issue に利用者の承認が明記されていない限り decide で人に上げる。
 
+## Cloudflare のログイン
+
+remote-debugging を開いた Firefox では Cloudflare のログイン (GitHub org の SSO の前段の Cloudflare Access を含む) が OAuth の戻りで `invalid state` になり通らない。`run` は Cloudflare のログイン画面に当たると次の順で人の番にする。
+
+1. `browserctl relaunch normal` で Firefox を通常起動に切り替える。開いているタブは閉じるが、「以前のセッションを復元」で戻せる。
+2. decide に「Cloudflare にログインして」を「ログインした / 中止」で載せる。
+3. 「ログインした」の後、agent が `browserctl relaunch bidi` で BiDi 付きに戻し、`run` をやり直す。ログインの session は再起動しても残る。
+
 ## 前提
 
-- Firefox を `--remote-debugging-port 9222` で起動しておく。Bitwarden と GitHub / gh-intel の SSO はログイン済みである。
+- Firefox を `--remote-debugging-port 9222 --remote-allow-hosts localhost` で起動しておく (`browserctl relaunch bidi`)。Bitwarden と GitHub / gh-intel の SSO はログイン済みである。
 - `config.toml` の `task_sources` を指定している場合は `browser` を加える。
