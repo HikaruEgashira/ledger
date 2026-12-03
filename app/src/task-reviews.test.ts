@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { prUrls, reviewVerdict } from "./task-reviews.ts";
+import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
-import { linkReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
+import { linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
 const PR = "https://github.com/C-FO/x/pull/105";
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
@@ -46,4 +46,30 @@ test("only my open review requests owe an intake, until linked", async () => {
   expect(owedReviews(row({ prs: [PR], reviews: [PR] }))).toEqual([]);
   expect(owedReviews(row({ prs: [PR], for: "x" }))).toEqual([]);
   expect(owedReviews(row({ prs: [PR], via: "keyword" }))).toEqual([]);
+});
+
+test("a re-request naming an already-reviewed PR goes back to the ledger instead of reporting the old verdict", () => {
+  const r = row({ ball: "done", reviews: [PR], prs: [PR], activity: "1.2", reviews_activity: "1.2" });
+  expect(owedReviews(r)).toEqual([]);
+  r.activity = "1.3";
+  r.ball = "triage";
+  expect(owedReviews(r)).toEqual([PR]);
+  expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(true);
+  expect(r).toMatchObject({ ball: "theirs", reviews_activity: "1.3", note: "再レビュー依頼をレビュー台帳へ連携" });
+  expect(owedReviews(r)).toEqual([]);
+});
+
+test("a re-request reopens a changes_requested row in the review ledger", () => {
+  const { mkdtempSync, writeFileSync } = require("node:fs");
+  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/rr-`)}/pull_requests.jsonl`;
+  const PR = "https://github.com/example-org/x/pull/105";
+  writeFileSync(ledger, "");
+  const view = () => ({ url: PR, state: "OPEN", isDraft: false, checks: [], baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), updatedAt: "2026-12-03T00:00:00Z" });
+  expect(askReviews([PR], "t1", ledger, view as any).added).toEqual([PR]);
+  const { readLedger, writeLedger } = require("./reviewctl/core.ts");
+  const rows = readLedger(ledger);
+  rows[0].status = "changes_requested";
+  writeLedger(ledger, rows);
+  askReviews([PR], "t1", ledger, view as any);
+  expect(readLedger(ledger)[0].status).toBe("queued");
 });
