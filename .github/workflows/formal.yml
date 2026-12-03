@@ -1,0 +1,25 @@
+name: formal
+on:
+  pull_request:
+    paths: [formal/**, packages/core/src/**, .github/workflows/formal.yml]
+  push:
+    branches: [main]
+    paths: [formal/**, packages/core/src/**, .github/workflows/formal.yml]
+permissions: {contents: read}
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: actions/cache@v4
+        with:
+          path: "~/.elan\nformal/.lake"
+          key: lean-${{ hashFiles('formal/lean-toolchain', 'formal/**/*.lean') }}
+          restore-keys: lean-
+      - run: |
+          [ -x ~/.elan/bin/elan ] || curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo ~/.elan/bin >> $GITHUB_PATH
+      - run: formal/check.sh
