@@ -48,18 +48,19 @@ Dispatch only questions you cannot recommend an answer to, or the exceptions abo
 
 The command refuses a dispatch that neither marks one option `（推奨）` nor says why none can be recommended. A marked option that is reversible and does not speak for the user is not a question: carry it out instead.
 
-`app/src/decide-dm.ts` posts the question to the user's DM and reads the reply; do not DM yourself.
+`app/src/decide-gh.ts` puts the question on GitHub (a bot Issue in `notify_repo`, the user assigned, plus the user assigned on the target Issue/PR) and reads the answer from that Issue's comments; do not notify the user yourself.
 
 ## Carrying out an answer
 
 An answer to your earlier question (the task's `answer`, or `bun app/src/authored-prs.ts decision <URL>` for the current head) is the instruction for this run: carry out its `choice` (it may be free text instead of one of your options) and do not dispatch the same question again. When the answer is to wait (for an approval, a reviewer, a base fix, red CI), the waiting is the carried-out answer: for own PRs run `park <ref> --note "<answer>"` (when CI red is accepted: `suppress-ci`, then `check`, and park only if still `still-mine`), never dispatch again asking how to stop the queue. Dispatch a new question only when the answer cannot be carried out and you cannot recommend a way around the blocker. `Retry` means retry with a fresh look; dispatch again only for a new question.
 
-## Report back to the decide thread
+## Report back to the decide Issue
 
-When this run carried out a human decision, reply where it was asked with one line in Japanese: what you did or why nothing was needed, followed by every related link (the comments, PRs, Jira issues, Slack messages/threads, pages you touched or relied on) as short labels in Slack link syntax `<url|label>` (Jira key, `repo#number`, `#channel スレッド`, `Confluence: <title>`), never bare full URLs.
+When this run carried out a human decision, comment on the Issue where it was asked with one line in Japanese: what you did or why nothing was needed, followed by every related link (the comments, PRs, Jira issues, pages you touched or relied on) as short Markdown links (`[repo#number](url)`, Jira key).
 
 ```sh
-bun app/src/decide-dm.ts thread <ref>   # prints: channel<TAB>ts<TAB>choice
+bun app/src/decide-gh.ts thread <ref>   # prints: repo<TAB>issue<TAB>choice
+gh issue comment <issue> -R <repo> --body "<line>"
 ```
 
-Reply in that thread with `slack_send_message` (`thread_ts` = ts). No thread printed: skip.
+No Issue printed: skip.

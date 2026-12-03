@@ -138,7 +138,7 @@ execution already passed. Do not repeat review history merely to show work.
 
 ## DM通知
 
-ユーザー本人へのSlack DMは判断（decide）専用で、`app/src/decide-dm.ts` が送る。このスキルからは承認・変更依頼・保留・完了などの結果をDMしない。
+ユーザー本人への通知は判断（decide）専用で、`app/src/decide-gh.ts` が GitHub の通知 Issue として出す。このスキルからは承認・変更依頼・保留・完了などの結果を通知しない。
 
 ## Author-facing review messages
 
