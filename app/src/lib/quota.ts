@@ -1,13 +1,23 @@
 // Claude subscription quota: check /api/oauth/usage before starting workers, so a worker never starts on an account that cannot run it.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { exec } from "./util.ts";
 
 /** Utilization (percent) at which an account is skipped. */
 export const QUOTA_THRESHOLD = 95;
 export const QUOTA_TTL_MS = 5 * 60_000;
 
-/** `name` labels the account; `token_file` holds its OAuth token. Without one, the local Claude Code login (macOS keychain) is used. */
-export type Account = { name: string; token_file?: string };
+/**
+ * `name` labels the account; `token_file` holds its OAuth token; `config_dir` runs workers with CLAUDE_CONFIG_DIR set to it (its own login).
+ * Without either, the local Claude Code login (macOS keychain) is used.
+ */
+export type Account = { name: string; token_file?: string; config_dir?: string };
+
+export const expandHome = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
+/** Keychain item Claude Code keeps a CLAUDE_CONFIG_DIR login under. */
+export const keychainService = (configDir?: string) =>
+  configDir ? `Claude Code-credentials-${createHash("sha256").update(expandHome(configDir)).digest("hex").slice(0, 8)}` : "Claude Code-credentials";
 type Window = { utilization?: number | null; resets_at?: string | null } | null | undefined;
 export type Usage = Record<string, Window>;
 export type Verdict = { ok: boolean; reason?: string; until?: number };
@@ -28,7 +38,7 @@ export function judge(usage: Usage, threshold = QUOTA_THRESHOLD): Verdict {
 function token(account: Account): string | null {
   try {
     if (account.token_file) return readFileSync(account.token_file, "utf8").trim() || null;
-    const r = exec(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeoutMs: 10_000 });
+    const r = exec(["security", "find-generic-password", "-s", keychainService(account.config_dir), "-w"], { timeoutMs: 10_000 });
     return r.code === 0 ? (JSON.parse(r.stdout).claudeAiOauth?.accessToken ?? null) : null;
   } catch {
     return null;
@@ -61,7 +71,7 @@ export function pickAccount(accounts: Account[], now = Date.now(), fetch = fetch
   const reasons: string[] = [];
   let until = Infinity;
   for (const a of accounts) {
-    const key = a.token_file ?? `keychain:${a.name}`;
+    const key = a.token_file ?? `keychain:${a.config_dir ?? a.name}`;
     let c = cache.get(key);
     if (!c || now - c.at > QUOTA_TTL_MS) cache.set(key, (c = { at: now, usage: fetch(a) }));
     const v = c.usage ? judge(c.usage) : { ok: true };

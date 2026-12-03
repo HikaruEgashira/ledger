@@ -275,14 +275,18 @@ describe("usage limit", () => {
     expect(rateLimitUntil(JSON.stringify({ type: "result", api_error_status: 500 }), 0)).toBeNull();
     expect(rateLimitUntil("", 0)).toBeNull();
   });
-  it("retries a rate-limited run at the reset without spending budget", () => {
+  it("retries a rate-limited run right away on the next account without spending budget", () => {
     const r = plan({}, [T(1)], 0, dead);
     const job = r.queue[T(1).url];
     Object.assign(job, { pid: 9, exit_code: 1, rate_limited_until: new Date(5000).toISOString() });
     const s = plan(r.queue, [T(1)], 1, dead);
-    expect(s.start).toEqual([]);
-    expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0, next_at: new Date(5000).toISOString() });
-    expect(plan(s.queue, [T(1)], 5000, dead).start.length).toBe(1);
+    expect(s.start.length).toBe(1);
+    expect(s.queue[T(1).url]).toMatchObject({ state: "running", attempts: 1, rate_limited_until: undefined });
+  });
+  it("counts only this session's limit", () => {
+    const mine = JSON.stringify({ type: "result", api_error_status: 429, session_id: "a", result: "rate limited" });
+    expect(rateLimitUntil(mine, 0, "b")).toBeNull();
+    expect(rateLimitUntil(mine, 0, "a")).toBe(RATE_LIMIT_FALLBACK_MS);
   });
   it("starts nothing while paused", () => {
     expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);
