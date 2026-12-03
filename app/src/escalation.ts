@@ -1,0 +1,122 @@
+#!/usr/bin/env bun
+// What may reach the human (gh-intel/hikaevi#1414): only cost over the monthly threshold, irreversible actions, policy,
+// the user's own authentication and other people's property, and only after the existing plans were searched.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const ROOT = resolve(import.meta.dir, "../..");
+export const LOG = join(ROOT, "logs", "escalation.jsonl");
+/** Security measures and other spend at or under this per month are carried out without asking (user decision, 2026-12). */
+export const COST_THRESHOLD_USD = 100;
+/** A plan search proves the check for this long; an older one is searched again. */
+export const SEARCH_TTL_MS = 2 * 3_600_000;
+/** Where the user's plans live: roadmap and plan issues (gh-intel/landing-zone#203 and the like). */
+export const PLAN_OWNERS = ["gh-intel", "HikaruEgashira", "plenoai"];
+
+export const KINDS = {
+  cost: "費用",
+  irreversible: "不可逆",
+  policy: "方針",
+  auth: "本人の認証",
+  others: "他人の持ち物",
+} as const;
+export type Kind = keyof typeof KINDS;
+
+export type Event =
+  | { event: "search"; id: string; at: string; query: string; hits: { url: string; title: string; state: string }[] }
+  | { event: "resolved"; id: string; at: string; ref: string; by: string }
+  | { event: "dispatched"; id: string; at: string; ref: string; kind: Kind }
+  | { event: "refused"; at: string; ref: string; why: string };
+
+export function readLog(path = LOG): Event[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+export function log(e: Event, path = LOG): void {
+  mkdirSync(dirname(path), { recursive: true });
+  appendFileSync(path, JSON.stringify(e) + "\n");
+}
+
+export interface Gate {
+  kind?: string;
+  monthlyUsd?: string;
+  planSearch?: string;
+}
+/**
+ * Refuses a dispatch outside the escalation scope. Returns the question prefixed with its kind, as the DM shows it.
+ * Outside the scope means: carry it out with the recommended option and name the reason in the note.
+ */
+export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
+  const refuse = (why: string): never => {
+    log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);
+    throw new Error(`${why} 人に上げず、推奨案で進めて note に理由を 1 行残す (gh-intel/hikaevi#1414)。`);
+  };
+  if (!g.kind || !(g.kind in KINDS)) refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。どれにも当たらない判断は人に上げない。`);
+  const kind = g.kind as Kind;
+  if (kind === "cost") {
+    const usd = Number(g.monthlyUsd);
+    if (!g.monthlyUsd || !Number.isFinite(usd)) refuse("--kind cost には --monthly-usd <見積もり> が要る。");
+    if (usd <= COST_THRESHOLD_USD) refuse(`月 ${usd} ドルは閾値 ${COST_THRESHOLD_USD} ドル以下。`);
+  }
+  const s = events.find((e) => e.event === "search" && e.id === g.planSearch) as Extract<Event, { event: "search" }> | undefined;
+  if (!s) refuse("既存の計画を確かめていない。先に `bun app/src/escalation.ts search <語>` を実行し、その id を --plan-search に渡す。");
+  if (now - Date.parse(s!.at) > SEARCH_TTL_MS) refuse("計画の検索が古い。検索し直す。");
+  log({ event: "dispatched", id: s!.id, at: new Date(now).toISOString(), ref, kind }, path);
+  const cost = kind === "cost" ? ` 月 ${Number(g.monthlyUsd)} ドル` : "";
+  return `[${KINDS[kind]}${cost}] ${reason}`;
+}
+
+function search(query: string): Event & { event: "search" } {
+  const hits = new Map<string, { url: string; title: string; state: string }>();
+  for (const owner of PLAN_OWNERS) {
+    const r = Bun.spawnSync(["gh", "search", "issues", query, "--owner", owner, "--limit", "20", "--json", "url,title,state"], { stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`gh search issues --owner ${owner}: ${r.stderr.toString().trim()}`);
+    for (const h of JSON.parse(r.stdout.toString() || "[]")) hits.set(h.url, h);
+  }
+  const e = { event: "search" as const, id: new Bun.CryptoHasher("sha1").update(query + Date.now()).digest("hex").slice(0, 10), at: new Date().toISOString(), query, hits: [...hits.values()] };
+  log(e);
+  return e;
+}
+
+const week = (iso: string) => {
+  const d = new Date(iso);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+};
+/** Per ISO week: questions that reached the human, and the share of plan checks the existing plans settled. */
+export function stats(events = readLog()): Record<string, { dispatched: number; resolved_by_plan: number; refused: number; plan_ratio: number }> {
+  const out: Record<string, { dispatched: number; resolved_by_plan: number; refused: number; plan_ratio: number }> = {};
+  for (const e of events) {
+    if (e.event === "search") continue;
+    const w = (out[week(e.at)] ??= { dispatched: 0, resolved_by_plan: 0, refused: 0, plan_ratio: 0 });
+    if (e.event === "dispatched") w.dispatched++;
+    else if (e.event === "resolved") w.resolved_by_plan++;
+    else w.refused++;
+  }
+  for (const w of Object.values(out)) w.plan_ratio = w.dispatched + w.resolved_by_plan ? w.resolved_by_plan / (w.dispatched + w.resolved_by_plan) : 0;
+  return out;
+}
+
+if (import.meta.main) {
+  const { values: v, positionals: p } = parseArgs({ allowPositionals: true, options: { by: { type: "string" } } });
+  const [cmd, ...rest] = p;
+  if (cmd === "search" && rest.length) {
+    const e = search(rest.join(" "));
+    console.log(`search\t${e.id}`);
+    for (const h of e.hits) console.log(`${h.state}\t${h.url}\t${h.title}`);
+    process.exit(0);
+  }
+  if (cmd === "resolved" && rest.length === 2 && v.by) {
+    log({ event: "resolved", id: rest[0]!, ref: rest[1]!, by: v.by, at: new Date().toISOString() });
+    console.log(`resolved\t${rest[1]}\t${v.by}`);
+    process.exit(0);
+  }
+  if (cmd === "stats") {
+    console.log(JSON.stringify(stats(), null, 1));
+    process.exit(0);
+  }
+  console.error("usage: escalation.ts {search WORDS...|resolved SEARCH_ID REF --by PLAN_URL|stats}");
+  process.exit(2);
+}

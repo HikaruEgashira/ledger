@@ -143,8 +143,9 @@ function answer(key: string, reply: string): string {
 }
 
 function sync(): number {
-  const user = localConfig().notify_slack_user;
-  if (typeof user !== "string" || !user) throw new Error("notify_slack_user is not set");
+  // Unset means the Slack account the worker is signed in as: a DM to oneself still notifies on every device.
+  const configured = localConfig().notify_slack_user;
+  const user = typeof configured === "string" && configured ? configured : "me (resolve with slack_read_user_profile)";
   const state = readState();
   const p = plan(openDecisions(), state);
   for (const k of p.stale) delete state[k];
