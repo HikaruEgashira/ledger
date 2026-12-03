@@ -119,6 +119,15 @@ The queue prompt says which one applies; the ledger's `review_request.active` is
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and leave the row as it is.
 - Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review`/`wait` hold. Any blocker other than `CI pending` or `CI failed` becomes a change request that lists each blocker and the action that clears it, including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). The queue retries a requested run that exits with the row still `queued`.
 
+## Dependency bot PRs
+
+When the queue prompt says a dependency bot (dependabot, renovate) opened the PR, nobody else will answer its blockers, so act on them instead of holding:
+
+- Check out the head branch in a worktree under `respond-workspaces/` (`gh q get <owner/repo>`, then `gh wt add`).
+- Apply every open change request and fix failing CI caused by the bump (regenerate lockfiles and exported requirements, adapt code to the new version). Stay within the dependency change; never widen the bump.
+- Commit and push to the same head branch with `GHTKN_APP=<write_app>`, reply on each change request what was done, and re-request review from its author.
+- The new head re-enters the queue; review it then. If a blocker cannot be fixed on the branch (e.g. the bump itself is unsafe), send `request-changes`/comment explaining why instead of holding silently.
+
 ## Review reporting
 
 Report one concise disposition line, followed only by what still blocks

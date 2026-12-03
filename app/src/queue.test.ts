@@ -60,6 +60,13 @@ describe("requested reviews", () => {
     const r = plan(done, [{ ...T(1), requested: true }], 1, dead);
     expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
   });
+  it("treats dependency bot PRs as editable and reopens their silent holds", () => {
+    const row = { url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, live: { author: { login: "app/dependabot" } } };
+    const t = targets([row], none)[0];
+    expect(t.editable).toBe(true);
+    const done: Queue = { [t.url]: { ...t, state: "done", attempts: 1, enqueued_at: "", exit_code: 0 } };
+    expect(plan(done, [t], 1, dead).start.map((j) => j.url)).toEqual([t.url]);
+  });
   it("keeps an unrequested clean hold done", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });
