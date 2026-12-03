@@ -355,15 +355,15 @@ export function rateLimitUntil(output: string, now: number, sessionId?: string):
 
 export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
 type RateLimits = { until?: string; at?: string; accounts?: Record<string, string> };
-/** Epoch ms until which no worker may start on `account`, or 0. A top-level `until` (older format) pauses every account. */
-export function pausedUntil(root: string, account = "default"): number {
+/** Epoch ms until which no worker may start on `account`, or 0. A top-level `until` (older format) came from the first account only. */
+export function pausedUntil(root: string, account = "default", first = true): number {
   const r = store.readJson<RateLimits>(rateLimitPath(root), {});
   const t = (s?: string) => (Number.isFinite(Date.parse(s ?? "")) ? Date.parse(s!) : 0);
-  return Math.max(t(r.until), t(r.accounts?.[account]));
+  return Math.max(first ? t(r.until) : 0, t(r.accounts?.[account]));
 }
 function pauseAccount(root: string, account: string, until: string) {
   const r = store.readJson<RateLimits>(rateLimitPath(root), {});
-  store.writeJson(rateLimitPath(root), { accounts: { ...r.accounts, [account]: until }, at: new Date().toISOString() }, 2);
+  store.writeJson(rateLimitPath(root), { ...r, accounts: { ...r.accounts, [account]: until }, at: new Date().toISOString() }, 2);
 }
 
 function readFrom(path: string, offset: number): string {
@@ -447,7 +447,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   // An account that hit its usage limit sits out until its reset; the next account in claude_accounts takes over.
   // With every account paused, settle exits but start nothing.
   const accounts: Account[] = localConfig(join(root, "config/config.toml")).claude_accounts ?? [{ name: "default" }];
-  const open = accounts.filter((a) => now >= pausedUntil(root, a.name));
+  const open = accounts.filter((a, i) => now >= pausedUntil(root, a.name, i === 0));
   let paused = open.length === 0;
   // Check quota before starting, not after a worker dies on it: skip accounts at the threshold, stop when none is left.
   const pick = paused ? null : pickAccount(open, now);
