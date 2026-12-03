@@ -1,12 +1,13 @@
 #!/bin/sh
-# Run claude (the rest of argv) with the long-lived token from `claude setup-token`, read from the macOS Keychain right
-# before launch. The value lives only in this process's environment: never in plist, config, logs or argv.
+# Run claude (the rest of argv) with the long-lived token from `claude setup-token`, decrypted from the age-encrypted
+# ~/.config/secrets/env.age (Secure Enclave key age-se.txt) right before launch. Only that one line reaches the child's
+# environment; the plaintext is never written to a file, a log or argv.
 # No token: do not fall back to the interactive login; hand the human's turn to GitHub and fail this run.
 root=$(cd "$(dirname "$0")/.." && pwd)
-service=${LEDGER_CLAUDE_KEYCHAIN_SERVICE:-ledger-claude-oauth}
-token=$(security find-generic-password -s "$service" -w 2>/dev/null)
+dir=${LEDGER_SECRETS_DIR:-$HOME/.config/secrets}
+token=$(age -d -i "$dir/age-se.txt" "$dir/env.age" 2>/dev/null | sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p' | tail -n 1)
 if [ -z "$token" ]; then
-  echo "error: claude token missing in Keychain ($service); run: claude setup-token" >&2
+  echo "error: CLAUDE_CODE_OAUTH_TOKEN missing in $dir/env.age; run: scripts/set-claude-token.sh" >&2
   bun "$root/app/src/claude-token.ts" missing >&2 || true
   exit 78
 fi
