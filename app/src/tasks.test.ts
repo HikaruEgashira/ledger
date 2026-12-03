@@ -46,7 +46,7 @@ describe("tasks", () => {
     expect(merge(mine, [I({ via: "keyword", activity: "2" })], now).rows[0]!.via).toBeUndefined(); // keyword never marks my thread
   });
   it("targets mine, due timers and answered questions", () => {
-    const base = merge([], [I()], now).rows[0]!;
+    const base = merge([], [I({ activity: "2026-11-24T00:00:00Z" })], now).rows[0]!;
     const t = Date.parse("2026-11-25T00:00:00Z");
     expect(taskTargets([base], t).length).toBe(1);
     expect(taskTargets([{ ...base, for: "alice" }], t)[0]!.scope).toBe("watched");
@@ -54,7 +54,7 @@ describe("tasks", () => {
     expect(taskTargets([{ ...base, ball: "theirs", follow_up_at: "2026-11-24T12:00:00Z" }], t).length).toBe(1);
     const asked: TaskRow = { ...base, ball: "human", question: "q" };
     expect(taskTargets([asked], t)).toEqual([]);
-    expect(pendingTasks([asked]).length).toBe(1);
+    expect(pendingTasks([asked], t).length).toBe(1);
     const answered = { ...asked, answer: { choice: "A", at: now, by: "human" as const } };
     expect(taskTargets([answered], t).length).toBe(1);
     expect(settled(answered)).toBe(false);
@@ -108,7 +108,7 @@ describe("keyword rotation", () => {
 
 describe("intake follow-up", () => {
   it("gives a request intaken as theirs a follow-up timer", () => {
-    const r = merge([], [I({ ball: "theirs" })], "2026-11-24T00:00:00.000Z").rows[0]!;
+    const r = merge([], [I({ ball: "theirs", activity: "2026-11-24T00:00:00Z" })], "2026-11-24T00:00:00.000Z").rows[0]!;
     expect(r.follow_up_at).toBe("2026-11-26T00:00:00.000Z");
     expect(taskTargets([r], Date.parse("2026-11-26T00:00:01Z")).length).toBe(1);
   });
@@ -251,5 +251,15 @@ describe("ignoreReason", () => {
     expect(ignoreReason(row({ for: "kaworu", ball: "human" }), bots, none)).toBeNull();
     expect(ignoreReason(row({ axis: "review", counterpart: "" }), bots, none)).toBeNull();
     expect(ignoreReason(row({ counterpart: "未アサイン", ball: "triage" }), bots, none)).toBeNull();
+  });
+  it("quiets waiting rows without source activity for task_stale_days", () => {
+    const now = Date.parse("2026-12-03T00:00:00Z");
+    const old = "2026-11-20T00:00:00Z", slackOld = String(Date.parse(old) / 1000);
+    expect(ignoreReason(row({ activity: old }), bots, none, 7, now)).toBe("stale");
+    expect(ignoreReason(row({ activity: slackOld, ball: "human" }), bots, none, 7, now)).toBe("stale");
+    expect(ignoreReason(row({ activity: old, ball: "human", answer: { choice: "x", at: "", by: "human" } }), bots, none, 7, now)).toBeNull();
+    expect(ignoreReason(row({ activity: old, ball: "mine" }), bots, none, 7, now)).toBeNull();
+    expect(ignoreReason(row({ activity: "2026-12-01T00:00:00Z" }), bots, none, 7, now)).toBeNull();
+    expect(ignoreReason(row({ activity: old }), bots, none, 0, now)).toBeNull();
   });
 });
