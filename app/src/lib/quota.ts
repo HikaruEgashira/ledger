@@ -9,10 +9,10 @@ export const QUOTA_THRESHOLD = 95;
 export const QUOTA_TTL_MS = 5 * 60_000;
 
 /**
- * `name` labels the account; `token_file` holds its OAuth token, or `token_keychain` names the macOS keychain item (service) holding it; `config_dir` runs workers with CLAUDE_CONFIG_DIR set to it (its own login).
+ * `name` labels the account; `token_file` holds its OAuth token; `config_dir` runs workers with CLAUDE_CONFIG_DIR set to it (its own login).
  * Without either, the local Claude Code login (macOS keychain) is used.
  */
-export type Account = { name: string; token_file?: string; token_keychain?: string; config_dir?: string };
+export type Account = { name: string; token_file?: string; config_dir?: string };
 
 export const expandHome = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
 /** Keychain item Claude Code keeps a CLAUDE_CONFIG_DIR login under. */
@@ -38,10 +38,6 @@ export function judge(usage: Usage, threshold = QUOTA_THRESHOLD): Verdict {
 function token(account: Account): string | null {
   try {
     if (account.token_file) return readFileSync(account.token_file, "utf8").trim() || null;
-    if (account.token_keychain) {
-      const r = exec(["security", "find-generic-password", "-s", account.token_keychain, "-w"], { timeoutMs: 10_000 });
-      return r.code === 0 ? r.stdout.trim() || null : null;
-    }
     const r = exec(["security", "find-generic-password", "-s", keychainService(account.config_dir), "-w"], { timeoutMs: 10_000 });
     return r.code === 0 ? (JSON.parse(r.stdout).claudeAiOauth?.accessToken ?? null) : null;
   } catch {
@@ -80,11 +76,11 @@ export function pickAccount(accounts: Account[], now = Date.now(), fetch = fetch
   const reasons: string[] = [];
   let until = Infinity;
   for (const a of accounts) {
-    const key = a.token_file ?? a.token_keychain ?? `keychain:${a.config_dir ?? a.name}`;
+    const key = a.token_file ?? `keychain:${a.config_dir ?? a.name}`;
     let c = cache.get(key);
     if (!c || now - c.at > QUOTA_TTL_MS) cache.set(key, (c = { at: now, usage: fetch(a) }));
     const v = c.usage ? judge(c.usage) : { ok: true };
-    if (v.ok) return { account: a, token: a.token_file || a.token_keychain ? (token(a) ?? undefined) : undefined };
+    if (v.ok) return { account: a, token: a.token_file ? (token(a) ?? undefined) : undefined };
     reasons.push(`${a.name}: ${v.reason}`);
     until = Math.min(until, v.until ?? now + QUOTA_TTL_MS);
   }
