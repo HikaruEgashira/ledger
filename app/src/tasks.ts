@@ -664,6 +664,22 @@ export function taskCards(all: TaskRow[]) {
     return n ? { ...c, action: [c.action, `+${n} linked`].filter(Boolean).join(" · ") } : c;
   });
 }
+/** One request, one card: a task tied to a PR that has its own card shows on that PR card, not as a second one. */
+export function foldTaskCards<P extends { url: string; action: string | null }, T extends { id: string }>(prCards: P[], tasks: T[], rows: TaskRow[]): T[] {
+  const byUrl = new Map(prCards.map((c) => [c.url, c]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const gs = groups(inScope(rows));
+  return tasks.filter((t) => {
+    const ids = [t.id, ...(gs.get(t.id)?.members ?? [])];
+    const urls = ids.flatMap((id) => [...(byId.get(id)?.reviews ?? []), ...(byId.get(id)?.links ?? [])]);
+    const pr = urls.map((u) => byUrl.get(u)).find(Boolean);
+    if (!pr) return true;
+    const r = byId.get(t.id)!;
+    const note = `${r.source}: ${r.counterpart}`;
+    if (!pr.action?.includes(note)) pr.action = [pr.action, note].filter(Boolean).join(" · ");
+    return false;
+  });
+}
 export function taskCard(r: TaskRow) {
   const review = r.axis === "review";
   const status =
