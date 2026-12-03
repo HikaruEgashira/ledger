@@ -40,7 +40,9 @@ const expand = (p: string, cwd: string) => resolve(cwd, p.replace(/^~(?=\/|$)/, 
 export function gitWrites(command: string, cwd: string): { dir: string; sub: string }[] {
   const out: { dir: string; sub: string }[] = [];
   let here = cwd;
-  for (const part of command.split(/&&|\|\||;|\||\n/)) {
+  // A heredoc body is data (a script, a commit message), not commands run here.
+  const body = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "");
+  for (const part of body.split(/&&|\|\||;|\||\n/)) {
     const w = words(part.trim());
     while (w.length && /^[A-Z_][A-Z0-9_]*=/.test(w[0])) w.shift();
     if (w[0] === "cd" && w[1]) {
