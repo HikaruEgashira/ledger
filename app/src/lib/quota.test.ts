@@ -26,9 +26,14 @@ describe("quota", () => {
   it("treats unreadable usage as usable and caches reads", () => {
     let calls = 0;
     const fetch = () => (calls++, null);
-    expect(pickAccount([{ name: "a" }], 0, fetch).account?.name).toBe("a");
-    pickAccount([{ name: "a" }], 1, fetch);
+    expect(pickAccount([{ name: "a" }, { name: "b" }], 0, fetch).account?.name).toBe("a");
+    pickAccount([{ name: "a" }, { name: "b" }], 1, fetch);
     expect(calls).toBe(1);
+  });
+  it("skips the usage check without a fallback account", () => {
+    let calls = 0;
+    expect(pickAccount([{ name: "a" }], 0, () => (calls++, U(99))).account?.name).toBe("a");
+    expect(calls).toBe(0);
   });
   it("reads a config_dir login from its own keychain item", () => {
     expect(keychainService()).toBe("Claude Code-credentials");
