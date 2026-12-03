@@ -13,6 +13,7 @@ export const MAX_AGE_MS = 15 * 60_000;
 export const AGE_REFRESHES_PER_TICK = 40;
 /** Aliases per probe request; GitHub caps node count per query, and one request per tick is the goal. */
 const CHUNK = 50;
+const MIN_SPLIT = 6;
 
 export type Entry = { fp: string | null; at: number; live: Obj };
 export type Cache = Record<string, Entry>;
@@ -56,15 +57,22 @@ export function parseProbe(urls: string[], payload: unknown): Record<string, str
 
 export function ghProbe(urls: string[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (let i = 0; i < urls.length; i += CHUNK) {
-    const chunk = urls.slice(i, i + CHUNK);
+  // GitHub answers an expensive probe with 502 HTML; halving the chunk keeps those rows off the full-view path.
+  const run = (chunk: string[]): void => {
     const r = runGh(["api", "graphql", "-f", `query=${probeQuery(chunk)}`], { timeoutSec: 30 });
     // Partial errors (one PR deleted) still return data for the rest; gh exits non-zero but prints the JSON.
-    if (r === "timeout") continue;
-    try {
-      Object.assign(out, parseProbe(chunk, JSON.parse(r.stdout)));
-    } catch {}
-  }
+    let got: Record<string, string> | null = null;
+    if (r !== "timeout")
+      try {
+        got = parseProbe(chunk, JSON.parse(r.stdout));
+      } catch {}
+    if (got) Object.assign(out, got);
+    else if (chunk.length >= 2 * MIN_SPLIT) {
+      run(chunk.slice(0, chunk.length >> 1));
+      run(chunk.slice(chunk.length >> 1));
+    }
+  };
+  for (let i = 0; i < urls.length; i += CHUNK) run(urls.slice(i, i + CHUNK));
   return out;
 }
 
