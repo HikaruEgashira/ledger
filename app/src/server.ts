@@ -14,7 +14,7 @@ import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
 import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
 import { notice } from "./decide-gh.ts";
-import { judge, keychainAttrs, report } from "./claude-token.ts";
+import { decrypt, inspect, judge, report } from "./claude-token.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
@@ -179,11 +179,11 @@ async function queueLoop() {
 let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
 let tokenCheckedAt = 0;
 function authCheck() {
-  // Token missing or near its one-year expiry: hourly, from Keychain attributes only (never the secret).
+  // Token missing or near its one-year expiry: hourly, from env.age (only presence and issue date are kept).
   if (Date.now() - tokenCheckedAt >= 3_600_000) {
     tokenCheckedAt = Date.now();
     try {
-      report(judge(keychainAttrs()));
+      report(judge(inspect(decrypt())));
     } catch (e) {
       console.error(`error: claude token check: ${(e as Error).message}`);
     }

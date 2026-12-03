@@ -1,20 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import { judge, message, storedAt } from "./claude-token.ts";
+import { inspect, judge, message } from "./claude-token.ts";
 import { authed } from "./lib/worker.ts";
 
-const attrs = (d: string) => `keychain: "x"\nattributes:\n    "mdat"<timedate>=0x3230  "${d}\\000"\n`;
-
 describe("claude-token", () => {
-  it("reads when the token was stored and warns a month before a year", () => {
-    expect(storedAt(attrs("20261203122312Z"))).toBe(Date.UTC(2026, 11, 3, 12, 23, 12));
-    expect(judge(null).status).toBe("missing");
-    expect(judge(attrs("20261203000000Z"), Date.UTC(2027, 0, 1)).status).toBe("ok");
-    expect(judge(attrs("20261203000000Z"), Date.UTC(2027, 10, 10)).status).toBe("expiring");
+  it("sees the token line and its issue date in env.age, and warns a month before a year", () => {
+    expect(inspect(null)).toEqual({ present: false });
+    expect(inspect("FOO=1\n").present).toBe(false);
+    const t = inspect("FOO=1\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\nCLAUDE_CODE_OAUTH_TOKEN_ISSUED_AT=2026-12-03\n");
+    expect(t).toEqual({ present: true, issued: Date.UTC(2026, 11, 3) });
+    expect(judge({ present: false }).status).toBe("missing");
+    expect(judge(t, Date.UTC(2027, 0, 1)).status).toBe("ok");
+    expect(judge(t, Date.UTC(2027, 10, 10)).status).toBe("expiring");
   });
-  it("tells the human the two commands", () => {
-    const b = message({ status: "missing" }).body;
-    expect(b).toContain("claude setup-token");
-    expect(b).toContain('security add-generic-password -U -s ledger-claude-oauth -a "$USER" -w');
+  it("tells the human the one command", () => {
+    expect(message({ status: "missing" }).body).toContain("scripts/set-claude-token.sh");
   });
   it("wraps every claude launch once", () => {
     const w = authed(["claude", "-p", "x"], "/r");
