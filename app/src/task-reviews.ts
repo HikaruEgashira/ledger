@@ -19,6 +19,9 @@ export function prUrls(values: unknown): string[] {
 /** Statuses where the ledger still owes the review; anything else is a verdict to hand back. */
 const OPEN = new Set(["queued", "approval_pending_verification"]);
 
+/** Verdicts a re-request reopens; merged and closed rows stay as they are. */
+const REREVIEW = new Set(["changes_requested", "human_required"]);
+
 /** Put the PRs a task asks me to review into the review ledger as requested reviews. */
 export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER, view: (url: string) => Obj = ghView): { added: string[]; asked: string[]; failed: string[] } {
   const listed = withLedgerLock(ledger, () => new Set(readLedger(ledger).map((r) => r.url as string)));
@@ -50,6 +53,8 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
         rows.push(row);
         added.push(url);
       }
+      // A re-request after a verdict: the head may be unchanged (threads resolved, replies), so review it again.
+      if (REREVIEW.has(row.status)) row.status = "queued";
       row.ask = { task, at };
       asked.push(url);
     }

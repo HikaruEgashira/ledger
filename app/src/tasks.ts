@@ -61,6 +61,8 @@ export interface TaskRow {
   prs?: string[];
   /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
   reviews?: string[];
+  /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
+  reviews_activity?: string;
   intake_at: string;
   synced_at: string;
 }
@@ -439,24 +441,27 @@ export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[]
     if (r.ball !== "theirs" || !r.reviews?.length) continue;
     const verdict = reviewVerdict(r.reviews, ledgerRows);
     if (!verdict) continue;
-    Object.assign(r, { ball: "mine", follow_up_at: undefined, note: `レビュー台帳で完了: ${verdict}`, synced_at: now });
+    Object.assign(r, { ball: "mine", follow_up_at: undefined, note: `レビュー台帳で完了: ${verdict}`, reviews_activity: r.activity, synced_at: now });
     out.push(r.id);
   }
   return out;
 }
 /** Requests naming PRs: the PRs enter the review ledger and the task waits on them (linked, so they group). */
+/** New activity naming PRs the ledger already has ("もうしましたよー") asks for a fresh review, not the old verdict. */
+export const reasked = (r: TaskRow): boolean => !!r.reviews?.length && r.reviews_activity !== undefined && r.activity !== r.reviews_activity && (r.prs ?? []).some((u) => r.reviews!.includes(u));
 export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
   const fresh = prs.filter((u) => !(r.reviews ?? []).includes(u));
-  if (!fresh.length) return false;
+  const again = reasked(r) && prs.some((u) => (r.reviews ?? []).includes(u));
+  if (!fresh.length && !again) return false;
   Object.assign(r, {
-    axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])],
-    follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: "レビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
+    axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])], reviews_activity: r.activity,
+    follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: fresh.length ? "レビュー台帳へ連携" : "再レビュー依頼をレビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
   });
   return true;
 }
-/** Requests whose PRs are not in the review ledger yet: run here (launchd env with gh), retried every sync until they land. */
+/** Requests whose PRs the review ledger does not owe a review for yet (new, or re-requested): run here (launchd env with gh), retried every sync until they land. */
 export const owedReviews = (r: TaskRow): string[] =>
-  r.axis === "review" && !r.for && !r.via && r.ball !== "done" ? (r.prs ?? []).filter((u) => !(r.reviews ?? []).includes(u)) : [];
+  r.axis === "review" && !r.for && !r.via && (r.ball !== "done" || reasked(r)) ? (r.prs ?? []).filter((u) => !(r.reviews ?? []).includes(u) || reasked(r)) : [];
 function intakeFromTasks(path: string): void {
   for (const r of readTasks(path)) {
     const owed = owedReviews(r);
