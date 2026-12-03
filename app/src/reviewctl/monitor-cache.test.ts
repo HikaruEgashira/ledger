@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cachedViewer, MAX_AGE_MS, parseProbe, probeQuery, readCache, writeCache, type Cache } from "./monitor-cache.ts";
+import { AGE_REFRESHES_PER_TICK, cachedViewer, MAX_AGE_MS, parseProbe, probeQuery, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 
 process.env.REVIEW_ORG ??= "example-org";
 const A = "https://github.com/example-org/a/pull/1";
@@ -51,6 +51,16 @@ describe("cachedViewer", () => {
     const h = harness({ [A]: { fp: "x", at: T - MAX_AGE_MS, live: {} } }, { [A]: "x" });
     h.viewer(A);
     expect(h.views).toEqual([A]);
+  });
+
+  it("caps age refreshes per tick, oldest first, so a long tick does not expire every row at once", () => {
+    const urls = Array.from({ length: AGE_REFRESHES_PER_TICK + 2 }, (_, i) => `https://github.com/example-org/c/pull/${100 + i}`);
+    // urls[0] is the freshest of the aged rows, so it and urls[1] wait for a later tick.
+    const prior: Cache = Object.fromEntries(urls.map((u, i) => [u, { fp: "x", at: T - MAX_AGE_MS - i, live: {} }]));
+    const views: string[] = [];
+    const v = cachedViewer(prior, {}, urls, (u) => (views.push(u), {}), () => Object.fromEntries(urls.map((u) => [u, "x"])), T);
+    for (const u of urls) v(u);
+    expect(views).toEqual(urls.slice(2));
   });
 
   it("probes once per tick, only cached candidates", () => {

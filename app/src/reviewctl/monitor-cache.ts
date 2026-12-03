@@ -9,6 +9,8 @@ import { parsePrUrl, runGh } from "./core.ts";
 
 /** A cached view is refetched after this long even when its fingerprint holds (safety net for fields it misses). */
 export const MAX_AGE_MS = 15 * 60_000;
+/** Age refreshes per tick, oldest first; unbounded refreshes made a tick outlast MAX_AGE and re-view every row each tick. */
+export const AGE_REFRESHES_PER_TICK = 40;
 /** Aliases per probe request; GitHub caps node count per query, and one request per tick is the goal. */
 const CHUNK = 50;
 
@@ -87,6 +89,7 @@ export function writeCache(path: string, cache: Cache): void {
  * once, on the first call, for the cached URLs among `candidates`. */
 export function cachedViewer(prior: Cache, next: Cache, candidates: string[], view: Viewer, probe: Probe = ghProbe, now = Date.now()): Viewer {
   let fps: Record<string, string> | null = null;
+  let refresh = new Set<string>();
   return (url) => {
     if (fps === null) {
       const known = candidates.filter((u) => prior[u]);
@@ -95,10 +98,13 @@ export function cachedViewer(prior: Cache, next: Cache, candidates: string[], vi
       } catch {
         fps = {};
       }
+      const f = fps;
+      const aged = known.filter((u) => f[u] != null && prior[u].fp === f[u] && now - prior[u].at >= MAX_AGE_MS);
+      refresh = new Set(aged.sort((a, b) => prior[a].at - prior[b].at).slice(0, AGE_REFRESHES_PER_TICK));
     }
     const fp = fps[url] ?? null;
     const hit = prior[url];
-    if (hit && fp !== null && hit.fp === fp && now - hit.at < MAX_AGE_MS) {
+    if (hit && fp !== null && hit.fp === fp && !refresh.has(url)) {
       next[url] = hit;
       return structuredClone(hit.live);
     }
