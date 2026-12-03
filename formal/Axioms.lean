@@ -24,3 +24,10 @@ import Formal
 #print axioms Formal.Pr.invalidation_keeps_post_merge
 #print axioms Formal.Pr.release_completes
 #print axioms Formal.Pr.release_not_early
+#print axioms Formal.Ladder.recur_monotone
+#print axioms Formal.Ladder.step_bounded
+#print axioms Formal.Ladder.human_not_dispatched
+#print axioms Formal.Ladder.human_absorbs_recur
+#print axioms Formal.Ladder.run_recurs
+#print axioms Formal.Ladder.chain_terminates
+#print axioms Formal.Ladder.reset_only_after_done

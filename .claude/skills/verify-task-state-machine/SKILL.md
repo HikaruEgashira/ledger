@@ -22,6 +22,7 @@ Covered code (sync commit below):
 | hikaevi `scripts/intake.py` `charged`, backlog after `MAX_RETIREMENTS`, request-info | `Issue.lean` `fail`, `triageAsk`, `ownerInfo` |
 | hikaevi `src/invoke.mjs` `AGENT_KINDS`, `providerHold`, `repositoryHolds` | `Issue.lean` `dispatch` guard (S2) |
 | hikaevi `src/reconcile.mjs` `REFUSAL_PROBE_MS`, `refusalState`, `markRefusal`, `triageHold` | `Issue.lean` `refuse`, `holdExpire`; fairness F1 |
+| hikaevi model routing recurrence ladder (`RECURRENCE_LADDER`, in progress) | `formal/Formal/Ladder.lean` |
 | hikaevi `scripts/review_worker.py` `DECISIONS`, `RELEASE_WAITING`, `RELEASE_TIMEOUT`, `release_action` | `Pr.lean` |
 
 A change also counts when it adds a new path that writes these labels or fields (a new event), even in another file.

@@ -32,6 +32,11 @@ ledger と hikaevi (gh-intel/hikaevi) のタスク状態機械を Lean 4 で証�
 | L2 | F0 ∧ F1 の下で、いずれ終端に留まり続ける | `Formal.Issue.eventually_always_terminal` | — |
 | L3 | F0 ∧ F1 の下で、誰も close しなければ done に到達し留まる | `Formal.Issue.reaches_done_unless_closed` | — |
 | L4 | 新しい Issue (`init`) は L1–L3 の前提を満たす | `Formal.Issue.fresh_issue_reaches_done` | — |
+| R1 | 同じ fingerprint の再発は、chain の中でラダーを真に上がるだけで下がらない | `Formal.Ladder.recur_monotone` | hikaevi の model routing (実装中) |
+| R2 | ラダー上の段から、どの遷移でもラダーの外に出ない | `Formal.Ladder.step_bounded` | 同上 |
+| R3 | 最下段から始めた chain は、直らない再発 `len` 回で人へのエスカレーションに着く。chain は done か人のどちらかで終わる | `Formal.Ladder.run_recurs`、`chain_terminates` | 同上 |
+| R4 | 最下段への reset は検証済みの done の後だけ | `Formal.Ladder.reset_only_after_done` | 同上 |
+| R5 | 人にエスカレーションした chain は dispatch されず、再発しても人のまま | `Formal.Ladder.human_not_dispatched`、`human_absorbs_recur` | 同上 (dispatch 停止、held、#decide) |
 | P1 | active と終端 (completed、closed、delivery_abandoned) の status は交わらない | `Formal.Pr.terminal_not_active` | `pr.ts` |
 | P2 | pre-merge の status はすべて active | `Formal.Pr.pre_merge_active` | `pr.ts` `PRE_MERGE` |
 | P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | hikaevi `review_worker.py` `DECISIONS` |
@@ -54,6 +59,8 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 2. golden ↔ コード: ledger では `formal/conformance/check-core.mjs` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。hikaevi では `tests/formal-conformance.test.mjs` が `src/ledger.mjs` の `issueStage` と `withStoredLabels`、`scripts/heal.py` の再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`review_worker.py` の `DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT` を同じ `model.json` (fixture) と比べ、CI ではその fixture が ledger の main のものと同じかも確かめます。
 
 ## 検証していないこと
+
+- 再発ラダー (R1–R5) は任意の有限ラダーで成り立つ定理です。`RECURRENCE_LADDER` は依頼の表 (haiku/high から mythos/high まで 9 段) で、opus/low と mythos/low の間の段は opus/medium、opus/high と置いています。hikaevi のコードにラダーの表がまだ無いため、hikaevi の conformance test は表が入るまで todo です。
 
 - 遷移そのもの (`apply`) はコードから手で写したモデルです。conformance が機械的に比べるのは段階の分類関数、定数、status の語彙だけで、`scripts/heal.py` や `scripts/intake.py` の分岐が `fail` と同じ順に判断することは読んで確かめたものです。
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。

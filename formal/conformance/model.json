@@ -12,5 +12,6 @@
   "all_statuses": ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification", "approved", "human_required", "merged_waiting_release", "release_in_progress", "post_release_monitoring", "recovering", "recovered_monitoring", "error", "completed", "closed", "delivery_abandoned"],
   "pre_merge": ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification", "approved", "human_required", "error"],
   "decisions": {"approve": "ready_to_approve", "request_changes": "changes_requested", "wait_ci": "waiting_ci", "human_required": "human_required"},
-  "release_waiting": ["merged_waiting_release", "release_in_progress"]
+  "release_waiting": ["merged_waiting_release", "release_in_progress"],
+  "recurrence_ladder": [{"model": "haiku", "effort": "high"}, {"model": "haiku", "effort": "xhigh"}, {"model": "sonnet", "effort": "high"}, {"model": "opus", "effort": "low"}, {"model": "opus", "effort": "medium"}, {"model": "opus", "effort": "high"}, {"model": "mythos", "effort": "low"}, {"model": "mythos", "effort": "medium"}, {"model": "mythos", "effort": "high"}]
 }

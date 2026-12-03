@@ -58,5 +58,7 @@ def main : IO Unit := do
     "  \"all_statuses\": " ++ arr Pr.ALL_STATUSES,
     "  \"pre_merge\": " ++ arr Pr.PRE_MERGE,
     "  \"decisions\": {" ++ ", ".intercalate pairs ++ "}",
-    "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING
+    "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
+    "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
+      "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"
   ] ++ "\n}"
