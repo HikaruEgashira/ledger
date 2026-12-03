@@ -13,7 +13,6 @@ import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
 import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
-import { notice } from "./decide-gh.ts";
 import { decrypt, inspect, judge, report } from "./claude-token.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
@@ -175,7 +174,7 @@ async function queueLoop() {
     await Bun.sleep(15_000);
   }
 }
-// Expired worker login: alert on this Mac and the dashboard at once; the GitHub notice goes out after workers recover.
+// Expired worker login: state is tracked and logged (dashboard banner stays); no notice goes out on recovery.
 let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
 let tokenCheckedAt = 0;
 function authCheck() {
@@ -195,7 +194,7 @@ function authCheck() {
         // The setup-token was rejected: the human re-issues it (GitHub notice with the steps), no interactive login.
         report({ status: "invalid" });
       },
-      dm: (r) => notice(`auth-gap:${r.from}`, "[ledger] worker の Claude ログイン切れ", `worker の Claude ログインが ${r.from} から ${r.to} まで切れていて、その間の worker は動いていなかった。確認したらこの Issue を閉じる。`),
+      dm: () => true,
     });
   } catch (e) {
     console.error(`error: auth watch: ${(e as Error).message}`);
