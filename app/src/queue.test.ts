@@ -55,6 +55,11 @@ describe("requested reviews", () => {
     expect(q[t.url].state).toBe("waiting");
     expect(q[t.url].next_at).toBeDefined();
   });
+  it("reopens an already-done hold once the PR is requested", () => {
+    const done: Queue = { [T(1).url]: { ...T(1), state: "done", attempts: 1, enqueued_at: "", exit_code: 0 } };
+    const r = plan(done, [{ ...T(1), requested: true }], 1, dead);
+    expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
+  });
   it("keeps an unrequested clean hold done", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });

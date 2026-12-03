@@ -186,6 +186,10 @@ export function plan(
         peer_ok: undefined,
       };
       succeeded ||= ok;
+    } else if (!job.kind && t.requested && job.state === "done") {
+      // A hold settled before the requested rule (or before the request arrived) is still a silent hold on a requested PR.
+      const out = job.attempts >= MAX_ATTEMPTS;
+      next[url] = { ...job, requested: true, state: out ? "exhausted" : "waiting", next_at: undefined };
     } else if (job.kind === "authored" && job.state === "done") {
       // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
       const out = job.attempts >= MAX_ATTEMPTS;
