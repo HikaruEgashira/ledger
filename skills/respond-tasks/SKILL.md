@@ -66,7 +66,7 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 ## Act, by axis
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, create or update a ticket). Reply where the request was made, as the connector says.
-- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer.
+- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Alerts
 
