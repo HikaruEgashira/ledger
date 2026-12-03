@@ -56,6 +56,13 @@ sequenceDiagram
 | `verify` | 終了状態を GitHub REST の GET で確かめる。`jq` の出力に `expect` が含まれれば成功とする。Firefox は再読み込みで入力の状態を復元するため、画面の再読み込みでは判定しない |
 | `approved` | 利用者が承認済みの不可逆・費用の操作の text。ここに無い削除・移管・public 化・課金などの `click` は decide に上げる |
 
+常駐の `reviewctl-serve` は、`config.toml` に `browser_proxy = true` があれば 2 分ごとに `bun app/src/browserctl.ts tick` を実行する。`tick` はモデルを使わず、次を行う。
+
+1. `collect` の結果を台帳に取り込む。
+2. 自分の番の行に `run` を実行する。終了コード 1 で相手の番に戻した行は、Issue の本文が変わるまで再実行しない。失敗のコメント自体が Issue の更新時刻を進めるためである (`logs/browser-runs.json`)。
+3. 人の番の答えで続ける。「認証した」「実行する」は `run` をやり直し、「ログインした」は `relaunch bidi` の後に `run` をやり直す。「中止」「実行しない」は Issue にコメントし、相手の番に戻す。
+4. label が外れた行は done にする。
+
 `bun app/src/browserctl.ts run <ID>` が 1 回で手順を通す。終了コードは、0 が `browser:done` まで完了、3 が人の番を台帳に載せた (答えの後に `run` をやり直す)、1 が不足または検証の失敗 (Issue にコメントし相手の番) である。
 
 ## 守る範囲

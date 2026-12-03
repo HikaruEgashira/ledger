@@ -138,6 +138,22 @@ async function autoDecideLoop() {
     await Bun.sleep(30_000);
   }
 }
+// Browser proxy (docs/browser-proxy.md): opt-in with browser_proxy = true. Every few minutes `browserctl tick` takes in
+// the issues labeled factory:needs-browser and runs their browser-steps, with no model in the loop. Answers on the
+// ledger (認証した, ログインした, 実行する, 中止) resume or stop the run on the next tick.
+const BROWSER = localConfig().browser_proxy === true;
+const BROWSER_EVERY_MS = 120_000;
+async function browserLoop() {
+  for (;;) {
+    try {
+      const code = await Bun.spawn([process.execPath, join(ROOT, "app/src/browserctl.ts"), "tick"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
+      if (code !== 0) console.error(`error: browser tick exited ${code}`);
+    } catch (e) {
+      console.error(`error: browser tick: ${(e as Error).message}`);
+    }
+    await Bun.sleep(BROWSER_EVERY_MS);
+  }
+}
 // Dispatch runs on its own cadence so a slow ledger sync never delays starting workers.
 // Consecutive failures mean a broken process (e.g. EBADF); exit so launchd KeepAlive restarts it.
 const MAX_TICK_FAILURES = 5;
@@ -145,7 +161,7 @@ async function queueLoop() {
   let failures = 0;
   for (;;) {
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : []);
+      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks().filter((r) => !BROWSER || r.source !== "browser")) : []);
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
       failures = 0;
     } catch (e) {
@@ -371,5 +387,6 @@ Bun.serve({
 console.error(`http://${args.host}:${args.port}/`);
 void loop();
 void queueLoop();
+if (BROWSER) void browserLoop();
 void authoredLoop();
 if (RESPOND) void autoDecideLoop();

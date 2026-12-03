@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allowedUrl, APPROVED, assertTask, authChallenge, awaitApproval, closeHumanTurn, collect, mobileCode, mobileDispatchArgs, mobileReason, pickMobile } from "./browserctl.ts";
+import { allowedUrl, APPROVED, assertTask, bodyKey, tickPlan, authChallenge, awaitApproval, closeHumanTurn, collect, mobileCode, mobileDispatchArgs, mobileReason, pickMobile } from "./browserctl.ts";
 import { readTasks, writeTasks } from "./tasks.ts";
 
 describe("browserctl", () => {
@@ -102,5 +102,29 @@ describe("the agent closes the human's turn", () => {
     closeHumanTurn(id, ledger, ((c: string[]) => (calls.push(c), { code: 0, stdout: "", stderr: "", timedOut: false })) as any);
     expect(readTasks(ledger)[0]!.answer).toMatchObject({ choice: APPROVED, by: "auto" });
     expect(calls[0]!.join(" ")).toContain(`record ${id} --ball mine`);
+  });
+});
+
+describe("tick", () => {
+  const row = (id: string, o: any = {}) => ({ id, source: "browser", ball: "mine", ...o }) as any;
+  test("runs labeled mine rows, settles unlabeled ones, skips other sources and done", () => {
+    const rows = [row("browser:o/r#1"), row("browser:o/r#2"), row("browser:o/r#3", { ball: "done" }), row("slack:x", { source: "slack" })];
+    expect(tickPlan(rows, [{ id: "browser:o/r#1", body: "b" }], {})).toEqual([
+      { id: "browser:o/r#1", act: "run" },
+      { id: "browser:o/r#2", act: "settle" },
+    ]);
+  });
+  test("a failed run waits for the body to change, not for its own comment", () => {
+    const runs = { "browser:o/r#1": { body: bodyKey("b"), code: 1, at: "" } };
+    expect(tickPlan([row("browser:o/r#1")], [{ id: "browser:o/r#1", body: "b" }], runs)).toEqual([]);
+    expect(tickPlan([row("browser:o/r#1")], [{ id: "browser:o/r#1", body: "b2" }], runs)).toEqual([{ id: "browser:o/r#1", act: "run" }]);
+  });
+  test("the human's answer resumes or stops; an open question waits", () => {
+    const ask = (choice?: string) => row("browser:o/r#1", { ball: "human", question: "q", ...(choice ? { answer: { choice, at: "", by: "human" } } : {}) });
+    const open = [{ id: "browser:o/r#1", body: "b" }];
+    expect(tickPlan([ask()], open, {})).toEqual([]);
+    expect(tickPlan([ask("認証した（推奨）")], open, {})).toEqual([{ id: "browser:o/r#1", act: "run" }]);
+    expect(tickPlan([ask("ログインした（推奨）")], open, {})).toEqual([{ id: "browser:o/r#1", act: "relaunch-run" }]);
+    expect(tickPlan([ask("実行しない（推奨）")], open, {})).toEqual([{ id: "browser:o/r#1", act: "stop" }]);
   });
 });
