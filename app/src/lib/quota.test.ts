@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { clearQuotaCache, judge, pickAccount, QUOTA_TTL_MS, type Usage } from "./quota.ts";
+import { homedir } from "node:os";
+import { clearQuotaCache, judge, keychainService, pickAccount, QUOTA_TTL_MS, type Usage } from "./quota.ts";
 
 const U = (seven: number, five: number | null = null): Usage => ({
   seven_day: { utilization: seven, resets_at: "2026-12-06T00:00:00Z" },
@@ -28,5 +29,10 @@ describe("quota", () => {
     expect(pickAccount([{ name: "a" }], 0, fetch).account?.name).toBe("a");
     pickAccount([{ name: "a" }], 1, fetch);
     expect(calls).toBe(1);
+  });
+  it("reads a config_dir login from its own keychain item", () => {
+    expect(keychainService()).toBe("Claude Code-credentials");
+    expect(keychainService("~/x")).toBe(keychainService(`${homedir()}/x`));
+    expect(keychainService("/x")).toMatch(/^Claude Code-credentials-[0-9a-f]{8}$/);
   });
 });

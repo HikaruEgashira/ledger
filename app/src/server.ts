@@ -15,6 +15,7 @@ import { readSummary } from "./session-summary.ts";
 import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
 import { chatSchema, dmSync, fetchThread, readThread, sendReply, threadsFor } from "./chat.ts";
 import { configDir, readTodos } from "./todos.ts";
+import { expandHome, type Account } from "./lib/quota.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
@@ -368,8 +369,10 @@ Bun.serve({
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
     "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/todos": (req) => {
-      const sid = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
-      return json(sid ? readTodos(configDir(localConfig(join(ROOT, "config/config.toml")).worker_command), sid) : []);
+      const job = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""];
+      const cfg = localConfig(join(ROOT, "config/config.toml"));
+      const dir = (cfg.claude_accounts ?? []).find((a: Account) => a.name === job?.account)?.config_dir;
+      return json(job?.session_id ? readTodos(dir ? expandHome(dir) : configDir(cfg.worker_command), job.session_id) : []);
     },
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
     "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
