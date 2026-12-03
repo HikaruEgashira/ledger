@@ -2,6 +2,7 @@
 // Self-improving model routing: each scope is a module whose model is promoted to haiku or demoted back only through a verifier gate.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { evolve as coreEvolve, type Learned as CoreLearned, type TierPolicy } from "@hikae/ledger-core/tiers";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 export const OUTCOMES = join(ROOT, "logs/tiers/outcomes.jsonl");
@@ -53,32 +54,29 @@ export function readLearned(path = LEARNED): Learned {
   }
 }
 
-const rate = (xs: Outcome[]) => xs.filter((x) => x.ok).length / xs.length;
+// The ladder policy is the shared core (@hikae/ledger-core, docs/core-sdk.md); ledger is the two-step ladder
+// [haiku, default] gated by outcome kind. "default" stands for worker_command (a learned `tier: null`).
+const DEFAULT = "default";
+const policy = (): TierPolicy => ({
+  ladder: [HAIKU.model, DEFAULT],
+  default: DEFAULT,
+  promote: PROMOTE,
+  demote: DEMOTE,
+  cooldown_days: COOLDOWN_MS / 86_400_000,
+  scopes: Object.fromEntries(Object.entries(SCOPE_MODEL).map(([k, t]) => [k, { model: t.model }])),
+});
 
 /** One gated step per scope: judge only outcomes since its last change, so a new tier is evaluated on its own runs. */
 export function evolve(outcomes: Outcome[], learned: Learned, now = Date.now()): { learned: Learned; changes: string[] } {
-  const next = { ...learned };
-  const changes: string[] = [];
-  const scopes = new Map<string, Outcome[]>();
-  for (const o of outcomes) if (GATED_KINDS.has(o.kind)) scopes.set(o.scope, [...(scopes.get(o.scope) ?? []), o]);
-  for (const [scope, all] of scopes) {
-    const since = learned[scope]?.at ?? "";
-    const cur = tierFor(scope, learned);
-    const onHaiku = cur?.model === HAIKU.model;
-    const runs = all.filter((o) => o.at > since && (o.model === HAIKU.model) === onHaiku);
-    if (!runs.length) continue;
-    const r = rate(runs);
-    const at = new Date(now).toISOString();
-    if (onHaiku && runs.length >= DEMOTE.min && r < DEMOTE.rate) {
-      next[scope] = { tier: null, at, reason: `demote: haiku ok ${runs.filter((x) => x.ok).length}/${runs.length}` };
-      changes.push(`${scope}: haiku -> default (${next[scope]!.reason})`);
-    } else if (!onHaiku && runs.length >= PROMOTE.min && r >= PROMOTE.rate) {
-      if (learned[scope]?.tier === null && now - Date.parse(learned[scope]!.at) < COOLDOWN_MS) continue;
-      next[scope] = { tier: HAIKU, at, reason: `promote: default ok ${runs.filter((x) => x.ok).length}/${runs.length}` };
-      changes.push(`${scope}: default -> haiku (${next[scope]!.reason})`);
-    }
-  }
-  return { learned: next, changes };
+  const unified: CoreLearned = Object.fromEntries(
+    Object.entries(learned).map(([k, v]) => [k, { model: v.tier?.model ?? DEFAULT, at: v.at, reason: v.reason }]),
+  );
+  const runs = outcomes.map((o) => ({ ...o, model: o.model === HAIKU.model ? HAIKU.model : DEFAULT }));
+  const r = coreEvolve(runs, unified, now, policy(), { gate: (o) => GATED_KINDS.has(o.kind ?? "") });
+  const next: Learned = { ...learned };
+  for (const [k, v] of Object.entries(r.learned))
+    if (v !== unified[k]) next[k] = { tier: v.model === HAIKU.model ? HAIKU : null, at: v.at, reason: v.reason };
+  return { learned: next, changes: r.changes };
 }
 
 export function readOutcomes(path = OUTCOMES): Outcome[] {
