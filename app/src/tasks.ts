@@ -178,7 +178,7 @@ export function groups(rows: TaskRow[]): Map<string, { primary: string; members:
 const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.primary === id;
 
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
-  const rows = inScope(all);
+  const rows = inScope(all, now);
   const out: TaskTarget[] = [];
   const gs = groups(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -212,8 +212,8 @@ export interface PendingTask {
   options: string[];
   held: boolean;
 }
-export function pendingTasks(all: TaskRow[]): PendingTask[] {
-  const rows = inScope(all);
+export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
+  const rows = inScope(all, now);
   const gs = groups(rows);
   return rows
     .filter((r) => isPrimary(gs, r.id) && r.ball === "human" && r.question && (!r.answer || r.answer.choice === HOLD))
@@ -328,20 +328,42 @@ const ignoredCounterparts = () => {
   const v: unknown = localConfig().task_ignore_counterparts;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
 };
+/** Source activity as epoch ms: ISO (Jira) or epoch-seconds ts (Slack); NaN when unknown. */
+export function activityMs(a: string): number {
+  const t = Date.parse(a);
+  if (!Number.isNaN(t)) return t;
+  const x = Number(a);
+  return Number.isFinite(x) ? x * 1000 : NaN;
+}
+/** Days without source activity after which a waiting row leaves the inbox, config `task_stale_days`; 0 = off. */
+const staleDays = () => {
+  const v: unknown = localConfig().task_stale_days;
+  return typeof v === "number" && v > 0 ? v : 0;
+};
 /** Why nobody needs to look at a row, by fixed rule on its fields; null = in the inbox. */
-export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCounterparts(), excluded = (id: string) => excludedScope(id)): string | null {
+export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCounterparts(), excluded = (id: string) => excludedScope(id), stale = staleDays(), now = Date.now(), latest = activityMs(r.activity)): string | null {
   if (excluded(r.id)) return "excluded_scope";
   if (counterparts.has(r.counterpart.trim())) return "ignored_counterpart";
   // A watched person's item they hold: I only ever take one over when it reaches me, never chase it for them.
   if (r.for && r.ball === "theirs") return "watched_theirs";
   // An item I filed that nobody owns is my own backlog, not a wait: follow-ups have nobody to nudge.
   if (r.axis === "respond" && r.ball === "theirs" && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
+  // Nobody moved the source for a while: a waiting row (unanswered question, wait on them) goes quiet until the next activity revives it.
+  const t = latest;
+  const waiting = r.ball === "theirs" || (r.ball === "human" && (!r.answer || r.answer.choice === HOLD));
+  if (stale && waiting && t < now - stale * 86_400_000) return "stale";
   return null;
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
-const inScope = (rows: TaskRow[]) => {
-  const cp = ignoredCounterparts();
-  return rows.filter((r) => !ignoreReason(r, cp));
+const inScope = (rows: TaskRow[], now = Date.now()) => {
+  const cp = ignoredCounterparts(), days = staleDays();
+  // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
+  const gs = groups(rows), latest = new Map<string, number>();
+  for (const r of rows) {
+    const k = gs.get(r.id)!.primary, t = r.ball === "mine" || r.ball === "triage" ? Infinity : activityMs(r.activity);
+    if (!(t <= (latest.get(k) ?? -Infinity))) latest.set(k, t);
+  }
+  return rows.filter((r) => !ignoreReason(r, cp, excludedScope, days, now, latest.get(gs.get(r.id)!.primary)));
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
@@ -468,8 +490,8 @@ if (import.meta.main) {
   }
   if (cmd === "list") {
     // The ignore reason (or "-") shows what the inbox drops and why.
-    const cp = ignoredCounterparts();
-    for (const r of readTasks(path)) console.log([r.ball, r.axis, ignoreReason(r, cp) ?? "-", r.id, r.url, r.title].join("\t"));
+    const cp = ignoredCounterparts(), days = staleDays(), now = Date.now();
+    for (const r of readTasks(path)) console.log([r.ball, r.axis, ignoreReason(r, cp, excludedScope, days, now) ?? "-", r.id, r.url, r.title].join("\t"));
     process.exit(0);
   }
   if (cmd === "show") {
