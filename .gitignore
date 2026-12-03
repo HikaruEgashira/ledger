@@ -9,6 +9,8 @@
 !/skills/
 !/docs/
 !/config/
+!/packages/
+!/.github/
 /config/*
 !/config/*.example.*
 
@@ -16,3 +18,5 @@ app/node_modules
 app/dist/
 app/.claude/
 .DS_Store
+packages/*/node_modules
+packages/*/dist/
