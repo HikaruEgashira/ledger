@@ -8,7 +8,6 @@ import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
-import { expandHome, pickAccount, type Account } from "./lib/quota.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
@@ -57,10 +56,8 @@ export interface Job {
   session_id?: string;
   /** worker.log size when this attempt started, so its exit can read only its own output. */
   log_offset?: number;
-  /** The attempt died on the account's usage limit, not on the PR: retry on another account (or after the reset) without spending budget. */
+  /** The attempt died on the account's usage limit, not on the PR: retry after the reset without spending budget. */
   rate_limited_until?: string;
-  /** claude_accounts name this attempt ran on. */
-  account?: string;
   /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
   requested?: boolean;
   /** The attempt ended on a wait (hikaevi#1411): the next start resumes this session with NUDGE instead of a new run. */
@@ -184,8 +181,7 @@ export function plan(
     if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) continue;
     if (ownWrite) job.updated = t.updated;
     if (job.state === "running" && job.exit_code !== 0 && job.rate_limited_until) {
-      // The pause is per account: tick starts it on the next account that is not paused, or nothing until the earliest reset.
-      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: undefined, rate_limited_until: undefined };
+      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: job.rate_limited_until, rate_limited_until: undefined };
       continue;
     }
     if (job.state === "running" && job.exit_code !== 0 && job.nudge_session) {
@@ -322,14 +318,12 @@ function zoned(y: number, mo: number, d: number, h: number, mi: number, tz: stri
 }
 
 /** If worker output shows the account's usage limit (429), when to try again; otherwise null. */
-export function rateLimitUntil(output: string, now: number, sessionId?: string): number | null {
+export function rateLimitUntil(output: string, now: number): number | null {
   let msg: string | null = null;
   for (const line of output.split("\n")) {
     if (!line.includes('"api_error_status":429')) continue;
     try {
       const r = JSON.parse(line);
-      // Output of concurrent workers interleaves and workers run on different accounts: only this session's limit counts.
-      if (sessionId && r.session_id && r.session_id !== sessionId) continue;
       if (r.type === "result" && r.api_error_status === 429) msg = String(r.result ?? "");
     } catch {}
   }
@@ -354,16 +348,10 @@ export function rateLimitUntil(output: string, now: number, sessionId?: string):
 }
 
 export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
-type RateLimits = { until?: string; at?: string; accounts?: Record<string, string> };
-/** Epoch ms until which no worker may start on `account`, or 0. A top-level `until` (older format) came from the first account only. */
-export function pausedUntil(root: string, account = "default", first = true): number {
-  const r = store.readJson<RateLimits>(rateLimitPath(root), {});
-  const t = (s?: string) => (Number.isFinite(Date.parse(s ?? "")) ? Date.parse(s!) : 0);
-  return Math.max(first ? t(r.until) : 0, t(r.accounts?.[account]));
-}
-function pauseAccount(root: string, account: string, until: string) {
-  const r = store.readJson<RateLimits>(rateLimitPath(root), {});
-  store.writeJson(rateLimitPath(root), { ...r, accounts: { ...r.accounts, [account]: until }, at: new Date().toISOString() }, 2);
+/** Epoch ms until which no worker may start, or 0. */
+export function pausedUntil(root: string): number {
+  const until = Date.parse(store.readJson<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
+  return Number.isFinite(until) ? until : 0;
 }
 
 function readFrom(path: string, offset: number): string {
@@ -381,13 +369,13 @@ function recordExit(root: string, url: string, pid: number | undefined, code: nu
   if (!job || job.pid !== pid) return;
   job.exit_code = code;
   if (code !== 0) {
-    const until = rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now(), job.session_id);
+    // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
+    const until = rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
-      const account = job.account ?? "default";
-      if (until > pausedUntil(root, account)) {
-        pauseAccount(root, account, job.rate_limited_until);
-        console.log(JSON.stringify({ event: "RATE_LIMITED", account, until: job.rate_limited_until, url }));
+      if (until > pausedUntil(root)) {
+        store.writeJson(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString() }, 2);
+        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url }));
       }
     }
   }
@@ -438,25 +426,14 @@ const SCRIPT = '"$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
-let lastQuotaBlock: string | null = null;
 let lastGithubBlock: string | null = null;
 const runningCount = (q: Queue) => Object.values(q).filter((j) => j.state === "running").length;
 
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
-  // An account that hit its usage limit sits out until its reset; the next account in claude_accounts takes over.
-  // With every account paused, settle exits but start nothing.
-  const accounts: Account[] = localConfig(join(root, "config/config.toml")).claude_accounts ?? [{ name: "default" }];
-  const open = accounts.filter((a, i) => now >= pausedUntil(root, a.name, i === 0));
-  let paused = open.length === 0;
-  // Check quota before starting, not after a worker dies on it: skip accounts at the threshold, stop when none is left.
-  const pick = paused ? null : pickAccount(open, now);
-  if (pick && !pick.account) {
-    paused = true;
-    const until = new Date(pick.until!).toISOString();
-    if (lastQuotaBlock !== until) console.log(JSON.stringify({ event: "QUOTA_BLOCKED", reason: pick.reason, until }));
-    lastQuotaBlock = until;
-  } else if (pick) lastQuotaBlock = null;
+  // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
+  // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
+  const paused = now < pausedUntil(root);
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
   const gh = paused ? null : githubBudget(runningCount(q), now);
   if (gh && gh.starts === 0) {
@@ -481,8 +458,6 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env = {
           ...process.env,
-          ...(pick?.token ? { CLAUDE_CODE_OAUTH_TOKEN: pick.token } : {}),
-          ...(pick?.account?.config_dir ? { CLAUDE_CONFIG_DIR: expandHome(pick.account.config_dir) } : {}),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout (gh-intel/hikaevi#1413).
           LEDGER_JOB: "1",
@@ -508,7 +483,6 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
-        job.account = pick?.account?.name;
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.
