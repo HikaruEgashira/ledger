@@ -361,22 +361,38 @@ export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCoun
   if (r.for && r.ball === "theirs") return "watched_theirs";
   // An item I filed that nobody owns is my own backlog, not a wait: follow-ups have nobody to nudge.
   if (r.axis === "respond" && r.ball === "theirs" && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
-  // Nobody moved the source for a while: a waiting row (unanswered question, wait on them) goes quiet until the next activity revives it.
+  // Nobody moved the source for a while: an unanswered question goes quiet until the next activity revives it (waits on them close via staleDone).
   const t = latest;
-  const waiting = r.ball === "theirs" || (r.ball === "human" && (!r.answer || r.answer.choice === HOLD));
+  const waiting = r.ball === "human" && (!r.answer || r.answer.choice === HOLD);
   if (stale && waiting && t < now - stale * 86_400_000) return "stale";
   return null;
 }
-// Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
-const inScope = (rows: TaskRow[], now = Date.now()) => {
-  const cp = ignoredCounterparts(), days = staleDays();
-  // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
+/** Days a wait on them may sit without source activity before it closes as done, config `task_theirs_done_days`; 0 = off. */
+const theirsDoneDays = () => {
+  const v: unknown = localConfig().task_theirs_done_days;
+  return typeof v === "number" && v > 0 ? v : 0;
+};
+/** Newest activity per group primary; owed work (mine, triage) counts as now. */
+function groupLatest(rows: TaskRow[]): (id: string) => number {
   const gs = groups(rows), latest = new Map<string, number>();
   for (const r of rows) {
     const k = gs.get(r.id)!.primary, t = r.ball === "mine" || r.ball === "triage" ? Infinity : activityMs(r.activity);
     if (!(t <= (latest.get(k) ?? -Infinity))) latest.set(k, t);
   }
-  return rows.filter((r) => !ignoreReason(r, cp, excludedScope, days, now, latest.get(gs.get(r.id)!.primary)));
+  return (id) => latest.get(gs.get(id)!.primary) ?? NaN;
+}
+/** Waits on them whose whole group has not moved for `days`: nobody is answering, so the wait closes; new activity reopens it. */
+export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
+  if (!days) return [];
+  const latest = groupLatest(rows);
+  return rows.filter((r) => r.ball === "theirs" && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+}
+// Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
+const inScope = (rows: TaskRow[], now = Date.now()) => {
+  const cp = ignoredCounterparts(), days = staleDays();
+  // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
+  const latest = groupLatest(rows);
+  return rows.filter((r) => !ignoreReason(r, cp, excludedScope, days, now, latest(r.id)));
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
@@ -479,7 +495,18 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
     code ||= r.exitCode ?? 1;
   }
   settleFromLedger(path);
+  closeStale(path);
   return code;
+}
+
+function closeStale(path: string): void {
+  const days = theirsDoneDays();
+  withLedgerLock(path, () => {
+    const rows = readTasks(path), ids = new Set(staleDone(rows, Date.now(), days));
+    if (!ids.size) return;
+    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, follow_up_at: undefined, note: `stale: ${days}日相手待ちのまま動きなし` } : r)));
+    for (const id of ids) console.log(`stale-done\t${id}`);
+  });
 }
 
 function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
