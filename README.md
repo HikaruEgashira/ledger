@@ -84,5 +84,6 @@ launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`�
 - [delivery lifecycle](skills/review-ledger-prs/references/delivery-lifecycle.md)
 - [業務ツールの同期](skills/sync-tasks/SKILL.md) と [対応](skills/respond-tasks/SKILL.md)
 - [判断の GitHub 通知](app/src/decide-gh.ts)
+- [claude の認証（setup-token）](docs/claude-token.md)
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [ブラウザの代理操作](docs/browser-proxy.md)

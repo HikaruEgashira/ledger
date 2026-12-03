@@ -14,6 +14,7 @@ import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
 import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
 import { notice } from "./decide-gh.ts";
+import { judge, keychainAttrs, report } from "./claude-token.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
@@ -176,12 +177,23 @@ async function queueLoop() {
 }
 // Expired worker login: alert on this Mac and the dashboard at once; the GitHub notice goes out after workers recover.
 let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
+let tokenCheckedAt = 0;
 function authCheck() {
+  // Token missing or near its one-year expiry: hourly, from Keychain attributes only (never the secret).
+  if (Date.now() - tokenCheckedAt >= 3_600_000) {
+    tokenCheckedAt = Date.now();
+    try {
+      report(judge(keychainAttrs()));
+    } catch (e) {
+      console.error(`error: claude token check: ${(e as Error).message}`);
+    }
+  }
   try {
     authState = authTick(ROOT, {
       alert: (s) => {
         console.error(JSON.stringify({ event: "AUTH_EXPIRED", since: s.expired_since, reason: s.reason }));
-        Bun.spawnSync(["osascript", "-e", 'display notification "worker の Claude ログインが切れています" with title "ledger"']);
+        // The setup-token was rejected: the human re-issues it (GitHub notice with the steps), no interactive login.
+        report({ status: "invalid" });
       },
       dm: (r) => notice(`auth-gap:${r.from}`, "[ledger] worker の Claude ログイン切れ", `worker の Claude ログインが ${r.from} から ${r.to} まで切れていて、その間の worker は動いていなかった。確認したらこの Issue を閉じる。`),
     });

@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
-import { oneShot } from "./lib/worker.ts";
+import { authed, oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { repoExcluder } from "./review-poller.ts";
@@ -280,7 +280,7 @@ const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
-  const command: string[] = config.worker_command;
+  const command: string[] = authed(config.worker_command, root);
   if (job.kind === "task")
     return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
