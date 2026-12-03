@@ -13,10 +13,11 @@ structure Rung where
   effort : String
   deriving DecidableEq, Repr
 
-/-- The ladder as specified (2026-12-03). The rungs between opus/low and mythos/low are opus/medium, opus/high. -/
+/-- The ladder as shipped in gh-intel/hikaevi src/modelTiers.json (2026-12-04): the one rung between opus/low and
+mythos/low is opus/high. -/
 def RECURRENCE_LADDER : List Rung :=
-  [⟨"haiku", "high"⟩, ⟨"haiku", "xhigh"⟩, ⟨"sonnet", "high"⟩, ⟨"opus", "low"⟩, ⟨"opus", "medium"⟩,
-   ⟨"opus", "high"⟩, ⟨"mythos", "low"⟩, ⟨"mythos", "medium"⟩, ⟨"mythos", "high"⟩]
+  [⟨"haiku", "high"⟩, ⟨"haiku", "xhigh"⟩, ⟨"sonnet", "high"⟩, ⟨"opus", "low"⟩, ⟨"opus", "high"⟩,
+   ⟨"mythos", "low"⟩, ⟨"mythos", "medium"⟩, ⟨"mythos", "high"⟩]
 
 /-- Where a fingerprint's chain stands: on rung `i`, escalated to a human, or done (verified). -/
 inductive Chain
@@ -109,6 +110,6 @@ theorem reset_only_after_done (len : Nat) (e : Ev) (c : Chain) (h : step len e c
   case recur.done => rfl
   all_goals simp_all [step]
 
-theorem ladder_length : RECURRENCE_LADDER.length = 9 := rfl
+theorem ladder_length : RECURRENCE_LADDER.length = 8 := rfl
 
 end Formal.Ladder
