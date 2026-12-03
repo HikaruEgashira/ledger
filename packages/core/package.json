@@ -4,21 +4,56 @@
   "description": "Pure core shared by the local ledger agent and the remote hikaevi host: model tier policy, issue stage machine, port interfaces.",
   "type": "module",
   "license": "MIT",
-  "repository": {"type": "git", "url": "git+https://github.com/HikaruEgashira/ledger.git", "directory": "packages/core"},
-  "exports": {
-    ".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"},
-    "./tiers": {"types": "./dist/tiers.d.ts", "default": "./dist/tiers.js"},
-    "./stage": {"types": "./dist/stage.d.ts", "default": "./dist/stage.js"},
-    "./ports": {"types": "./dist/ports.d.ts", "default": "./dist/ports.js"}
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HikaruEgashira/ledger.git",
+    "directory": "packages/core"
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tiers": {
+      "types": "./dist/tiers.d.ts",
+      "default": "./dist/tiers.js"
+    },
+    "./stage": {
+      "types": "./dist/stage.d.ts",
+      "default": "./dist/stage.js"
+    },
+    "./ports": {
+      "types": "./dist/ports.d.ts",
+      "default": "./dist/ports.js"
+    },
+    "./pr": {
+      "types": "./dist/pr.d.ts",
+      "default": "./dist/pr.js"
+    },
+    "./holds": {
+      "types": "./dist/holds.d.ts",
+      "default": "./dist/holds.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "sideEffects": false,
-  "engines": {"node": ">=22"},
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "rm -rf dist && tsc -p .",
     "test": "npm run build && node --test test/*.test.mjs",
     "prepublishOnly": "npm test"
   },
-  "devDependencies": {"typescript": "5.9.3"},
-  "publishConfig": {"access": "public", "provenance": true}
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }
