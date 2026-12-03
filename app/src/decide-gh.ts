@@ -230,6 +230,18 @@ export function sync(only?: string, gh?: Run): number {
   return failed ? 1 : 0;
 }
 
+/** Close a notice opened by `notice`. */
+export function dispatchClose(key: string, body: string, gh?: Run): boolean {
+  const c = cfg();
+  try {
+    dispatch(gh ?? ghRun(c.app), c.repo, c.user, "close", key, "", body);
+    return true;
+  } catch (e) {
+    console.error(`error: close ${key}: ${(e as Error).message}`);
+    return false;
+  }
+}
+
 /** A notice that is not a question (e.g. the worker login expired): one Issue, closed by the user. */
 export function notice(key: string, title: string, body: string, gh?: Run): boolean {
   const c = cfg();
