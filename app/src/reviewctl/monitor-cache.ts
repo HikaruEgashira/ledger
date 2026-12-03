@@ -12,7 +12,7 @@ export const MAX_AGE_MS = 15 * 60_000;
 /** Age refreshes per tick, oldest first; unbounded refreshes made a tick outlast MAX_AGE and re-view every row each tick. */
 export const AGE_REFRESHES_PER_TICK = 40;
 /** Aliases per probe request; GitHub caps node count per query, and one request per tick is the goal. */
-const CHUNK = 50;
+const CHUNK = 25;
 const MIN_SPLIT = 6;
 
 export type Entry = { fp: string | null; at: number; live: Obj };
