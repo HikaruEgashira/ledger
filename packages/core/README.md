@@ -1,4 +1,4 @@
-# @hikaruegashira/ledger-core
+# @hikae/ledger-core
 
 Pure core shared by the local ledger agent and the remote hikaevi host (the libghostty of ledger). No I/O, no cloud SDKs.
 

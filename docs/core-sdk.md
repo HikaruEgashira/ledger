@@ -1,4 +1,4 @@
-# Core SDK: `@hikaruegashira/ledger-core`
+# Core SDK: `@hikae/ledger-core`
 
 ledger is the core; hikaevi (gh-intel/hikaevi) is a remote host that runs the same core on AWS Lambda and gh-aw
 workflows. The relationship mirrors libghostty and the ghostty app: the core is a pure library published to npm, and each
@@ -6,7 +6,7 @@ host embeds it only through the published package, never by copying source.
 
 ## Package
 
-- Name: `@hikaruegashira/ledger-core`, source `packages/core`, ESM, TypeScript with bundled `.d.ts`, zero runtime deps.
+- Name: `@hikae/ledger-core`, source `packages/core`, ESM, TypeScript with bundled `.d.ts`, zero runtime deps.
 - Subpath exports: `./tiers`, `./stage`, `./ports` (and `.` re-exporting all).
 - Node >= 22. No `fs`, network, AWS, GitHub or LLM SDK imports: the core is a set of pure functions plus port interfaces.
 
@@ -38,7 +38,7 @@ summarizer schema, GitHub and LLM ports.
 ## Divergence inventory
 
 Rule: the core keeps the union of both sides' capabilities; neither host loses a feature. Status: **core** = merged in
-`@hikaruegashira/ledger-core` 0.1.0; **next** = designed here, lands in a later minor.
+`@hikae/ledger-core` 0.1.0; **next** = designed here, lands in a later minor.
 
 | Concept | ledger impl | hikaevi impl | Unified core design | Features merged | Status |
 | --- | --- | --- | --- | --- | --- |
