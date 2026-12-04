@@ -57,7 +57,7 @@ flowchart LR
 - **board**: 台帳の各項目を状態ごとに並べます。
 - **dashboard**: 受け取り・合意・リリース・完了の累積フローです。
 - **log**: 各プロセスのログを時間範囲・レベル・項目で絞り込みます。
-- **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo`、既定値は無く config で指定する）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。本人ログインの GitHub Mobile の番号も同じ Issue に出し、番号が変わるたびに編集します。
+- **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。本人ログインの GitHub Mobile の番号も同じ Issue に出し、番号が変わるたびに編集します。
 
 スクリーンショットはデモデータです（`bun app/src/demo.ts`）。
 

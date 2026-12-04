@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The human's turn goes out on GitHub only: one notice Issue per open question in notify_repo, answered by an Issue comment.
 // ledger holds only the user's own token and GitHub never notifies a user of their own writes, so the notice is written by
-// github-actions[bot] through notify_repo's human-turn workflow (.github/workflows/human-turn.yml in that repo).
+// github-actions[bot] through notify_repo's human-turn workflow (.github/workflows/human-turn.yml). Unset notify_repo/notify_user = off.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { AUTHORED_LEDGER, decide, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
@@ -122,12 +122,10 @@ const readAnswered = (): Answered => {
 type Run = (cmd: string[]) => Exec;
 function cfg() {
   const c = localConfig();
-  const s = (v: unknown, d: string) => (typeof v === "string" && v ? v : d);
-  const app = s(c.notify_app ?? c.authored_auto_merge_app ?? c.ghtkn_write_app, "");
-  const repo = s(c.notify_repo, ""), user = s(c.notify_user, "");
-  // No default: the notice repo and its assignee are this machine's choice (config/config.toml).
-  if (!repo || !user) throw new Error("notify_repo and notify_user must be set in config/config.toml");
-  return { repo, user, app };
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  const app = s(c.notify_app ?? c.authored_auto_merge_app ?? c.ghtkn_write_app);
+  const repo = s(c.notify_repo), user = s(c.notify_user);
+  return { repo, user, app, on: !!(repo && user) };
 }
 function ghRun(app: string): Run {
   return (cmd) => run(cmd, { timeoutMs: 120_000, env: app ? { ...process.env, GHTKN_APP: app } : process.env });
@@ -168,6 +166,7 @@ function record(o: Open, choice: string, custom: boolean): void {
 /** One pass: notify, read answers, close what is settled. `only` limits it to one ref (GitHub Mobile numbers can't wait for the next run). */
 export function sync(only?: string, gh?: Run): number {
   const c = cfg();
+  if (!c.on) return 0;
   const g = gh ?? ghRun(c.app);
   const state = readState();
   let open = openDecisions();
@@ -233,8 +232,9 @@ export function sync(only?: string, gh?: Run): number {
 
 /** Close a notice opened by `notice`. */
 export function dispatchClose(key: string, body: string, gh?: Run): boolean {
+  const c = cfg();
+  if (!c.on) return false;
   try {
-    const c = cfg();
     dispatch(gh ?? ghRun(c.app), c.repo, c.user, "close", key, "", body);
     return true;
   } catch (e) {
@@ -245,8 +245,9 @@ export function dispatchClose(key: string, body: string, gh?: Run): boolean {
 
 /** A notice that is not a question (e.g. the worker login expired): one Issue, closed by the user. */
 export function notice(key: string, title: string, body: string, gh?: Run): boolean {
+  const c = cfg();
+  if (!c.on) return false;
   try {
-    const c = cfg();
     dispatch(gh ?? ghRun(c.app), c.repo, c.user, "upsert", key, title, body);
     return true;
   } catch (e) {
