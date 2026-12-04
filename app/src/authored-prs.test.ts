@@ -244,3 +244,14 @@ test("partial sync: fresh rows replace stale ones and unread rows are kept", () 
   const out = mergePartial([row("b", "mergeable")], [row("a", "blocked"), row("b", "blocked")]);
   expect(out.map((r) => `${r.url}:${r.reason}`)).toEqual(["a:blocked", "b:mergeable"]);
 });
+
+import { checksState } from "./authored-prs.ts";
+test("checksState: approval-gated checks never fail a PR before review", () => {
+  const run = (name: string, conclusion: string) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion });
+  const rollup = (nodes: any[]) => ({ state: "FAILURE", contexts: { nodes } });
+  expect(checksState(rollup([run("test", "SUCCESS"), run("validate-pr-review", "FAILURE"), run("check-approval", "FAILURE")]))).toBe("SUCCESS");
+  expect(checksState(rollup([run("test", "FAILURE"), run("check-approval", "FAILURE")]))).toBe("FAILURE");
+  expect(checksState(rollup([{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS" }]))).toBe("PENDING");
+  expect(checksState({ state: "ERROR" })).toBe("ERROR");
+  expect(checksState(null)).toBe(null);
+});

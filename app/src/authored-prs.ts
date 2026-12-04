@@ -18,7 +18,7 @@ const PR_FIELDS = `
   autoMergeRequest { enabledAt }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 30) { nodes { state authorCanPushToRepository author { __typename login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
   search(query: $q, type: ISSUE, first: 10, after: $cursor) {
@@ -119,9 +119,29 @@ export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string>
   }
 }
 const FAILED = new Set(["FAILURE", "ERROR"]);
+// Approval-gated checks stay red until a reviewer approves, so they never count against the author before review.
+export const APPROVAL_GATED_CHECKS = new Set(["validate-pr-review", "check-approval", "validate-review", "require-approval"]);
+
+/** Rollup state recomputed without approval-gated checks; falls back to GitHub's rollup when contexts are absent. */
+export function checksState(rollup: any): string | null {
+  const nodes: any[] | undefined = rollup?.contexts?.nodes;
+  if (!rollup) return null;
+  if (!nodes) return rollup.state ?? null;
+  let failed = false;
+  let pending = false;
+  for (const c of nodes) {
+    if (!c || APPROVAL_GATED_CHECKS.has(c.name ?? c.context)) continue;
+    if (c.__typename === "CheckRun" || "conclusion" in c) {
+      if (c.status !== "COMPLETED") pending = true;
+      else if (!["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)) failed = true;
+    } else if (c.state === "PENDING" || c.state === "EXPECTED") pending = true;
+    else if (c.state !== "SUCCESS") failed = true;
+  }
+  return failed ? "FAILURE" : pending ? "PENDING" : "SUCCESS";
+}
 
 export function toRow(n: any, now: string, suppressed: Record<string, string> = {}): AuthoredRow {
-  const checks = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
+  const checks = checksState(n.commits?.nodes?.[0]?.commit?.statusCheckRollup);
   const rv = reviewers(n);
   const ignoreCi = suppressed[n.url] === n.headRefOid && FAILED.has(checks ?? "");
   const reason = classify({ ...n, checks: ignoreCi ? null : checks }, rv);
@@ -485,7 +505,7 @@ export function adminEligible(
   if (!adminAfterHours || adminAfterHours <= 0) return false;
   const state = pr.mergeStateStatus ?? pr.merge_state;
   const decision = pr.reviewDecision ?? pr.review_decision;
-  const checks = pr.checks ?? pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
+  const checks = pr.checks ?? checksState(pr.commits?.nodes?.[0]?.commit?.statusCheckRollup);
   const updated = Date.parse(pr.updatedAt ?? pr.updated_at ?? "");
   return pr.mergeable === "MERGEABLE" && state === "BLOCKED" && decision === "REVIEW_REQUIRED" && checks === "SUCCESS"
     && Number.isFinite(updated) && nowMs - updated >= adminAfterHours * 3_600_000;
