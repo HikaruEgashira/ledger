@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -103,6 +103,28 @@ describe("queue completion", () => {
     r.start[0].pid = 5;
     r.start[0].exit_code = 1;
     expect(plan(r.queue, [T(1)], 1, dead).queue[T(1).url].state).toBe("waiting");
+  });
+});
+
+describe("takenByOther", () => {
+  const me = new Set(["me"]);
+  const rv = (login: string, state: string) => ({ author: { login }, state });
+  const r = (author: string, reviews: object[], reviewDecision = "REVIEW_REQUIRED") => ({ live: { author: { login: author }, reviewDecision, latestReviews: reviews } });
+  it("skips a PR another human already reviews", () => {
+    expect(takenByOther(r("dev", [rv("peer", "COMMENTED")]), me)).toBe(true);
+    expect(takenByOther(r("dev", [rv("peer", "APPROVED")], "APPROVED"), me)).toBe(true);
+  });
+  it("ignores my own, the author's and bot reviews", () => {
+    expect(takenByOther(r("dev", [rv("Me", "APPROVED"), rv("dev", "COMMENTED"), rv("coderabbitai", "COMMENTED"), rv("x[bot]", "APPROVED")]), me)).toBe(false);
+  });
+  it("keeps PRs that still need my approval", () => {
+    expect(takenByOther(r("app/dependabot", [rv("peer", "APPROVED")], "APPROVED"), me)).toBe(false);
+    expect(takenByOther(r("dev", [rv("peer", "APPROVED")]), me)).toBe(false);
+  });
+  it("drops unrequested queued rows only", () => {
+    const row = (o: object) => ({ url: T(1).url, status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
+    expect(targets([row({})], none, me).length).toBe(0);
+    expect(targets([row({ review_request: { active: true } })], none, me).length).toBe(1);
   });
 });
 
