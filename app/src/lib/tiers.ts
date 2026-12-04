@@ -2,7 +2,7 @@
 // Self-improving model routing: each scope is a module whose model is promoted to haiku or demoted back only through a verifier gate.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { evolve as coreEvolve, type Learned as CoreLearned, type TierPolicy } from "@hikae/ledger-core/tiers";
+import { evolve as coreEvolve, type Learned as CoreLearned, type TierPolicy } from "../../../packages/core/src/tiers.ts";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 export const OUTCOMES = join(ROOT, "logs/tiers/outcomes.jsonl");

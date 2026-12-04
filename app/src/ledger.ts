@@ -1,26 +1,12 @@
+import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL, toReviewCard } from "../../packages/core/src/index.ts";
 import { readFileSync, existsSync } from "node:fs";
 import * as store from "./lib/store.ts";
 import { org } from "./lib/org.ts";
 import type { Card } from "../webui/dashboard.ts";
 
 export const SCHEMA_VERSION = 1;
-export const ACTIVE_STATUSES = new Set([
-  "queued",
-  "reviewing",
-  "waiting_ci",
-  "changes_requested",
-  "ready_to_approve",
-  "approval_pending_verification",
-  "approved",
-  "human_required",
-  "merged_waiting_release",
-  "release_in_progress",
-  "post_release_monitoring",
-  "recovering",
-  "recovered_monitoring",
-  "error",
-]);
-export const ALL_STATUSES = new Set([...ACTIVE_STATUSES, "completed", "closed", "delivery_abandoned"]);
+export const ACTIVE_STATUSES = new Set<string>(ACTIVE);
+export const ALL_STATUSES = new Set<string>(ALL);
 const PR_URL_RE =
   /^https:\/\/github\.com\/(?<owner>[^/]+)\/(?<repo>[^/]+)\/pull\/(?<number>[1-9][0-9]*)\/?$/;
 const REQUIRED = [
@@ -83,21 +69,6 @@ export function readLedger(path: string): Row[] {
 }
 
 export function toCard(row: Row): Card {
-  return {
-    url: row.url,
-    repository: row.repository,
-    pr_number: row.pr_number,
-    status: row.status,
-    priority: row.priority ?? null,
-    title: row.live?.title ?? null,
-    author: row.live?.author?.login ?? null,
-    action: row.decision?.action ?? null,
-    last_error: row.last_error ?? null,
-    updated_at: row.last_synced_at ?? null,
-    added_at: row.added_at ?? null,
-    approved_at: row.approval?.approved_at ?? null,
-    changes_requested_at: row.change_request?.submitted_at ?? null,
-    merged_at: row.delivery?.merge?.merged_at ?? null,
-    completed_at: row.delivery?.completed_at ?? null,
-  };
+  const { kind, queue, ...card } = toReviewCard(row);
+  return card;
 }
