@@ -38,3 +38,11 @@ import Formal
 #print axioms Formal.Review.bot_author_not_taken
 #print axioms Formal.Review.review_required_not_taken
 #print axioms Formal.Review.unreviewed_admitted
+#print axioms Formal.Review.requested_iff
+#print axioms Formal.Review.scopeOf_none_iff
+#print axioms Formal.Review.scopeOf_some_mem
+#print axioms Formal.Review.admitted_false_iff
+#print axioms Formal.Review.peers_reviewed_iff
+#print axioms Formal.Review.non_human_reviews_never_take
+#print axioms Formal.Review.row_requested_iff
+#print axioms Formal.Review.owed_never_settles
