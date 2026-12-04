@@ -21,3 +21,10 @@
 - Symptom: `error` with a transient `last_error` (HTTP 500, `gh pr view timed out`); live data goes stale.
 - Cause: `UNAVAILABLE_RE` in `reviewctl/core.ts` missed these, so sync never revisited them.
 - Fix: the regex covers `HTTP 50x` and verification timeouts.
+
+## Error row: evidence artifact ENOENT
+- Symptom: `error` with `cannot read evidence artifact review-artifacts/records/<repo>--<n>.<hash>.json: ENOENT`, many PRs at once.
+- Confirm: `review-artifacts/records/` is missing the frozen files the rows' `evidence_path` points to (gitignored, local only; the dir was recreated).
+- Cause: `loadArtifact` threw on a deleted frozen record, so sync never reached `evaluate` and the row stayed `error`.
+- Recovery: sync requeues them once the fix is live; rows end `queued` with `evidence_path` null.
+- Fix: `loadArtifact` returns null on ENOENT (evaluate then says `review evidence is missing`); `known-errors.ts` id `evidence-artifact-missing`.

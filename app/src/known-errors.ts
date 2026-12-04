@@ -23,6 +23,11 @@ export const KNOWN_ERRORS: KnownError[] = [
     handling: "Terminal by design: delivery tracking stopped after its budget.",
     match: (r) => /delivery monitoring gave up/i.test(err(r)),
   },
+  {
+    id: "evidence-artifact-missing",
+    handling: "Frozen evidence file was deleted; loadArtifact treats ENOENT as no evidence and sync requeues the row for review.",
+    match: (r) => /^cannot read evidence artifact .*: ENOENT\b/.test(err(r)),
+  },
 ];
 
 /** Id of the first known error matching `row`, or null. */
