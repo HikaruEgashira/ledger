@@ -110,3 +110,13 @@ describe("cache file", () => {
     expect(readCache(path)[A].fp).toBe("x");
   });
 });
+
+describe("isMergeReady", () => {
+  it("needs mergeable, clean, approved and not draft", async () => {
+    const { isMergeReady } = await import("./core.ts");
+    const ok = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED", isDraft: false };
+    expect(isMergeReady(ok)).toBe(true);
+    expect(isMergeReady({ ...ok, mergeStateStatus: "BLOCKED" })).toBe(false);
+    expect(isMergeReady({ ...ok, isDraft: true })).toBe(false);
+  });
+});

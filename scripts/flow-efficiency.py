@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Flow efficiency of completed ledger PRs: worker touch time / lead time (added_at -> delivery.completed_at).
+"""Flow efficiency of ledger PRs: worker touch time / lead time (added_at -> done).
+
+done = merge-ready (merges are the author's call, so a merge-ready PR counts as merged for us):
+the earliest of mergeable_at (recorded live), approval.verified_at (the gate only passes a
+MERGEABLE, non-draft, CI-green PR), and delivery.merge.merged_at. Rows with none of these are not done.
 
 Touch time = sum of QUEUE_STARTED -> QUEUE_DONE|QUEUE_FAILED intervals (serve log) inside the lead window.
 Rows missing any timestamp are counted as missing, never imputed.
@@ -33,27 +37,28 @@ def touch(url, lo, hi):
             start = None
     return tot
 
-rows, missing = [], {"added_at": 0, "completed_at": 0}
-seg = {k: [] for k in ("intake_to_first_run", "first_run_to_approved", "approved_to_merged", "merged_to_detected", "detected_to_completed")}
-for data, in db.execute("select data from records where file='pull_requests.jsonl' and json_extract(data,'$.status')='completed'"):
-    d = json.loads(data); dl = d.get("delivery") or {}
-    added, done = t(d.get("added_at")), t(dl.get("completed_at"))
+rows, missing, src = [], {"added_at": 0}, {}
+seg = {k: [] for k in ("intake_to_first_run", "first_run_to_done")}
+for data, in db.execute("select data from records where file='pull_requests.jsonl'"):
+    d = json.loads(data); dl = d.get("delivery") or {}; ap_ = d.get("approval") or {}
+    cands = [(t(v), k) for k, v in (("mergeable_at", d.get("mergeable_at")), ("verified_at", ap_.get("verified_at")),
+                                      ("merged_at", (dl.get("merge") or {}).get("merged_at"))) if v]
+    if not cands: continue
+    done, how = min(cands)
+    added = t(d.get("added_at"))
     if not added: missing["added_at"] += 1; continue
-    if not done: missing["completed_at"] += 1; continue
-    if not (a.since <= dl["completed_at"] < a.until): continue
+    iso = done.isoformat().replace("+00:00", "Z")
+    if not (a.since <= iso < a.until): continue
     lead = (done - added).total_seconds()
     if lead <= 0: continue
-    tc = touch(d["url"], added, done)
-    rows.append((lead, tc))
+    src[how] = src.get(how, 0) + 1
+    rows.append((lead, touch(d["url"], added, done)))
     first = next((at for at, ev in runs.get(d["url"], []) if ev == "QUEUE_STARTED" and at >= added), None)
-    ap_at = t((d.get("approval") or {}).get("approved_at")); m = dl.get("merge") or {}
-    mg, det = t(m.get("merged_at")), t(m.get("detected_at"))
-    for k, x, y in (("intake_to_first_run", added, first), ("first_run_to_approved", first, ap_at),
-                    ("approved_to_merged", ap_at, mg), ("merged_to_detected", mg, det), ("detected_to_completed", det, done)):
-        if x and y: seg[k].append(max(0, (y - x).total_seconds()))
+    if first and first <= done:
+        seg["intake_to_first_run"].append((first - added).total_seconds()); seg["first_run_to_done"].append((done - first).total_seconds())
 
 L, T = sum(r[0] for r in rows), sum(r[1] for r in rows)
-print(f"window: [{a.since or '-'}, {a.until}) n={len(rows)} missing={missing}")
+print(f"window: [{a.since or '-'}, {a.until}) n={len(rows)} missing={missing} done_source={src}")
 print(f"aggregate flow efficiency = touch/lead = {T/3600:.2f}h / {L/3600:.2f}h = {T/L*100 if L else float('nan'):.2f}%")
 if rows:
     print(f"median per-PR efficiency = {st.median(r[1]/r[0] for r in rows)*100:.2f}%  median lead = {st.median(r[0] for r in rows)/60:.1f}min  median touch = {st.median(r[1] for r in rows)/60:.1f}min")

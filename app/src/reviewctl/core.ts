@@ -1067,6 +1067,8 @@ export function applyLive(
   row.live = live;
   row.last_synced_at = timestamp(opts.now);
   row.last_error = null;
+  // Merging is the author's call; a merge-ready PR counts as merged for flow (scripts/flow-efficiency.py).
+  if (live.state === "OPEN" && isMergeReady(live) && !row.mergeable_at) row.mergeable_at = timestamp(opts.now);
   if (live.state === "MERGED") {
     if (!("delivery" in row)) row.delivery = {};
     const delivery = row.delivery;
@@ -1142,6 +1144,9 @@ export function monitorWithOutage(
   const next = { error: String(down.error), last_probe_ms: nowMs };
   return { events: outage && outageKey(outage.error) === outageKey(next.error) ? events.filter((e) => e !== down) : events, outage: next };
 }
+
+export const isMergeReady = (live: Obj): boolean =>
+  live.mergeable === "MERGEABLE" && live.mergeStateStatus === "CLEAN" && live.reviewDecision === "APPROVED" && isBlank(live.isDraft);
 
 export function syncRows(
   rows: Obj[],
