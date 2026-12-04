@@ -81,3 +81,10 @@ import Formal
 #print axioms Formal.Authored.needs_reviewer
 #print axioms Formal.Authored.draft_member_holds_stack
 #print axioms Formal.Authored.stackOf_sound
+#print axioms Formal.Action.approve_iff
+#print axioms Formal.Action.changes_not_from_ci
+#print axioms Formal.Action.wait_only_ci
+#print axioms Formal.Action.bad_evidence_reviews
+#print axioms Formal.Action.draft_never_approved
+#print axioms Formal.Action.incident_human
+#print axioms Formal.Action.human_pending_waits

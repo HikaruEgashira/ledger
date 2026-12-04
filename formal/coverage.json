@@ -1,6 +1,6 @@
 {
   "sync": {
-    "ledger": "9169df6",
+    "ledger": "7158201",
     "host": "f227816"
   },
   "ledger": [
@@ -140,7 +140,8 @@
       "code": "app/src/reviewctl/core.ts",
       "symbols": [
         "blockingChecks",
-        "reviewAgents"
+        "reviewAgents",
+        "reviewAction"
       ],
       "lean": "Formal/Gate.lean",
       "theorems": [
@@ -182,6 +183,16 @@
         "stackOf",
         "down",
         "up"
+      ]
+    },
+    {
+      "code": "packages/core/src/review-action.ts",
+      "symbols": [
+        "reviewAction"
+      ],
+      "lean": "Formal/Action.lean",
+      "theorems": [
+        "reviewAction"
       ]
     }
   ],

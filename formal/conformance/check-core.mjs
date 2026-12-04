@@ -7,7 +7,7 @@ import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUM
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
-  reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf }
+  reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf, reviewAction }
   from "../../packages/core/dist/index.js";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
@@ -170,4 +170,15 @@ const chains = graphs.flatMap((g) => {
   return rows.map((row) => stackOf(row, rows).map((n) => n.id).join(""));
 });
 assert.deepEqual(chains, model.stackof_table, "stackOf vs Authored.stackOf");
+// Review action.
+const AC = { review: "r", changes_requested: "c", human_required: "h", wait_ci: "w", approve: "a" };
+const VERD = ["approve", "changes_requested", "human_required"];
+const FIELDS = ["artifact", "integrity", "draft", "mergeHard", "mergeLazy", "failed", "pending", "changeActive", "threads", "blocking", "incident", "incomplete"];
+let acts = "";
+for (let k = 0; k < 3 * 4096; k++) {
+  const m = Math.floor(k / 3);
+  const f = Object.fromEntries(FIELDS.map((n, i) => [n, !!((m >> i) & 1)]));
+  acts += AC[reviewAction({ ...f, verdict: VERD[k % 3] }).action];
+}
+assert.equal(acts, model.action_table, "reviewAction vs Action.reviewAction");
 console.log(`core conforms to the Lean model (${table.length} stage rows)`);
