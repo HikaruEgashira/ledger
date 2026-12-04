@@ -31,7 +31,8 @@ launchd_label_prefix = "com.example"
 # respond = false ingests and tracks only. claim_label is the human label that hands the Issue to this ledger
 # so a remote factory leaves it alone (added once per cycle with claim_app). aws_profile is the only AWS
 # profile the worker gets: a read-only one the worker's sandbox can reach (e.g. a credential_process broker;
-# a plain SSO profile fails when the sandbox denies the SSO token cache).
+# a plain SSO profile fails when the sandbox denies the SSO token cache). For an AWS Organization, prefer the
+# management account's read-only profile: its organization trail covers every member account.
 # `bun app/src/security-escalations.ts retriage URL --reason T` voids a cycle's investigation to run it again.
 # [security_escalations]
 # repos = ["example-org/alerts"]

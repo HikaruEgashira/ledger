@@ -19,7 +19,7 @@ describe("known errors", () => {
   ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));
   it("evidence escape with a confined path is a foreign-root run", () => {
     const r = { status: "error", last_error: "evidence_path escapes the workspace" };
-    expect(knownError({ ...r, evidence_path: "review-artifacts/records/gh-intel--sisakulint-api--50.ebe3f3151629e17d.json" })).toBe("evidence-path-foreign-root");
+    expect(knownError({ ...r, evidence_path: "review-artifacts/records/example-org--repo--50.ebe3f3151629e17d.json" })).toBe("evidence-path-foreign-root");
     expect(knownError({ ...r, evidence_path: "../outside.json" })).toBeNull();
     expect(knownError({ ...r, evidence_path: "/etc/passwd" })).toBeNull();
   });

@@ -44,5 +44,5 @@
 ## Evidence path escapes the workspace (foreign ROOT)
 - Symptom: `error` with `evidence_path escapes the workspace` while `evidence_path` is a plain `review-artifacts/records/<name>.json`.
 - Confirm: loading the row from the main checkout succeeds (`loadArtifact(row)`); the error was written on 2026-11-30 when reviewctl ran from a `/private/tmp/...t3-worktrees...` copy whose `ROOT` resolved the artifact outside itself (the same run also wrote the ENOENT rows above).
-- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (gh-intel/sisakulint-api#50 went to `closed`).
+- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (the stuck PR went to `closed`).
 - Fix: sync retries these rows itself (`evidenceErrorRetryable`); `known-errors.ts` id `evidence-path-foreign-root`. An absolute or `..` path is not matched and still goes to triage.
