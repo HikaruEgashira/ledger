@@ -27,6 +27,8 @@ Planned next (each a minor release): GitHub and LLM ports.
   publishes through npm trusted publishing (OIDC, `--provenance`, no `NPM_TOKEN`).
 - Hosts pin an exact version and take upgrades through Dependabot PRs whose CI runs the host's contract tests.
 
+0.3.0 以降の公開確認には、リポジトリのルートで `bash scripts/verify-core-distribution.sh 0.3.0` を実行する。対象バージョンの tarball を公開 URL から取得し、SHA-512 を照合してから、空の Bun キャッシュを使用して主要な export を読み込む。公開直後に HTTP 404 が返る場合はレジストリへの反映後に再実行する。
+
 ## Migration
 
 1. tiers: hikaevi `src/modelTiers.mjs` and ledger `app/src/lib/tiers.ts` delegate `tierFor`/`evolve` to the core.
