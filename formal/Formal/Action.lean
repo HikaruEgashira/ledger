@@ -36,7 +36,7 @@ def reviewAction (f : Facts) : Act :=
       if f.incident then .humanRequired
       else if f.changeActive || f.blocking then .changesRequested
       else if f.failed then (if nonCi then .review else .waitCi)
-      else if f.pending then .waitCi
+      else if f.pending then (if nonCi || f.incomplete then .review else .waitCi)
       else if nonCi || f.mergeLazy || f.incomplete then (if nonCi || f.incomplete then .review else .waitCi)
       else .humanRequired
     else if f.changeActive || f.blocking then .changesRequested
@@ -61,12 +61,11 @@ theorem changes_not_from_ci (f : Facts) (h : reviewAction f = .changesRequested)
   cases v <;> revert a i d mh ml fl p c t b inc icp <;> decide
 
 /-- Spec E3: waiting on CI happens only when CI or GitHub's lazy mergeability is all that is left: never for a draft,
-a computed merge block, or open threads. -/
-theorem wait_only_ci (f : Facts) (h : reviewAction f = .waitCi)
-    (hx : ¬(f.verdict = .humanRequired ∧ f.pending = true)) :
+a computed merge block, or open threads, whatever the evidence's verdict. -/
+theorem wait_only_ci (f : Facts) (h : reviewAction f = .waitCi) :
     f.draft = false ∧ f.mergeHard = false ∧ f.threads = false ∧ (f.failed = true ∨ f.pending = true ∨ f.mergeLazy = true) := by
   obtain ⟨a, i, v, d, mh, ml, fl, p, c, t, b, inc, icp⟩ := f
-  revert h hx
+  revert h
   cases v <;> revert a i d mh ml fl p c t b inc icp <;> decide
 
 /-- Spec E4: missing, mismatched, future or stale evidence always sends the row back to review. -/
@@ -81,13 +80,5 @@ theorem draft_never_approved (f : Facts) (h : f.draft = true) : reviewAction f �
 theorem incident_human (f : Facts) (ha : f.artifact = true) (hi : f.integrity = false)
     (hv : f.verdict = .humanRequired) (hn : f.incident = true) : reviewAction f = .humanRequired := by
   simp [reviewAction, ha, hi, hv, hn]
-
-/-- Spec E7 (recorded, not a promise): with human_required evidence, pending CI is waited on before anything else,
-so a draft, a computed merge block or open threads are not reported while CI runs; the row returns to review once CI
-settles (E3 then applies). -/
-theorem human_pending_waits (f : Facts) (ha : f.artifact = true) (hi : f.integrity = false)
-    (hv : f.verdict = .humanRequired) (hn : f.incident = false) (hc : f.changeActive = false) (hb : f.blocking = false)
-    (hf : f.failed = false) (hp : f.pending = true) : reviewAction f = .waitCi := by
-  simp [reviewAction, ha, hi, hv, hn, hc, hb, hf, hp]
 
 end Formal.Action
