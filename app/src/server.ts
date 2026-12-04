@@ -10,6 +10,7 @@ import { localConfig } from "./lib/org.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
+import { readThread } from "./threads.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
@@ -316,6 +317,7 @@ Bun.serve({
   routes: {
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
     "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
+    "/api/thread": (req) => json(readThread(db, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/todos": (req) => {
       const sid = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
       return json(sid ? readTodos(configDir(localConfig(join(ROOT, "config/config.toml")).worker_command), sid) : []);

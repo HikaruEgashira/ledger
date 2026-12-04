@@ -576,6 +576,24 @@
       .side-todos li.in_progress {
         font-weight: 600;
       }
+      .side-thread {
+        list-style: none;
+        padding: 0;
+        font-size: 13px;
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      .side-thread li {
+        border-bottom: 1px solid var(--border);
+        padding: 4px 0;
+      }
+      .side-thread time {
+        color: var(--muted);
+        margin-right: 6px;
+      }
+      .side-thread div {
+        white-space: pre-wrap;
+      }
       .side-summary {
         white-space: pre-wrap;
         font-size: 13px;

@@ -12,6 +12,7 @@ import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
 import { withLedgerLock } from "./lib/util.ts";
+import { threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const TASK_LEDGER = join(ROOT, "tasks.jsonl");
@@ -90,6 +91,8 @@ export interface Incoming {
   summary?: string;
   /** GitHub PR URLs the request asks me to review. */
   prs?: string[];
+  /** The conversation as the source read it, for the preview; kept in the threads table, not in the ledger. */
+  thread?: ThreadMessage[];
 }
 /** The id is derived from the URL, so DLP masking of a raw ts in agent output cannot corrupt the dedupe key. */
 export function idFromUrl(url: string): string | null {
@@ -108,7 +111,8 @@ export function validate(x: any): Incoming {
   if (x.for != null && !people.includes(x.for)) throw new Error(`invalid for: ${x.id}`);
   if (x.via != null && x.via !== "keyword") throw new Error(`invalid via: ${x.id}`);
   const prs = prUrls(x.prs);
-  return { ...x, title: String(x.title ?? "").slice(0, 200), counterpart: String(x.counterpart ?? ""), prs: prs.length ? prs : undefined };
+  if (x.thread != null && !threadMessages(x.thread)) throw new Error(`invalid thread: ${x.id}`);
+  return { ...x, thread: x.thread == null ? undefined : threadMessages(x.thread)!, title: String(x.title ?? "").slice(0, 200), counterpart: String(x.counterpart ?? ""), prs: prs.length ? prs : undefined };
 }
 
 /** Merge one sync result: new activity re-reads the source's ball; unchanged activity keeps the worker's state. */
@@ -567,8 +571,10 @@ if (import.meta.main) {
     // `via` comes only from the run that spawned this upsert; whatever the model wrote is dropped.
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)); // all-or-nothing
+    const db = store.dbFor(path);
+    for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
-      const m = merge(readTasks(path), incoming, now);
+      const m = merge(readTasks(path), incoming.map(({ thread, ...i }) => i), now);
       writeTasks(path, m.rows);
       return m;
     });
