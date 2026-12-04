@@ -16,6 +16,7 @@ import { readSummary } from "./session-summary.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
+import { config as securityConfig, fold as foldSecurity, readEvents as readSecurity, securityTargets, stats as securityStats } from "./security-escalations.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -85,6 +86,15 @@ async function deliveryTick(): Promise<void> {
     console.error(`error: delivery: ${(e as Error).message}`);
   }
 }
+// Inbound security escalations (config security_escalations): ingest and claim in a child, ahead of everything else each pass.
+async function securityTick(): Promise<void> {
+  if (!securityConfig()) return;
+  try {
+    await Bun.spawn([process.execPath, join(ROOT, "app/src/security-escalations.ts"), "sync"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
+  } catch (e) {
+    console.error(`error: security sync: ${(e as Error).message}`);
+  }
+}
 // Enabling GitHub auto-merge on own non-draft PRs is opt-in: set authored_auto_merge_app (a write-capable GHTKN app) in config.toml.
 const AUTO_MERGE_APP: unknown = localConfig().authored_auto_merge_app;
 // Responding to own PRs whose ball is with the author is opt-in: authored_respond = true.
@@ -145,7 +155,7 @@ async function queueLoop() {
   let failures = 0;
   for (;;) {
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : []);
+      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets());
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
       failures = 0;
     } catch (e) {
@@ -172,6 +182,7 @@ function healthCheck() {
 async function loop() {
   for (;;) {
     healthCheck();
+    await securityTick();
     await monitorTick();
     await mergeTick();
     await deploymentTick();
@@ -337,6 +348,7 @@ Bun.serve({
       const sid = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
       return json(sid ? readTodos(configDir(localConfig(join(ROOT, "config/config.toml")).worker_command), sid) : []);
     },
+    "/api/security": () => { try { const all = foldSecurity(readSecurity()); return json({ stats: securityStats(all), escalations: all }); } catch (e) { return fail(e); } },
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
     "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,
