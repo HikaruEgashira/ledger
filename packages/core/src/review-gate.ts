@@ -94,3 +94,23 @@ export function stackDecision(f: StackFacts): "single" | "stack" | "skip" {
   if (f.branching || !f.rootOnDefault || !f.isTop) return "skip";
   return composeDecisions(f.members) === "go" ? "stack" : "skip";
 }
+
+export interface StackNode { repository: string; base_ref?: string; head_ref?: string }
+
+/** Lean `stackOf`: own PRs chained by base→head in one repo, bottom first; walks down by the first PR whose head is
+ * the current base, up while exactly one PR stacks on the current head, never revisiting a member. */
+export function stackOf<R extends StackNode>(row: R, all: R[]): R[] {
+  const same = all.filter((r) => r.repository === row.repository && r.head_ref);
+  const chain = [row];
+  for (let cur = row; ; ) {
+    const below = same.find((r) => r.head_ref === cur.base_ref);
+    if (!below || chain.includes(below)) break;
+    chain.unshift((cur = below));
+  }
+  for (let cur = row; ; ) {
+    const above = same.filter((r) => r.base_ref === cur.head_ref);
+    if (above.length !== 1 || chain.includes(above[0]!)) break;
+    chain.push((cur = above[0]!));
+  }
+  return chain;
+}
