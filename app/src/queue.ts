@@ -132,7 +132,28 @@ export function scopeExcluder(scopes: { name: string; repo?: string; repos?: str
 /** Authors whose PRs the worker may edit: dependency bots never answer review feedback themselves. */
 export const EDITABLE_AUTHORS = new Set(["app/dependabot", "dependabot[bot]", "app/renovate", "renovate[bot]"]);
 
-export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder()): Target[] {
+const REVIEW_BOTS = new Set(["coderabbitai", "claude", "copilot-pull-request-reviewer", "github-actions", "devin-ai-integration"]);
+const isBotLogin = (login: string) => REVIEW_BOTS.has(login.toLowerCase()) || /\[bot\]$|^app\//i.test(login);
+
+/** Another human already reviewing an unrequested PR owns it, unless GitHub still wants one more approval (bot PRs, CODEOWNERS). */
+export function takenByOther(row: Row, selves: Set<string>): boolean {
+  const live = row.live ?? {};
+  const author = String(live.author?.login ?? "");
+  const others = ((live.latestReviews ?? []) as Row[]).filter((r) => {
+    const login = String(r?.author?.login ?? "");
+    return login && login !== author && !selves.has(login.toLowerCase()) && !isBotLogin(login) && ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state);
+  });
+  if (!others.length) return false;
+  // Bot-authored PRs need two approvals, so a second reviewer is never redundant.
+  if (isBotLogin(author)) return false;
+  // An approval already given yet still REVIEW_REQUIRED means a second or code owner approval is missing.
+  if (live.reviewDecision === "REVIEW_REQUIRED" && others.some((r) => r.state === "APPROVED")) return false;
+  return true;
+}
+
+const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
+
+export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
     // A queued row with no poller scope came in directly (request, dismissed review, manual): it still owes a review.
@@ -149,6 +170,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // Asked on GitHub, or in a work-tool request the task inbox linked to this PR.
     const requested = r.review_request?.active === true || !!r.ask;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
+    if (r.status === "queued" && !requested && takenByOther(r, selves)) continue;
     // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.
     if (r.status === "queued" && !(approvedHead && approvedHead === head && landed && evidence && !verifying))
       out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
