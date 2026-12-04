@@ -135,6 +135,8 @@ export interface Escalation {
   closed_by?: string;
   claimed: boolean;
   triaged: boolean;
+  /** Latest retriage of this cycle: part of the job key, so a finished job runs again. */
+  voided?: string;
   attribution?: Attribution;
   verified_at?: string;
   /** Issue opened → verified closure. */
@@ -179,6 +181,7 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
       closed_by: last?.event === "closed" ? last.by : undefined,
       claimed: es.some((e) => e.event === "claimed" && e.cycle === cycle),
       triaged: !!triage,
+      voided: voided || undefined,
       attribution: triage?.attribution,
       verified_at: verified,
       ttv_ms: verified ? Date.parse(verified) - Date.parse(o.at) : undefined,
@@ -201,7 +204,7 @@ export function securityTargets(all: Escalation[] = fold(readEvents()), c: Confi
   if (!c?.respond) return [];
   return all
     .filter((e) => e.trusted && e.status === "open" && !e.triaged)
-    .map((e) => ({ url: e.url, kind: "security" as const, scope: "security" as const, head: `cycle:${e.cycle}`, updated: "", priority: PRIORITY[e.severity] }));
+    .map((e) => ({ url: e.url, kind: "security" as const, scope: "security" as const, head: `cycle:${e.cycle}`, updated: e.voided ?? "", priority: PRIORITY[e.severity] }));
 }
 
 /** Timeline closes and reopens: actor, actor type and reason are what verification is judged on. */

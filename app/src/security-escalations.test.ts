@@ -93,6 +93,10 @@ describe("retriage", () => {
     const r: Event = { event: "retriage", url: URL, at: "2026-12-01T02:00:00Z", cycle: 1, reason: "audit log unread" };
     expect(securityTargets(fold([opened(), t], T0), cfg).length).toBe(0);
     expect(securityTargets(fold([opened(), t, r], T0), cfg).map((x) => x.head)).toEqual(["cycle:1"]);
+    // A finished job at the same key would stay done; the retriage time moves the key.
+    const [target] = securityTargets(fold([opened(), t, r], T0), cfg);
+    const done = { [URL]: { ...target!, kind: "security" as const, updated: "", state: "done" as const, attempts: 1, enqueued_at: "x" } };
+    expect(plan(done, [target!], T0, () => false).start.map((j) => j.url)).toEqual([URL]);
     const again: Event = { ...t, at: "2026-12-01T03:00:00Z", attribution: "strong" };
     expect(fold([opened(), t, r, again], T0)[0]).toMatchObject({ triaged: true, attribution: "strong" });
   });
