@@ -1,7 +1,7 @@
 import Formal.Stage
 /-
 Lifecycle model of one Issue run in the remote factory. Each `Event` is one indivisible step that a reviewer can
-find in the remote host:
+find in a host:
 
   triageAdmit    scripts/intake.py queues a triaged request (factory:queued); Triage is not nominated while
                  factory:paused (docs/labels.md)

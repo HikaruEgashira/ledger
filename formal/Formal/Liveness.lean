@@ -8,7 +8,7 @@ theorems below therefore assume `Fair`:
 
   F0 (quiescence) disruptive events — pause, provider refusal, Triage asking the owner, rejection of an owner's
      evidence, reopen — happen only finitely often.
-  F1 (responsiveness) while the run is not terminal, some actor eventually takes a step. On the remote host this is the
+  F1 (responsiveness) while the run is not terminal, some actor eventually takes a step. On a host this is the
      conjunction of: the provider hold turns into a probe after REFUSAL_PROBE_MS (src/reconcile.mjs refusalState);
      the overdue / hourly passes re-dispatch a queued Issue (scripts/review_worker.py STALE_QUEUED, the reconcile
      schedule); a dispatched agent ends within its workflow deadline; the owner eventually answers a

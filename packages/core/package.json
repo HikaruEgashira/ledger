@@ -1,7 +1,7 @@
 {
   "name": "@hikae/ledger-core",
-  "version": "0.3.1",
-  "description": "Pure core shared by the local ledger agent and the remote host: model tier policy, issue stage machine, port interfaces.",
+  "version": "0.3.2",
+  "description": "Pure core shared by the local ledger agent and a host: model tier policy, issue stage machine, port interfaces.",
   "type": "module",
   "license": "MIT",
   "repository": {

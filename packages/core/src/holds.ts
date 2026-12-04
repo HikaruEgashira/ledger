@@ -1,10 +1,10 @@
 // Holds: why an item (or the whole provider) is not being worked on. The union of ledger's doctor holds, task HOLD
-// answers and escalation refusals with the remote host's label holds, provider hold, failure-count holds and leases.
+// answers and escalation refusals with a host's label holds, provider hold, failure-count holds and leases.
 
 export const HOLD_REASONS = [
-  // ledger
+  // queue-side holds (a local queue: drafts, scopes, parked or dispatched items)
   "draft", "scope_excluded", "approved_at_head", "merge_loop", "parked", "dispatched_to_human", "escalation_refused",
-  // remote host
+  // store-side holds (labels, provider back-off, failure counts, leases)
   "human_label", "bot_label", "provider", "repair_failures", "triage_failures", "lease", "lock",
   // both
   "owner_hold",
@@ -35,7 +35,7 @@ export function holdActive(h: Hold, now: number, headSha?: string): boolean {
   return true;
 }
 
-/** Holds a label set implies (the remote host stores holds as labels). */
+/** Holds a label set implies (a host stores holds as labels). */
 export function labelHolds(key: string, labels: Iterable<string>, at: string): Hold[] {
   const s = new Set([...labels].map((l) => l.toLowerCase()));
   const out: Hold[] = [];
