@@ -37,13 +37,30 @@ flowchart LR
   worker --> done["完了"]
 ```
 
-レビュー依頼の PR は次の段階を進みます。
+レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。
 
 ```mermaid
-flowchart LR
-  review["SHA 固定レビュー"] --> approve["承認"] --> merge["マージ"] --> release["リリース確認"] --> monitor["監視"] --> completed["完了"]
-  review --> changes["変更要求"] -->|head 更新| review
-  monitor -->|異常| recover["復旧"] --> monitor
+stateDiagram-v2
+  direction LR
+  [*] --> queued
+  queued --> ready_to_approve: レビューで承認可
+  queued --> waiting_ci: CI 待ちだけが残る
+  queued --> changes_requested: 変更要求
+  queued --> human_required: 人の判断が必要
+  waiting_ci --> queued: CI 完了
+  changes_requested --> queued: head 更新
+  human_required --> queued: オーナーが回答
+  ready_to_approve --> approval_pending_verification: 承認を投稿
+  approval_pending_verification --> approved: 承認後のスレッドと live 状態を再確認
+  approved --> merged_waiting_release: 作者がマージ
+  merged_waiting_release --> release_in_progress: リリース開始
+  release_in_progress --> post_release_monitoring: リリース成功
+  release_in_progress --> recovering: リリース失敗
+  post_release_monitoring --> recovering: 劣化・インシデント
+  recovering --> recovered_monitoring: 復旧成功
+  post_release_monitoring --> completed: リリース計画の証跡がそろう
+  recovered_monitoring --> completed: リリース計画の証跡がそろう
+  completed --> [*]
 ```
 
 ## 画面
