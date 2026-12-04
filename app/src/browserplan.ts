@@ -1,4 +1,4 @@
-// The structured hand-off hikaevi writes into an issue labeled factory:needs-browser (gh-intel/hikaevi#1415):
+// The structured hand-off a remote host writes into an issue labeled factory:needs-browser:
 // a fenced ```browser-steps JSON block with the start URL, the steps, and how to verify the end state by the API.
 import { exec } from "./lib/util.ts";
 

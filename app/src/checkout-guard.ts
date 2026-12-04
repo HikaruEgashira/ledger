@@ -1,5 +1,5 @@
 // Two workers sharing one checkout under ~/ghq switched its branch under each other, left it on a detached HEAD and
-// popped each other's stash (gh-intel/hikaevi#1413). A delegate works in its own worktree (`gh wt add`); the main
+// popped each other's stash. A delegate works in its own worktree (`gh wt add`); the main
 // checkout under ~/ghq stays the person's. This Claude Code PreToolUse hook denies a delegate's git write in a main
 // checkout. Reads (status, log, diff, fetch, worktree add) pass, and so does anything run from a linked worktree.
 import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
@@ -96,7 +96,7 @@ export function preToolUse(input: HookInput, env: Record<string, string | undefi
       top,
       sub,
       reason:
-        `共有の checkout ${top} で \`git ${sub}\` は禁止 (gh-intel/hikaevi#1413)。担当専用の worktree を作り、そこで作業せよ: ` +
+        `共有の checkout ${top} で \`git ${sub}\` は禁止。担当専用の worktree を作り、そこで作業せよ: ` +
         `\`cd ${top} && gh wt add --new <branch>\` の後、表示された worktree に cd して続ける。` +
         `共有の checkout では読み取り (status, log, diff, fetch) のみ許す。この制限を回避しようとしてはならない。`,
     };

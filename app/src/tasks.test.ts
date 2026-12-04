@@ -171,7 +171,7 @@ describe("sources", () => {
     expect(idFromUrl("https://x.atlassian.net/browse/OPS2-8420?focusedCommentId=1")).toBe("jira:OPS2-8420");
     expect(idFromUrl("https://evil.example/browse/OPS2-8420")).toBeNull();
     expect(idFromUrl("http://x.atlassian.net/browse/OPS2-8420")).toBeNull();
-    expect(idFromUrl("https://github.com/gh-intel/hikaevi/issues/12")).toBe("browser:gh-intel/hikaevi#12");
+    expect(idFromUrl("https://github.com/example-org/app/issues/12")).toBe("browser:example-org/app#12");
   });
   it("accepts a new connector from its SOURCE.md alone", () => {
     const linear = parseSource(`---\nname: linear\nmcp: linear\nhosts: [linear.app]\nrecord: true\nid: '{scope}-{key}'\nurls:\n  - match: '/issue/(?<scope>[A-Z]+)-(?<key>\\d+)'\n---\n`);

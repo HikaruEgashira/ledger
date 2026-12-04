@@ -298,7 +298,7 @@ describe("concurrency", () => {
   });
 });
 
-describe("wait ending (hikaevi#1411)", () => {
+describe("wait ending", () => {
   const t = { url: "u", kind: "task" as const, scope: "respond", head: "h", updated: "x", priority: 1 };
   test("a wait ending resumes once right away without spending an attempt", () => {
     const job = { ...t, state: "running" as const, attempts: 1, enqueued_at: "", pid: 9, exit_code: 1, nudge_session: "s", nudged: true };

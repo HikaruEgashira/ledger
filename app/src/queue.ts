@@ -60,7 +60,7 @@ export interface Job {
   rate_limited_until?: string;
   /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
   requested?: boolean;
-  /** The attempt ended on a wait (hikaevi#1411): the next start resumes this session with NUDGE instead of a new run. */
+  /** The attempt ended on a wait: the next start resumes this session with NUDGE instead of a new run. */
   nudge_session?: string;
   /** The one resume after a wait ending was used; a second wait ending is a failure. */
   nudged?: boolean;
@@ -380,7 +380,7 @@ function recordExit(root: string, url: string, pid: number | undefined, code: nu
     }
   }
   if (code !== 0 && !job.rate_limited_until && job.kind && job.session_id) {
-    // The check says the ball is still mine; a final message that only promises to wait is not an outcome (hikaevi#1411).
+    // The check says the ball is still mine; a final message that only promises to wait is not an outcome.
     const last = finalMessage(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), job.session_id);
     if (needsNudge(last)) {
       const outcome = job.nudged ? "failed" : "resumed";
@@ -459,7 +459,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const env = {
           ...process.env,
           ...todoEnv(job.session_id),
-          // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout (gh-intel/hikaevi#1413).
+          // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           LEDGER_JOB: "1",
           QUEUE_EXIT_FILE: exit,
           QUEUE_URL: job.url,

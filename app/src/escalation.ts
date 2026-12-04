@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-// What may reach the human (gh-intel/hikaevi#1414): only cost over the monthly threshold, irreversible actions, policy,
+// What may reach the human: only cost over the monthly threshold, irreversible actions, policy,
 // the user's own authentication and other people's property, and only after the existing plans were searched.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { localConfig } from "./lib/org.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const LOG = join(ROOT, "logs", "escalation.jsonl");
@@ -11,8 +12,11 @@ export const LOG = join(ROOT, "logs", "escalation.jsonl");
 export const COST_THRESHOLD_USD = 100;
 /** A plan search proves the check for this long; an older one is searched again. */
 export const SEARCH_TTL_MS = 2 * 3_600_000;
-/** Where the user's plans live: roadmap and plan issues (gh-intel/landing-zone#203 and the like). */
-export const PLAN_OWNERS = ["gh-intel", "HikaruEgashira", "plenoai"];
+/** Where the user's plans live (roadmap and plan issues): plan_owners in config/config.toml, else the configured org. */
+export function planOwners(c = localConfig()): string[] {
+  const v = Array.isArray(c.plan_owners) ? c.plan_owners.filter((x: unknown) => typeof x === "string" && x) : [];
+  return v.length ? v : typeof c.org === "string" && c.org ? [c.org] : [];
+}
 
 export const KINDS = {
   cost: "費用",
@@ -50,7 +54,7 @@ export interface Gate {
 export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
   const refuse = (why: string): never => {
     log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);
-    throw new Error(`${why} 人に上げず、推奨案で進めて note に理由を 1 行残す (gh-intel/hikaevi#1414)。`);
+    throw new Error(`${why} 人に上げず、推奨案で進めて note に理由を 1 行残す。`);
   };
   if (!g.kind || !(g.kind in KINDS)) refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。どれにも当たらない判断は人に上げない。`);
   const kind = g.kind as Kind;
@@ -69,7 +73,9 @@ export function gate(ref: string, reason: string, g: Gate, events = readLog(), n
 
 function search(query: string): Event & { event: "search" } {
   const hits = new Map<string, { url: string; title: string; state: string }>();
-  for (const owner of PLAN_OWNERS) {
+  const who = planOwners();
+  if (!who.length) throw new Error("plan_owners (or org) must be set in config/config.toml");
+  for (const owner of who) {
     const r = Bun.spawnSync(["gh", "search", "issues", query, "--owner", owner, "--limit", "20", "--json", "url,title,state"], { stderr: "pipe" });
     if (r.exitCode !== 0) throw new Error(`gh search issues --owner ${owner}: ${r.stderr.toString().trim()}`);
     for (const h of JSON.parse(r.stdout.toString() || "[]")) hits.set(h.url, h);

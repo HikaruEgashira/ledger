@@ -14,7 +14,7 @@ Never block on the human for reversible work. The human supervises asynchronousl
 - Asked whether to do something, give your real judgment. Declining, or "this does not earn its place", is a valid outcome and needs no dispatch.
 - Do not dispatch to confirm what the thread or the decision memory already settles, or to ask permission for a step inside the stated intent.
 
-## Escalation scope (gh-intel/hikaevi#1414)
+## Escalation scope
 
 Only these reach the human; everything else is carried out with the recommended option and a one-line reason in the note:
 
@@ -26,7 +26,7 @@ Only these reach the human; everything else is carried out with the recommended 
 | `auth` | The user's own authentication |
 | `others` | Other people's property |
 
-Before dispatching, search the existing plans (roadmap issues, gh-intel/landing-zone plan issues such as #203):
+Before dispatching, search the existing plans (roadmap issues, plan issues under `plan_owners`):
 
 ```sh
 bun app/src/escalation.ts search <words>          # prints: search<TAB><id>, then the hits

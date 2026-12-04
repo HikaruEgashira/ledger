@@ -11,7 +11,7 @@ export interface TierPolicy {
   demote: { min: number; rate: number };
   cooldown_days: number;
   scopes: Record<string, { model: string; gated?: boolean; effort?: string }>;
-  /** Default reasoning effort (ledger passes it to the worker; hikaevi omits it). */
+  /** Default reasoning effort (ledger passes it to the worker; the remote host omits it). */
   effort?: string;
 }
 
