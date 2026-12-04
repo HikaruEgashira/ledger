@@ -24,6 +24,7 @@ Covered code (sync commit below):
 | a host's `src/reconcile.mjs` `REFUSAL_PROBE_MS`, `refusalState`, `markRefusal`, `triageHold` | `Issue.lean` `refuse`, `holdExpire`; fairness F1 |
 | a host model routing recurrence ladder (`RECURRENCE_LADDER`, in progress) | `formal/Formal/Ladder.lean` |
 | a host's `scripts/review_worker.py` `DECISIONS`, `RELEASE_WAITING`, `RELEASE_TIMEOUT`, `release_action` | `Pr.lean` |
+| ledger `packages/core/src/review-request.ts` `isRequested`, `scopeOf`, `takenByOther`, `admitted` | `formal/Formal/Review.lean`; `model.json` `review_table`, `taken_table` |
 
 A change also counts when it adds a new path that writes these labels or fields (a new event), even in another file.
 
@@ -61,7 +62,7 @@ table above and the spec table in `docs/formal-verification.md`, then move the s
 
 ## Sync
 
-- ledger: `5e37e69` (core 0.1.0, `@hikae/ledger-core`)
+- ledger: `86f00c6` (core 0.3.2, `@hikae/ledger-core`)
 - host: `f227816`
 
 Move a sync commit only after `./check.sh` passes and you have read that the model still describes the code at the new
