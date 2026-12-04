@@ -65,3 +65,27 @@ test("owner answers stay bound to a head across review and delivery", () => {
   assert.equal(toReviewCard(done).completed_at, "t4");
   assert.equal(applyRelease(done, { repository }, "t5"), null);
 });
+
+test("deployment success preserves legacy merge metadata without inferring completion", () => {
+  const row = {
+    repository: "org/repo",
+    status: "merged_waiting_release",
+    delivery: { merge: { merged_at: "t0" }, legacy: true },
+  };
+  const release = {
+    source: "deployment_status",
+    state: "success",
+    sha: "a",
+    id: 4,
+    url: "deployment",
+  };
+  const next = applyRelease(
+    row,
+    { repository: { full_name: row.repository }, release },
+    "t1",
+  );
+  assert.equal(next.status, "release_in_progress");
+  assert.deepEqual(next.delivery.merge, row.delivery.merge);
+  assert.equal(next.delivery.legacy, true);
+  assert.deepEqual(next.delivery.release, { ...release, at: "t1" });
+});
