@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { exec } from "./lib/util.ts";
+import { escapeRe, localConfig } from "./lib/org.ts";
 import { decideTask, idFromUrl, readTasks, TASK_LEDGER, type Incoming, type TaskRow } from "./tasks.ts";
 import { cloudflareLogin, cloudflareReason, evidenceComment, parsePlan, riskyStep, verifyPlan, type Plan, type Step } from "./browserplan.ts";
 
@@ -10,17 +11,26 @@ const ROOT = resolve(import.meta.dir, "../..");
 export const TABS = join(ROOT, "logs", "browser-tabs.json");
 const LOCK = join(ROOT, "logs", "browser.lock");
 export const ENDPOINT = process.env.LEDGER_BIDI ?? "ws://127.0.0.1:9222/session";
-/** The label hikaevi (or anyone) puts on an issue whose remaining step needs the owner's browser session. */
+/** The label a remote host (or anyone) puts on an issue whose remaining step needs the owner's browser session. */
 export const LABEL = "factory:needs-browser";
 export const DONE_LABEL = "browser:done";
-export const OWNERS = ["gh-intel", "HikaruEgashira"];
+/** Owners whose labeled issues are taken in: browser_owners in config/config.toml, else the configured org. */
+export function owners(c = localConfig()): string[] {
+  const v = Array.isArray(c.browser_owners) ? c.browser_owners.filter((x: unknown) => typeof x === "string" && x) : [];
+  return v.length ? v : typeof c.org === "string" && c.org ? [c.org] : [];
+}
 /** Hosts a task may open. A page elsewhere (a link followed by a click) is read-only until a human looks. */
-export const HOSTS = [/^github\.com$/, /^dash\.cloudflare\.com$/, /(^|\.)gh-intel\.com$/, /^console\.aws\.amazon\.com$/, /(^|\.)signin\.aws\.amazon\.com$/];
+export const HOSTS = [/^github\.com$/, /^dash\.cloudflare\.com$/, /^console\.aws\.amazon\.com$/, /(^|\.)signin\.aws\.amazon\.com$/];
+/** Extra domains (and their subdomains) a task may open: browser_host_domains in config/config.toml. */
+export function hosts(c = localConfig()): RegExp[] {
+  const extra = Array.isArray(c.browser_host_domains) ? c.browser_host_domains.filter((x: unknown) => typeof x === "string" && x) : [];
+  return [...HOSTS, ...extra.map((d: string) => new RegExp(`(^|\\.)${escapeRe(d)}$`))];
+}
 
-export const allowedUrl = (u: string): boolean => {
+export const allowedUrl = (u: string, allowed = hosts()): boolean => {
   try {
     const x = new URL(u);
-    return x.protocol === "https:" && HOSTS.some((h) => h.test(x.hostname));
+    return x.protocol === "https:" && allowed.some((h) => h.test(x.hostname));
   } catch {
     return false;
   }
@@ -37,11 +47,12 @@ export function authChallenge(p: { url: string; text: string; credInput: boolean
 }
 
 /** Collect: one search call for every open labeled issue of the owners; one task per issue. */
-export function collect(run = exec): Incoming[] {
-  return collectBodies(run).map((x) => x.incoming);
+export function collect(run = exec, who = owners()): Incoming[] {
+  return collectBodies(run, who).map((x) => x.incoming);
 }
-export function collectBodies(run = exec): { incoming: Incoming; body: string }[] {
-  const q = `${OWNERS.map((o) => `org:${o}`).join(" ")} is:issue is:open label:${LABEL}`;
+export function collectBodies(run = exec, who = owners()): { incoming: Incoming; body: string }[] {
+  if (!who.length) throw new Error("browser_owners (or org) must be set in config/config.toml");
+  const q = `${who.map((o) => `org:${o}`).join(" ")} is:issue is:open label:${LABEL}`;
   const r = run(["gh", "api", "-X", "GET", "search/issues", "-f", `q=${q}`, "-f", "per_page=50", "--jq", ".items"], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new Error(`search failed: ${r.stderr.trim()}`);
   return (JSON.parse(r.stdout || "[]") as any[]).map((i) => ({ body: String(i.body ?? ""), incoming: {

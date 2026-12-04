@@ -1,12 +1,12 @@
 # ブラウザの代理操作
 
-hikaevi などリモートの担当が「利用者のブラウザでしかできない手順」に当たったとき、その手順をこの Mac の常駐 ledger が引き取り、利用者が普段使っている Firefox で代理操作する。全体の流れは [hikaevi の docs/roadmap-factory.md](https://github.com/gh-intel/hikaevi/blob/main/docs/roadmap-factory.md) にある。
+リモートの担当が「利用者のブラウザでしかできない手順」に当たったとき、その手順をこの Mac の常駐 ledger が引き取り、利用者が普段使っている Firefox で代理操作する。全体の流れはリモートの host 側の文書にある。
 
 ## 受け渡し
 
 ```mermaid
 sequenceDiagram
-  participant H as hikaevi
+  participant H as remote host
   participant G as GitHub Issue
   participant L as ledger (Mac Studio)
   participant F as Firefox (BiDi :9222)
@@ -33,17 +33,17 @@ sequenceDiagram
   H->>G: 続きを実行し、検証して close
 ```
 
-- 受け渡しの単位は GitHub Issue と label `factory:needs-browser` である。hikaevi が close せずに label を付け、ledger が `browser:done` に付け替えて返す。Issue の close は元の担当 (hikaevi) が検証の後に行う。
+- 受け渡しの単位は GitHub Issue と label `factory:needs-browser` である。リモートの host が close せずに label を付け、ledger が `browser:done` に付け替えて返す。Issue の close は元の担当 (リモートの host) が検証の後に行う。
 - Issue の本文には、手順を ```` ```browser-steps ```` の JSON ブロックで書く。欠けていれば `browserctl run` がコメントで不足を伝え、相手の番に戻す。
 
 ## 手順の形式
 
 ```json
 {
-  "goal": "gh-intel-monitor が push の event を購読していることを確かめる",
-  "start": "https://github.com/organizations/gh-intel/settings/apps/gh-intel-monitor/permissions",
+  "goal": "example-monitor が push の event を購読していることを確かめる",
+  "start": "https://github.com/organizations/example-org/settings/apps/example-monitor/permissions",
   "steps": [{ "op": "read" }, { "op": "expect", "text": "Subscribe to events" }],
-  "verify": { "api": "apps/gh-intel-monitor", "jq": ".events | join(\",\")", "expect": "push" },
+  "verify": { "api": "apps/example-monitor", "jq": ".events | join(\",\")", "expect": "push" },
   "approved": []
 }
 ```
@@ -74,7 +74,7 @@ sequenceDiagram
 | 台帳に載った作業だけ | 全コマンドが `tasks.jsonl` の `browser` source の行 (done 以外) を要求する |
 | 利用者のタブに触れない | `open` で開いたタブの browsing context id を `logs/browser-tabs.json` に記録し、それ以外のタブは読みも閉じもしない |
 | 資格情報を入力しない | URL・本文・可視の password / one-time-code 入力欄から認証画面を判定し、`click` と `fill` を拒否して終了コード 3 を返す。`handoff` がタブを前面に出し、人の番として decide に載せる |
-| 許可した host だけ | `https` の github.com、dash.cloudflare.com、*.gh-intel.com、AWS console だけを開き、それ以外の host では操作しない |
+| 許可した host だけ | `https` の github.com、dash.cloudflare.com、AWS console と config の `browser_host_domains` (subdomain を含む) だけを開き、それ以外の host では操作しない |
 | BiDi の session は 1 つ | `logs/browser.lock` で ledger 内の呼び出しを直列にし、他の保持者がいる間は再試行する。終了時は必ず `disconnect` し、SIGTERM・SIGINT・SIGHUP でも `disconnect` してから終わる (切断せずに落ちると Firefox の再起動まで繋がらない) |
 
 ## GitHub Mobile での本人確認
@@ -98,5 +98,5 @@ remote-debugging を開いた Firefox では Cloudflare のログイン (GitHub 
 
 ## 前提
 
-- Firefox を `--remote-debugging-port 9222 --remote-allow-hosts localhost` で起動しておく (`browserctl relaunch bidi`)。Bitwarden と GitHub / gh-intel の SSO はログイン済みである。
+- Firefox を `--remote-debugging-port 9222 --remote-allow-hosts localhost` で起動しておく (`browserctl relaunch bidi`)。Bitwarden と GitHub と組織の SSO はログイン済みである。
 - `config.toml` の `task_sources` を指定している場合は `browser` を加える。

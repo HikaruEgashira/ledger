@@ -6,7 +6,8 @@ ghtkn_read_app = "example-org/read"
 launchd_label_prefix = "com.example"
 # The human's turn (decisions, own login, GitHub Mobile numbers) goes out as a bot Issue in notify_repo, assigned to
 # notify_user, through notify_repo's human-turn workflow (app/src/decide-gh.ts). notify_app dispatches it (default: the write app).
-# notify_repo = "gh-intel/hikaevi"
+# Both are required for the GitHub notice path; there is no default.
+# notify_repo = "example-org/notices"
 # notify_user = "your-github-login"
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
@@ -24,6 +25,12 @@ launchd_label_prefix = "com.example"
 # task_sources = ["jira"]
 # Run the browser proxy on the resident server: take in factory:needs-browser issues and run their browser-steps (docs/browser-proxy.md).
 # browser_proxy = true
+# Owners searched for factory:needs-browser issues (default: org), and extra domains the proxy may open
+# (each also allows its subdomains) besides github.com, dash.cloudflare.com and the AWS console.
+# browser_owners = ["example-org"]
+# browser_host_domains = ["example.com"]
+# Owners whose issues hold plans, searched before a question reaches the human (app/src/escalation.ts; default: org).
+# plan_owners = ["example-org"]
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
 # task_jira_keywords = ["your-handle", "\"exact phrase\""]
 # Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).

@@ -12,9 +12,9 @@
 
 | Layer | In core | Host-specific |
 | --- | --- | --- |
-| Model tiers | `TierPolicy`, `seedFor`, `tierFor`, `evolve` (ladder, promote/demote gate, cooldown) | policy data (hikaevi `src/modelTiers.json`, ledger seeds), where outcomes/learned are stored, route file format |
+| Model tiers | `TierPolicy`, `seedFor`, `tierFor`, `evolve` (ladder, promote/demote gate, cooldown) | policy data (the remote host `src/modelTiers.json`, ledger seeds), where outcomes/learned are stored, route file format |
 | Issue stage | `ISSUE_STAGES`, `issueStage` (labels/state -> triage/queued/in_progress/verifying/human_required/backlog/completed/closed) | webhook normalisation, admission blockers, board rendering |
-| Ports | `StateStore`, `Clock` | DynamoDB/S3 adapters (hikaevi), SQLite/files (ledger) |
+| Ports | `StateStore`, `Clock` | DynamoDB/S3 adapters (the remote host), SQLite/files (ledger) |
 
 Planned next (each a minor release): GitHub and LLM ports.
 
@@ -29,9 +29,9 @@ Planned next (each a minor release): GitHub and LLM ports.
 
 ## Migration
 
-1. tiers: hikaevi `src/modelTiers.mjs` and ledger `app/src/lib/tiers.ts` delegate `tierFor`/`evolve` to the core.
+1. tiers: the remote host `src/modelTiers.mjs` and ledger `app/src/lib/tiers.ts` delegate `tierFor`/`evolve` to the core.
    ledger's two-step haiku/default routing is the ladder `["haiku", "default"]` with a gate on outcome kind.
-2. stage: hikaevi `issueStage` re-exports the core.
+2. stage: the remote host `issueStage` re-exports the core.
 3. ledger row transitions, summarizer schema, storage ports.
 
 ## Divergence inventory
@@ -39,7 +39,7 @@ Planned next (each a minor release): GitHub and LLM ports.
 Rule: the core keeps the union of both sides' capabilities; neither host loses a feature. Status: **core** = merged in
 `@hikae/ledger-core` 0.1.0; **next** = designed here, lands in a later minor.
 
-| Concept | ledger impl | hikaevi impl | Unified core design | Features merged | Status |
+| Concept | ledger impl | remote host impl | Unified core design | Features merged | Status |
 | --- | --- | --- | --- | --- | --- |
 | Model tiers | `app/src/lib/tiers.ts`: binary haiku/`worker_command`, `{tier:{model,effort}\|null}`, gate by kind (`authored`,`task`), cooldown on `tier===null`, `learned.json` | `src/modelTiers.mjs`: 3-step ladder, `{model}`, `gated` per scope, cooldown on `demote*` reason, `route()` fallback, controller item `model-tiers` | `TierPolicy{ladder, default, effort?, scopes{model,gated,effort}}`, `evolve(..., {gate})`, `route()`, `fromLegacyLearned()` | ladder (h) + effort (l) + pluggable gate (l kind / h scope) + route fallback (h) + legacy shape migration (l) | core |
 | PR row statuses | `app/src/ledger.ts` `ACTIVE_/ALL_STATUSES`; authored `mine_*` | `src/ledger.mjs` same 17 + `PRE_MERGE` + `invalidate()` + events | `pr.ts`: `ALL_STATUSES`, `PRE_MERGE`, `AUTHORED_STATUSES`, `INVALIDATION_EVENTS`, `invalidate()` | authored statuses (l) + PRE_MERGE/invalidate (h) | core |

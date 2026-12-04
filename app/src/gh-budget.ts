@@ -1,4 +1,4 @@
-// Per-agent GitHub API budget (gh-intel/hikaevi#1412). Every agent on this Mac (ledger workers, T3 delegates, any
+// Per-agent GitHub API budget. Every agent on this Mac (ledger workers, T3 delegates, any
 // Claude session) shares one personal 5000/h REST limit; one agent looping on `gh` drained it for all of them. The gh
 // wrapper (dotfiles ai-sandbox.nix) calls `gate` before each personal-token call: an agent gets PER_AGENT calls in any
 // sliding hour, and past that it waits (or fails) alone while the others keep their share.

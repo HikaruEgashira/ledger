@@ -1,6 +1,6 @@
 # 待ちの宣言での終了を差し戻す
 
-担当 (ledger の worker、T3 の delegate) が「通知を待つ」「CI の完了を待ちます」と書いてターンを終えると、通知で起こされることは無いため作業がそこで止まる ([gh-intel/hikaevi#1411](https://github.com/gh-intel/hikaevi/issues/1411))。`app/src/wait-nudge.ts` がこの終わり方を検出し、1 回だけ作業を続けさせる。
+担当 (ledger の worker、T3 の delegate) が「通知を待つ」「CI の完了を待ちます」と書いてターンを終えると、通知で起こされることは無いため作業がそこで止まる。`app/src/wait-nudge.ts` がこの終わり方を検出し、1 回だけ作業を続けさせる。
 
 ## 判定
 

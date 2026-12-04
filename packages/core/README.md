@@ -1,6 +1,6 @@
 # @hikae/ledger-core
 
-Pure core shared by the local ledger agent and the remote hikaevi host (the libghostty of ledger). No I/O, no cloud SDKs.
+Pure core shared by the local ledger agent and a remote host (the libghostty of ledger). No I/O, no cloud SDKs.
 
 - `tiers`: ladder-based self-improving model routing (`seedFor`, `tierFor`, `evolve`).
 - `stage`: Issue factory stage machine (`issueStage`, `ISSUE_STAGES`).
