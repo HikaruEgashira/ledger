@@ -57,6 +57,36 @@ def takenTable : String := String.join <| (List.range 16).map fun m =>
   b (Review.takenByOther { reviewed := m % 2 == 1, approved := (m / 2) % 2 == 1,
                            botAuthor := (m / 4) % 2 == 1, reviewRequired := (m / 8) % 2 == 1 })
 
+/-- Legacy rows: intake (4) × gh (3) × ask (2) × extra mask over EXTRA (4). Row index in that order, intake fastest. -/
+def INTAKES : List Review.Intake := [.poller (some "s"), .poller none, .legacyTeam, .other]
+def GHS : List (Option Bool) := [none, some false, some true]
+def EXTRA : List Review.Request :=
+  [{ source := "gitlab-poller", scope := some "u", strength := .optional, active := true },
+   { source := "jira", scope := none, strength := .required, active := true }]
+
+def rowTable : List String := Id.run do
+  let mut out := []
+  for k in [0:4 * 3 * 2 * 4] do
+    let extra := (EXTRA.zipIdx.filter fun (_, i) => ((k / 24) >>> i) % 2 == 1).map (·.1)
+    let r : Review.Row := { intake := INTAKES[k % 4]!, gh := GHS[(k / 4) % 3]!, ask := (k / 12) % 2 == 1, extra := extra }
+    let rs := Review.requestsOf r
+    out := out ++ [b (Review.requested rs) ++ (Review.scopeOf rs).getD "-"]
+  return out
+
+/-- Peers: every review list of length ≤ 2 over Who × State, × botAuthor × reviewRequired; two bits reviewed, approved. -/
+def WHOS : List Review.Who := [.author, .self, .bot, .human]
+def STATES5 : List Review.State := [.approved, .changesRequested, .commented, .dismissed, .pending]
+def PAIRS : List (Review.Who × Review.State) := WHOS.flatMap fun w => STATES5.map fun s => (w, s)
+def REVIEW_LISTS : List (List (Review.Who × Review.State)) :=
+  [[]] ++ PAIRS.map (fun x => [x]) ++ PAIRS.flatMap fun x => PAIRS.map fun y => [x, y]
+
+def peersTable : String := String.join <| REVIEW_LISTS.flatMap fun rv =>
+  [false, true].flatMap fun bot => [false, true].map fun req =>
+    let p := Review.peersOf bot req rv
+    b p.reviewed ++ b p.approved ++ b (Review.takenByOther p)
+
+def holdTable : String := String.join <| [false, true].flatMap fun o => [false, true].map fun c => b (Review.holdSettles o c)
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -86,6 +116,9 @@ def main : IO Unit := do
       q (if r.strength = .required then "required" else "optional") ++ ", \"active\": " ++ (if r.active then "true" else "false") ++ "}") ++ "]",
     "  \"review_table\": " ++ arr reviewTable,
     "  \"taken_table\": " ++ q takenTable,
+    "  \"row_table\": " ++ arr rowTable,
+    "  \"peers_table\": " ++ q peersTable,
+    "  \"hold_table\": " ++ q holdTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"

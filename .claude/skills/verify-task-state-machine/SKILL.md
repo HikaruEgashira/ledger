@@ -24,7 +24,7 @@ Covered code (sync commit below):
 | a host's `src/reconcile.mjs` `REFUSAL_PROBE_MS`, `refusalState`, `markRefusal`, `triageHold` | `Issue.lean` `refuse`, `holdExpire`; fairness F1 |
 | a host model routing recurrence ladder (`RECURRENCE_LADDER`, in progress) | `formal/Formal/Ladder.lean` |
 | a host's `scripts/review_worker.py` `DECISIONS`, `RELEASE_WAITING`, `RELEASE_TIMEOUT`, `release_action` | `Pr.lean` |
-| ledger `packages/core/src/review-request.ts` `isRequested`, `scopeOf`, `takenByOther`, `admitted` | `formal/Formal/Review.lean`; `model.json` `review_table`, `taken_table` |
+| ledger `packages/core/src/review-request.ts` `reviewRequests`, `isRequested`, `scopeOf`, `peers`, `takenByOther`, `admitted`, `holdSettles`; `app/src/queue.ts` `targets`, `plan` silent hold | `formal/Formal/Review.lean`; `model.json` `review_table`, `taken_table`, `row_table`, `peers_table`, `hold_table` |
 
 A change also counts when it adds a new path that writes these labels or fields (a new event), even in another file.
 

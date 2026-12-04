@@ -44,13 +44,21 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、リモートの host `src/ledger.mjs` |
 | P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `review_worker.py` `release_action` |
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
-| R1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
-| R2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
-| R3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
-| R4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
-| R5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
-| R6 | 他の人の承認後も REVIEW_REQUIRED の PR は外れない | `Formal.Review.review_required_not_taken` | 同上 |
-| R7 | 他の人のレビューがなければ PR は外れない | `Formal.Review.unreviewed_admitted` | `review-request.ts` `admitted` |
+| RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
+| RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
+| RQ3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
+| RQ4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
+| RQ5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
+| RQ6 | 他の人の承認後も REVIEW_REQUIRED の PR は外れない | `Formal.Review.review_required_not_taken` | 同上 |
+| RQ7 | 他の人のレビューがなければ PR は外れない | `Formal.Review.unreviewed_admitted` | `review-request.ts` `admitted` |
+| RQ8 | 結論が必要なのは、有効かつ required の依頼があるときに限る（同値） | `Formal.Review.requested_iff` | `review-request.ts` `isRequested` |
+| RQ9 | スコープが direct になるのは、有効な依頼のどれもスコープを持たないときに限る（同値） | `Formal.Review.scopeOf_none_iff` | `review-request.ts` `scopeOf` |
+| RQ10 | direct 以外のスコープは必ず有効な依頼のどれかから来る | `Formal.Review.scopeOf_some_mem` | 同上 |
+| RQ11 | PR がキューから外れるのは、依頼がなく、人のレビューがあり、bot 作成でなく、追加承認待ちでないときに限る（同値） | `Formal.Review.admitted_false_iff` | `review-request.ts` `admitted`、`takenByOther` |
+| RQ12 | 他の人のレビュー扱いになるのは、人間（作者・自分・bot 以外）の approve / request changes / comment に限る（同値） | `Formal.Review.peers_reviewed_iff` | `review-request.ts` `peers` |
+| RQ13 | 作者・自分・bot のレビューだけでは PR は外れない | `Formal.Review.non_human_reviews_never_take` | 同上 |
+| RQ14 | 行が結論を要求するのは、GitHub の依頼が有効、タスクからの依頼、他ツールの required 依頼のいずれかのときに限り、poller の拾い上げは要求しない（等式） | `Formal.Review.row_requested_iff` | `review-request.ts` `reviewRequests` |
+| RQ15 | 結論を負う run は、きれいに終了しても done にならず再試行される | `Formal.Review.owed_never_settles` | `review-request.ts` `holdSettles`、`queue.ts` `plan` |
 
 ## 証明の要点
 
@@ -73,6 +81,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
+- レビュー依頼 (RQ1–RQ15) で conformance が全域を比べるのは `takenByOther` (16 通り) と `holdSettles` (4 通り) です。`isRequested`、`scopeOf`、`reviewRequests` は語彙 5 件と 96 行、`peers` は長さ 2 以下のレビュー列 × bot 作成 × REVIEW_REQUIRED (1684 通り) の有限表で比べ、任意長の一般性は Lean の同値定理 (RQ8–RQ14) が担います。ログインの分類 (`isBotLogin`、`exclude_authors`) と `queue.ts` の `targets` の他の条件 (draft、承認済み head、スコープ除外) はモデル外です。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
 
