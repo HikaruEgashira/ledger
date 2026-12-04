@@ -106,4 +106,4 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 
 ## 保守
 
-コードを変えたら [`.claude/skills/verify-task-state-machine`](../.claude/skills/verify-task-state-machine/SKILL.md) に従って確かめます。検証を通さずに入った変更をまとめて追いつかせるときは [`.claude/skills/maintain-task-state-machine-verification`](../.claude/skills/maintain-task-state-machine-verification/SKILL.md) を使います。
+検証の対象と sync commit は [`formal/coverage.json`](../formal/coverage.json) が正本で、`formal/check.sh` が実在を確かめます。コードを変えたら [`.claude/skills/verify-task-state-machine`](../.claude/skills/verify-task-state-machine/SKILL.md) に従って確かめます。検証を通さずに入った変更をまとめて追いつかせるときは [`.claude/skills/maintain-task-state-machine-verification`](../.claude/skills/maintain-task-state-machine-verification/SKILL.md) を使います。
