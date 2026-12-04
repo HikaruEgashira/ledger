@@ -1,6 +1,6 @@
 // Ledger errors whose cause is known: each is a pure predicate over the row, so the same row always gets the same verdict.
 // A triage that finds a new cause adds an entry here with a test in known-errors.test.ts.
-import { UNAVAILABLE_RE } from "./reviewctl/core.ts";
+import { EVIDENCE_MISSING_RE, UNAVAILABLE_RE } from "./reviewctl/core.ts";
 
 type Row = Record<string, any>;
 export interface KnownError {
@@ -25,8 +25,8 @@ export const KNOWN_ERRORS: KnownError[] = [
   },
   {
     id: "evidence-artifact-missing",
-    handling: "Frozen evidence file was deleted; loadArtifact treats ENOENT as no evidence and sync requeues the row for review.",
-    match: (r) => /^cannot read evidence artifact .*: ENOENT\b/.test(err(r)),
+    handling: "Frozen evidence file was deleted; loadArtifact treats ENOENT as no evidence and sync targets the row (EVIDENCE_MISSING_RE) and requeues it for review.",
+    match: (r) => EVIDENCE_MISSING_RE.test(err(r)),
   },
   {
     id: "request-changes-write-rejected-422",
