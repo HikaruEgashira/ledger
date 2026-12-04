@@ -13,6 +13,9 @@ const issue = (x: Partial<Issue> = {}): Issue => ({
 });
 const opened = (x: Partial<Extract<Event, { event: "opened" }>> = {}): Event => ({ event: "opened", url: URL, at: "2026-12-01T00:00:00Z", title: "t", trusted: true, severity: "high", ...x });
 const closed = (at: string, x: Partial<Extract<Event, { event: "closed" }>> = {}): Event => ({ event: "closed", url: URL, at, by: "owner", by_type: "User", reason: "completed", ...x });
+const strong = (at: string, x: Partial<Extract<Event, { event: "triaged" }>> = {}): Event => ({
+  event: "triaged", url: URL, at, cycle: 1, attribution: "strong", note: "n", basis: "own-credential", issuance: "a85105f0", record: "https://github.com/o/r/pull/358", ...x,
+});
 const tmp = () => `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/sec-`)}/security-escalations.jsonl`;
 const DAY = 86_400_000;
 const T0 = Date.parse("2026-12-01T00:00:00Z");
@@ -37,8 +40,8 @@ describe("lifecycle", () => {
     expect(e).toMatchObject({ cycle: 2, status: "open", triaged: false });
     expect(e.unresolved_ms).toBe(3 * DAY);
   });
-  it("verifies a human completed closure only after it settles, measuring open to close", () => {
-    const ev = [opened(), closed("2026-12-01T10:00:00Z")];
+  it("verifies a human completed closure over a supported strong only after it settles, measuring open to close", () => {
+    const ev = [opened(), strong("2026-12-01T09:00:00Z"), closed("2026-12-01T10:00:00Z")];
     expect(fold(ev, Date.parse("2026-12-01T10:00:00Z") + SETTLE_MS - 1)[0]!.status).toBe("closed_pending");
     const v = fold(ev, Date.parse("2026-12-01T10:00:00Z") + SETTLE_MS)[0]!;
     expect(v).toMatchObject({ status: "verified", ttv_ms: 10 * 3_600_000 });
@@ -53,6 +56,30 @@ describe("lifecycle", () => {
     expect(w.status).toBe("closed_weak");
     expect(w.unresolved_ms).toBe(5 * DAY);
     expect(fold([opened(), closed("2026-12-01T01:00:00Z", { reason: "duplicate", by_type: "Bot" })], later)[0]!.status).toBe("duplicate");
+  });
+  it("only a supported strong of this cycle, closed as completed by a known human, is verified and counted in TTV", () => {
+    const later = T0 + 5 * DAY;
+    const at = (ev: Event[]) => fold(ev, later)[0]!;
+    // Uninvestigated: a human close alone is not verification.
+    expect(at([opened(), closed("2026-12-01T01:00:00Z")])).toMatchObject({ status: "closed_untriaged", ttv_ms: undefined, unresolved_ms: 5 * DAY });
+    // Strong recorded before #99: no own-issuance basis.
+    expect(at([opened(), strong("2026-12-01T00:30:00Z", { basis: undefined, issuance: undefined, record: undefined }), closed("2026-12-01T01:00:00Z")]).status).toBe("closed_unsupported");
+    expect(at([opened(), strong("2026-12-01T00:30:00Z", { record: "http://x" }), closed("2026-12-01T01:00:00Z")]).status).toBe("closed_unsupported");
+    // Unknown actor: the timeline did not name a person.
+    expect(at([opened(), strong("2026-12-01T00:30:00Z"), closed("2026-12-01T01:00:00Z", { by: "", by_type: "" })]).status).toBe("closed_unverified");
+    expect(at([opened(), strong("2026-12-01T00:30:00Z"), closed("2026-12-01T01:00:00Z", { by: "ghost", by_type: "" })]).status).toBe("closed_unverified");
+    expect(at([opened(), strong("2026-12-01T00:30:00Z"), closed("2026-12-01T01:00:00Z", { by: "", by_type: "User" })]).status).toBe("closed_unverified");
+    // Untrusted Issue is never verified.
+    expect(at([opened({ trusted: false, reason: "marker" }), strong("2026-12-01T00:30:00Z"), closed("2026-12-01T01:00:00Z")]).status).toBe("closed_unverified");
+    // A voided strong is no investigation.
+    const voided: Event = { event: "retriage", url: URL, at: "2026-12-01T00:40:00Z", cycle: 1, reason: "audit log unread" };
+    expect(at([opened(), strong("2026-12-01T00:30:00Z"), voided, closed("2026-12-01T01:00:00Z")]).status).toBe("closed_untriaged");
+    // Reopen: the previous cycle's strong does not carry over.
+    const reopen: Event[] = [opened(), strong("2026-12-01T00:30:00Z"), closed("2026-12-01T01:00:00Z"), { event: "reopened", url: URL, at: "2026-12-01T02:00:00Z", by: "o" }, closed("2026-12-01T03:00:00Z")];
+    expect(at(reopen)).toMatchObject({ cycle: 2, status: "closed_untriaged" });
+    const v = at([...reopen, strong("2026-12-01T02:30:00Z", { cycle: 2 })]);
+    expect(v).toMatchObject({ cycle: 2, status: "verified", verified_at: "2026-12-01T03:00:00Z", ttv_ms: 3 * 3_600_000 });
+    expect(stats([v, at([opened({ url: "https://github.com/o/r/issues/8" }), closed("2026-12-01T01:00:00Z", { url: "https://github.com/o/r/issues/8" })])])).toMatchObject({ verified: 1, ttv_hours_median: 3, by_status: { verified: 1, closed_untriaged: 1 } });
   });
   it("appending the same events again is a no-op", () => {
     const p = tmp();

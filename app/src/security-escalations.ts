@@ -14,7 +14,11 @@ const ROOT = resolve(import.meta.dir, "../..");
 export const EVENTS = join(ROOT, "logs", "security-escalations.jsonl");
 const SEEN = join(ROOT, "logs", "security-escalations-seen.json");
 export const SKILL = "skills/triage-security-escalation/SKILL.md";
-/** A closure counts as verified only after it stayed closed this long (a hasty close is often reopened). */
+/**
+ * A closure counts as verified only after it stayed closed this long (a hasty close is often reopened), and only when the
+ * Issue is trusted, this cycle's latest unvoided investigation is a supported strong, and a known human closed it as completed.
+ * TTV is opened_at (Issue creation) → closed_at of that close; verified_at is the close time, not the settle time.
+ */
 export const SETTLE_MS = 24 * 3_600_000;
 /** Lower runs first: security outranks error triage (0), reviews (50), tasks and own PRs. */
 export const PRIORITY = { critical: -30, high: -20, other: -10 } as const;
@@ -143,7 +147,17 @@ export function append(events: Event[], path = EVENTS): Event[] {
   return fresh;
 }
 
-export type Status = "open" | "closed_pending" | "verified" | "closed_unverified" | "closed_weak" | "duplicate";
+/**
+ * closed_unverified: not a completed close by a known human (bot, unknown actor, not planned) or an untrusted Issue;
+ * closed_untriaged: closed with no live investigation in this cycle; closed_weak: investigated as weak or none;
+ * closed_unsupported: strong without the own-issuance basis (recorded before #99, or written past the CLI).
+ */
+export type Status = "open" | "closed_pending" | "verified" | "closed_unverified" | "closed_untriaged" | "closed_weak" | "closed_unsupported" | "duplicate";
+type Triaged = Extract<Event, { event: "triaged" }>;
+/** A strong verdict that carries the basis tying it to the event's own credential issuance. */
+export const supportedStrong = (t: Triaged | undefined): boolean => t?.attribution === "strong" && verdictError("strong", t) === null;
+/** Verification is judged on a person's close; a bot or an actor the timeline did not name is not one. */
+export const humanClose = (c: Extract<Event, { event: "closed" }>): boolean => c.by_type === "User" && !!c.by.trim();
 export interface Escalation {
   url: string;
   title: string;
@@ -181,13 +195,15 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
     const cycle = 1 + moves.filter((e) => e.event === "reopened").length;
     const last = moves.at(-1) as Extract<Event, { event: "closed" }> | undefined;
     const voided = es.filter((e) => e.event === "retriage" && e.cycle === cycle).map((e) => e.at).sort().at(-1) ?? "";
-    const triage = es.filter((e): e is Extract<Event, { event: "triaged" }> => e.event === "triaged" && e.cycle === cycle && e.at > voided).at(-1);
+    const triage = es.filter((e): e is Triaged => e.event === "triaged" && e.cycle === cycle && e.at > voided).at(-1);
     let status: Status = "open";
     if (last?.event === "closed") {
       const reason = last.reason.toLowerCase();
       if (reason === "duplicate") status = "duplicate";
-      else if (reason !== "completed" || last.by_type === "Bot") status = "closed_unverified";
-      else if (triage && triage.attribution !== "strong") status = "closed_weak";
+      else if (reason !== "completed" || !humanClose(last) || !o.trusted) status = "closed_unverified";
+      else if (!triage) status = "closed_untriaged";
+      else if (triage.attribution !== "strong") status = "closed_weak";
+      else if (!supportedStrong(triage)) status = "closed_unsupported";
       else status = now - Date.parse(last.at) >= SETTLE_MS ? "verified" : "closed_pending";
     }
     const verified = status === "verified" ? last!.at : undefined;
