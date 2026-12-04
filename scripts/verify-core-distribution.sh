@@ -17,6 +17,8 @@ actual="sha512-$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)"
 [[ "$actual" == "$expected" ]]
 printf '{"name":"core-consumer-smoke","private":true,"dependencies":{"@hikae/ledger-core":"%s"}}\n' "$version" > package.json
 bun install --registry https://registry.npmjs.org
+tar -xzf package.tgz
+diff -qr package node_modules/@hikae/ledger-core
 bun --no-install -e '
   import * as core from "@hikae/ledger-core";
   for (const key of ["applyReview", "applyRelease", "answerRow", "applyIssue", "withStoredLabels", "toIssueCard"])
