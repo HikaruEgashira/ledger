@@ -12,6 +12,10 @@ describe("known errors", () => {
       "cannot read evidence artifact review-artifacts/records/C-FO--security-assessment-workspace--513.46b4bd3574475c03.json: ENOENT: no such file or directory, open '/x/review-artifacts/records/a.json'",
       "evidence-artifact-missing",
     ],
+    [
+      "commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)",
+      "request-changes-write-rejected-422",
+    ],
   ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));
   it("leaves unknown errors to triage", () => expect(knownError(row("schema mismatch"))).toBeNull());
   it("has unique ids", () => expect(new Set(KNOWN_ERRORS.map((k) => k.id)).size).toBe(KNOWN_ERRORS.length));

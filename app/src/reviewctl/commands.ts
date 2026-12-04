@@ -492,6 +492,37 @@ export function commandRequestChanges(args: Args): void {
     }
     if (result.returncode) {
       const rejected = rejectedWriteStatus(result);
+      // A rejected duplicate write (422) leaves the earlier identical request standing on GitHub: settle on it.
+      let standing: Obj | null = null;
+      if (rejected !== null) {
+        try {
+          const post = ghView(row.url);
+          if (
+            post.baseRefOid === baseSha &&
+            post.headRefOid === headSha &&
+            (post.changeRequestReviews ?? []).some((r: Obj) => r.commit === headSha)
+          )
+            standing = post;
+        } catch (e) {
+          if (!(e instanceof ReviewCtlError)) throw e;
+        }
+      }
+      if (standing) {
+        row.live = standing;
+        row.last_synced_at = timestamp();
+        row.status = "changes_requested";
+        row.change_request = {
+          base_sha: baseSha,
+          head_sha: headSha,
+          body_sha256: bodyDigest,
+          submitted_at: timestamp(),
+          write_outcome: "confirmed",
+          verification: "confirmed",
+        };
+        row.last_error = null;
+        writeLedger(args.ledger, rows);
+        return { action: "changes_requested", head_sha: headSha, url: row.url };
+      }
       row.status = "error";
       const changeRequest: Obj = {
         base_sha: baseSha,
