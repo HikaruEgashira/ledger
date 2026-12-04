@@ -1,8 +1,6 @@
 # Core SDK: `@hikae/ledger-core`
 
-ledger is the core; hikaevi (gh-intel/hikaevi) is a remote host that runs the same core on AWS Lambda and gh-aw
-workflows. The relationship mirrors libghostty and the ghostty app: the core is a pure library published to npm, and each
-host embeds it only through the published package, never by copying source.
+ローカルアプリは同じチェックアウトの `packages/core/src` を Bun から直接読み込む。別リポジトリのホストは公開パッケージのバージョンを固定する。
 
 ## Package
 
@@ -18,8 +16,9 @@ host embeds it only through the published package, never by copying source.
 | Issue stage | `ISSUE_STAGES`, `issueStage` (labels/state -> triage/queued/in_progress/verifying/human_required/backlog/completed/closed) | webhook normalisation, admission blockers, board rendering |
 | Ports | `StateStore`, `Clock` | DynamoDB/S3 adapters (hikaevi), SQLite/files (ledger) |
 
-Planned next (each a minor release): PR ledger row transitions (`PRE_MERGE`, `needsReview`, `invalidate`), decision /
-summarizer schema, GitHub and LLM ports.
+Planned next (each a minor release): GitHub and LLM ports.
+
+0.2.0 のルート export は PR のレビュー・リリース遷移、回答と履歴の生成、表示用カードを提供する。0.3.0 では `applyIssue`、`withStoredLabels`、`toIssueCard` を追加した。キューの待機理由はホストが関数として渡す。
 
 ## Versioning and release
 

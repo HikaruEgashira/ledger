@@ -1,3 +1,4 @@
+import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { org } from "../lib/org.ts";
 import * as store from "../lib/store.ts";
 import {
@@ -35,22 +36,7 @@ export const DEFAULT_LEDGER = join(ROOT, "pull_requests.jsonl");
 export const THREAD_METHODS = new Set(["gh", "unavailable"]);
 // Hash-locked artifacts recorded before thread verification moved to gh.
 export const LEGACY_THREAD_METHODS = new Set(["github-connector", "browser"]);
-export const ACTIVE_STATUSES = new Set([
-  "queued",
-  "reviewing",
-  "waiting_ci",
-  "changes_requested",
-  "ready_to_approve",
-  "approval_pending_verification",
-  "approved",
-  "human_required",
-  "merged_waiting_release",
-  "release_in_progress",
-  "post_release_monitoring",
-  "recovering",
-  "recovered_monitoring",
-  "error",
-]);
+export const ACTIVE_STATUSES = new Set<string>(ACTIVE);
 export const POST_MERGE_STATUSES = new Set([
   "merged_waiting_release",
   "release_in_progress",
@@ -60,7 +46,7 @@ export const POST_MERGE_STATUSES = new Set([
   "completed",
 ]);
 // delivery_abandoned: merged but out of our delivery scope (not approved by us, or past the monitoring window).
-export const ALL_STATUSES = new Set([...ACTIVE_STATUSES, "completed", "closed", "delivery_abandoned"]);
+export const ALL_STATUSES = new Set<string>(ALL);
 export const HUMAN_REASON_CODES = new Set([
   "required-human-identity",
   "business-risk-acceptance",
