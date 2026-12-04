@@ -12,6 +12,7 @@ import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
+import { errorTargets, triagePrompt } from "./error-triage.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -33,7 +34,7 @@ const UNLANDED_APPROVALS = new Set(["write-rejected", "write-outcome-unknown"]);
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 export interface Job {
   url: string;
-  kind?: "authored" | "task";
+  kind?: "authored" | "task" | "triage";
   scope: string;
   head: string;
   updated: string;
@@ -66,13 +67,16 @@ export interface Job {
   nudged?: boolean;
   /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
   editable?: boolean;
+  /** Triage: ledger rows sharing one error signature. */
+  members?: string[];
+  error?: string;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
 export interface Target {
   url: string;
   /** "authored": the user's own PR, answered by the respond prompt instead of a review. */
-  kind?: "authored" | "task";
+  kind?: "authored" | "task" | "triage";
   scope: string;
   head: string;
   updated: string;
@@ -83,6 +87,8 @@ export interface Target {
   requested?: boolean;
   /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
   editable?: boolean;
+  members?: string[];
+  error?: string;
 }
 
 export function rowScope(row: Row): string | null {
@@ -212,7 +218,7 @@ export function plan(
       // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
       const out = job.attempts >= MAX_ATTEMPTS;
       next[url] = { ...job, state: out ? "exhausted" : "waiting", next_at: out ? undefined : new Date(now + BACKOFF_MS).toISOString() };
-    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested, editable: t.editable };
+    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested, editable: t.editable, members: t.members, error: t.error };
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
@@ -281,6 +287,7 @@ const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
   const command: string[] = config.worker_command;
+  if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
   if (job.kind === "task")
     return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
@@ -441,7 +448,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
     lastGithubBlock = until;
   } else lastGithubBlock = null;
-  const { queue, start } = plan(q, [...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
+  const { queue, start } = plan(q, [...errorTargets(rows), ...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
   const logPath = join(root, "logs/review-poller/worker.log");
   const log = openSync(logPath, "a");
   let failure: Error | null = null;

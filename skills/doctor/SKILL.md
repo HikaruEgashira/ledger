@@ -31,6 +31,8 @@ Follow the item through the pipeline and stop at the first stage that did not do
 3. Execution: if the job failed, read its session in `logs/review-poller/worker.log` by `session_id`. A last result with `duration_api_ms":0` means the worker never reached the API (login, network).
 4. Verdict: if the job finished, read why the ledger did not advance (`decision.reasons`, `last_error`).
 
+Ledger `error` rows do not wait for a scan: the queue starts one top-priority `triage:<hash>` job per error signature (URLs, SHAs, numbers and quoted values masked, see `app/src/error-triage.ts`), listing every row with that error. Errors matching `references/known-errors.json` or the outage regex never start a triage. When a triage job finds the cause, add an entry there (`id`, `pattern` regex, `handling`) so the next occurrence is handled deterministically.
+
 Check `references/causes.md` for causes seen before. When the cause is new, append it there: symptom, how to confirm, recovery, and the code fix if one landed.
 
 ## 3. Recover

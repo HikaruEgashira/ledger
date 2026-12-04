@@ -1,0 +1,7 @@
+[
+  {
+    "id": "delivery-monitoring-gave-up",
+    "pattern": "delivery monitoring gave up",
+    "handling": "Terminal by design: delivery tracking stopped after its budget; nothing to triage."
+  }
+]
