@@ -13,6 +13,7 @@ import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
@@ -33,7 +34,7 @@ const UNLANDED_APPROVALS = new Set(["write-rejected", "write-outcome-unknown"]);
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 export interface Job {
   url: string;
-  kind?: "authored" | "task" | "triage";
+  kind?: "authored" | "task" | "triage" | "security";
   scope: string;
   head: string;
   updated: string;
@@ -75,7 +76,7 @@ type Row = Record<string, any>;
 export interface Target {
   url: string;
   /** "authored": the user's own PR, answered by the respond prompt instead of a review. */
-  kind?: "authored" | "task" | "triage";
+  kind?: "authored" | "task" | "triage" | "security";
   scope: string;
   head: string;
   updated: string;
@@ -292,6 +293,7 @@ function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
   const command: string[] = config.worker_command;
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
+  if (job.kind === "security") return securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
   if (job.kind === "task")
     return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
@@ -439,11 +441,13 @@ const SCRIPT = '"$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // A live pre-check skips the agent when the ball already left the author since the ledger was synced.
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+// An escalation is done only when its current cycle carries an investigation record.
+const SECURITY_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
 let lastGithubBlock: string | null = null;
 const runningCount = (q: Queue) => Object.values(q).filter((j) => j.state === "running").length;
 
-export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = []): Job[] {
+export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
   // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
@@ -455,7 +459,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
     lastGithubBlock = until;
   } else lastGithubBlock = null;
-  const { queue, start } = plan(q, [...errorTargets(rows), ...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
+  const { queue, start } = plan(q, [...errorTargets(rows), ...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const })), ...security.map((t) => ({ ...t, kind: "security" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
   const logPath = join(root, "logs/review-poller/worker.log");
   const log = openSync(logPath, "a");
   let failure: Error | null = null;
@@ -471,7 +475,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.session_id = resume ?? crypto.randomUUID();
         const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env = {
-          ...process.env,
+          ...(job.kind === "security" ? securityEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           LEDGER_JOB: "1",
@@ -480,8 +484,9 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
           QUEUE_TASKS: join(root, "app/src/tasks.ts"),
+          QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
         };
-        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : SCRIPT, "sh", ...args], {
+        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : SCRIPT, "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
