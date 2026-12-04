@@ -559,6 +559,8 @@ export function loadArtifact(row: Obj, root = ROOT): Obj | null {
     payload = readFileSync(path);
     artifact = JSON.parse(payload.toString("utf8"));
   } catch (e) {
+    // A deleted frozen record is the same as no evidence: the row goes back to review instead of erroring forever.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw new ReviewCtlError(
       `cannot read evidence artifact ${rel}: ${isErrno(e) ? (e as Error).message : (e as Error).message}`,
     );
