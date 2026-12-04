@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
+import { append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, verdictError, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
 import { plan, type Target } from "./queue.ts";
 
 const cfg = config({
@@ -131,5 +131,20 @@ describe("worker", () => {
     expect(args.slice(-2)).toEqual(["-p", "prompt"]);
     expect(args).toContain("Bash(gh issue close:*)");
     expect(args).toContain("Bash(aws sts assume-role:*)");
+  });
+});
+
+describe("verdict", () => {
+  it("records strong only on the event's own credential issuance and a specific record", () => {
+    const rec = "https://github.com/o/r/pull/358";
+    // Same session name, earlier writes by another issuance: no basis tying this issuance.
+    expect(verdictError("strong", {})).toMatch(/at most weak/);
+    expect(verdictError("strong", { basis: "session-name", issuance: "1b5f2165", record: rec })).toMatch(/at most weak/);
+    expect(verdictError("strong", { basis: "own-credential", record: rec })).toMatch(/--issuance/);
+    expect(verdictError("strong", { basis: "own-credential", issuance: "a85105f0" })).toMatch(/--record/);
+    expect(verdictError("strong", { basis: "own-credential", issuance: "a85105f0", record: rec })).toBeNull();
+    expect(verdictError("strong", { basis: "named-issuance", issuance: "1b5f2165", record: rec })).toBeNull();
+    expect(verdictError("weak", {})).toBeNull();
+    expect(verdictError("none", {})).toBeNull();
   });
 });
