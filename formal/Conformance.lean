@@ -174,6 +174,16 @@ def graphs : List (List Authored.Node) :=
 def stackOfTable : List String := graphs.flatMap fun g => g.map fun row =>
   String.join ((Authored.stackOf row g).map fun n => toString n.id)
 
+/-! Review action over every fact combination; mirrored in check-core.mjs. -/
+def VERDICTS : List Action.Verdict := [.approve, .changesRequested, .humanRequired]
+def achar : Action.Act → String
+  | .review => "r" | .changesRequested => "c" | .humanRequired => "h" | .waitCi => "w" | .approve => "a"
+/-- Row k: verdict = k % 3, then bits of k / 3 in Facts field order (artifact … incomplete). -/
+def actionTable : String := String.join <| (List.range (3 * 4096)).map fun k =>
+  let m := k / 3
+  achar (Action.reviewAction (Action.Facts.mk (bits m 0) (bits m 1) VERDICTS[k % 3]! (bits m 2) (bits m 3) (bits m 4)
+    (bits m 5) (bits m 6) (bits m 7) (bits m 8) (bits m 9) (bits m 10) (bits m 11)))
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -223,6 +233,7 @@ def main : IO Unit := do
     "  \"reconcile_table\": " ++ q reconcileTable,
     "  \"classify_table\": " ++ q classifyTable,
     "  \"stackof_table\": " ++ arr stackOfTable,
+    "  \"action_table\": " ++ q actionTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"
