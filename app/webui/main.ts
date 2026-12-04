@@ -108,7 +108,7 @@ function showLogsFor(link: string) {
 let side: string | null = null;
 function openSide(url: string | null) {
   side = url;
-  if (url) void loadSummary(url), void loadTodos(url);
+  if (url) void loadSummary(url), void loadTodos(url), void loadThread(url);
   render();
 }
 // Agentic summary written by the worker itself right after its session ended (session_summary).
@@ -118,6 +118,16 @@ async function loadSummary(url: string) {
     const res = await fetch(`/api/summary?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     if (!res.ok) return;
     summaries.set(url, await res.json());
+    if (side === url) render();
+  } catch {}
+}
+// Conversation a source's sync stored (threads table); null = sync never read it, shown as such.
+const threads = new Map<string, { source: string; messages: { author: string; at: string; text: string }[]; fetched_at: string } | null>();
+async function loadThread(url: string) {
+  try {
+    const res = await fetch(`/api/thread?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    threads.set(url, await res.json());
     if (side === url) render();
   } catch {}
 }
@@ -181,7 +191,15 @@ function renderSide() {
   const todoList = el("ol", "side-todos");
   for (const t of td) todoList.append(el("li", t.status, t.status === "in_progress" && t.activeForm ? t.activeForm : t.subject));
   const todo = td.length ? [el("h3", null, `Todo · ${td.filter((t) => t.status === "completed").length}/${td.length}`), todoList] : [];
-  root.replaceChildren(head, sub, prog, bar, steps, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+  const th = threads.get(r.url);
+  const thList = el("ol", "side-thread");
+  for (const m of th?.messages ?? []) {
+    const li = el("li");
+    li.append(el("time", null, fmtJst(m.at).slice(5, 16)), el("b", null, m.author), el("div", null, m.text));
+    thList.append(li);
+  }
+  const thread = th ? [el("h3", null, `スレッド · 取得 ${fmtJst(th.fetched_at).slice(5, 16)}`), thList] : threads.has(r.url) && r.pr_number == null ? [el("h3", null, "スレッド"), el("div", "side-sub", "未取得")] : [];
+  root.replaceChildren(head, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);

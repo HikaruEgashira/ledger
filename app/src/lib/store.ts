@@ -20,6 +20,7 @@ export function schema(db: Database): Database {
     CREATE INDEX IF NOT EXISTS log_links_log ON log_links (log_id);
     CREATE TABLE IF NOT EXISTS log_cursor (path TEXT PRIMARY KEY, offset INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS worker_sessions (session_id TEXT PRIMARY KEY, links TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS threads (url TEXT PRIMARY KEY, id TEXT NOT NULL, source TEXT NOT NULL, scope TEXT, messages TEXT NOT NULL, activity TEXT NOT NULL, fetched_at TEXT NOT NULL);
   `);
   return db;
 }
@@ -31,6 +32,9 @@ export function storeDb(dir = ROOT): Database {
   if (!db) dbs.set(file, (db = schema(new Database(file, { create: true, strict: true }))));
   return db;
 }
+
+/** The store a ledger path's records live in. */
+export const dbFor = (path: string): Database => locate(path).db;
 
 // Repository files live under ROOT; elsewhere (tests, alternate ledgers) the store sits beside the ledger, above any logs/ directory.
 function locate(path: string): { db: Database; name: string } {

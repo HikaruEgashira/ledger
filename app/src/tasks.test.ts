@@ -20,6 +20,8 @@ describe("tasks", () => {
     expect(() => validate(I())).not.toThrow();
     expect(() => validate(I({ source: "slack" }))).toThrow(); // source mismatch with url
     expect(() => validate(I({ url: "https://evil.example/x" }))).toThrow();
+    expect(validate(I({ thread: [{ author: "a", at: now, text: "x" }] })).thread).toEqual([{ author: "a", at: now, text: "x" }]);
+    expect(() => validate(I({ thread: [{ author: "a" }] as never }))).toThrow(); // a partial thread is never stored
   });
   it("derives ids from urls so a masked id is ignored", () => {
     const url = "https://x.slack.com/archives/C01ABC/p1794971997292459";
