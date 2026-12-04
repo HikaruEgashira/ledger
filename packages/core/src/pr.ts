@@ -1,4 +1,4 @@
-// PR ledger row statuses and the invalidation transition, shared by ledger (app/src/ledger.ts) and hikaevi
+// PR ledger row statuses and the invalidation transition, shared by ledger (app/src/ledger.ts) and the remote host
 // (src/ledger.mjs). ledger's authored-PR statuses are part of the union.
 
 export const ACTIVE_STATUSES = ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",

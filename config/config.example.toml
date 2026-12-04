@@ -25,6 +25,12 @@ launchd_label_prefix = "com.example"
 # task_sources = ["jira"]
 # Run the browser proxy on the resident server: take in factory:needs-browser issues and run their browser-steps (docs/browser-proxy.md).
 # browser_proxy = true
+# Owners searched for factory:needs-browser issues (default: org), and extra domains the proxy may open
+# (each also allows its subdomains) besides github.com, dash.cloudflare.com and the AWS console.
+# browser_owners = ["example-org"]
+# browser_host_domains = ["example.com"]
+# Owners whose issues hold plans, searched before a question reaches the human (app/src/escalation.ts; default: org).
+# plan_owners = ["example-org"]
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
 # task_jira_keywords = ["your-handle", "\"exact phrase\""]
 # Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).

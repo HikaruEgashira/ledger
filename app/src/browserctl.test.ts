@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { allowedUrl, APPROVED, assertTask, bodyKey, tickPlan, authChallenge, awaitApproval, closeHumanTurn, collect, mobileCode, mobileDispatchArgs, mobileReason, pickMobile } from "./browserctl.ts";
+import { allowedUrl, hosts, owners, APPROVED, assertTask, bodyKey, tickPlan, authChallenge, awaitApproval, closeHumanTurn, collect, mobileCode, mobileDispatchArgs, mobileReason, pickMobile } from "./browserctl.ts";
 import { readTasks, writeTasks } from "./tasks.ts";
 
 describe("browserctl", () => {
   test("only https on allowed hosts", () => {
-    expect(allowedUrl("https://github.com/organizations/gh-intel/settings/apps")).toBe(true);
-    expect(allowedUrl("https://evi.gh-intel.com/")).toBe(true);
+    expect(allowedUrl("https://github.com/organizations/example-org/settings/apps")).toBe(true);
+    expect(allowedUrl("https://dash.cloudflare.com/")).toBe(true);
     expect(allowedUrl("http://github.com/")).toBe(false);
     expect(allowedUrl("https://github.com.evil.example/")).toBe(false);
     expect(allowedUrl("not a url")).toBe(false);
+    expect(allowedUrl("https://app.example.com/", hosts({}))).toBe(false);
+    expect(allowedUrl("https://app.example.com/", hosts({ browser_host_domains: ["example.com"] }))).toBe(true);
+    expect(allowedUrl("https://example.com.evil.test/", hosts({ browser_host_domains: ["example.com"] }))).toBe(false);
+    expect(owners({ org: "o" })).toEqual(["o"]);
+    expect(owners({ org: "o", browser_owners: ["a", "b"] })).toEqual(["a", "b"]);
   });
   test("credential steps are the human's", () => {
     expect(authChallenge({ url: "https://github.com/sessions/sudo", text: "", credInput: false })).toContain("auth url");
@@ -17,21 +22,22 @@ describe("browserctl", () => {
     expect(authChallenge({ url: "https://github.com/settings/apps/x", text: "General", credInput: false })).toBeNull();
   });
   test("drives only live browser tasks on the ledger", () => {
-    const row = (o: any) => ({ id: "browser:gh-intel/x#1", source: "browser", ball: "mine", ...o });
-    expect(() => assertTask("browser:gh-intel/x#1", [] as any)).toThrow("not on the ledger");
-    expect(() => assertTask("browser:gh-intel/x#1", [row({ source: "slack" })] as any)).toThrow("not a browser task");
-    expect(() => assertTask("browser:gh-intel/x#1", [row({ ball: "done" })] as any)).toThrow("done");
-    expect(assertTask("browser:gh-intel/x#1", [row({})] as any).id).toBe("browser:gh-intel/x#1");
+    const row = (o: any) => ({ id: "browser:example-org/x#1", source: "browser", ball: "mine", ...o });
+    expect(() => assertTask("browser:example-org/x#1", [] as any)).toThrow("not on the ledger");
+    expect(() => assertTask("browser:example-org/x#1", [row({ source: "slack" })] as any)).toThrow("not a browser task");
+    expect(() => assertTask("browser:example-org/x#1", [row({ ball: "done" })] as any)).toThrow("done");
+    expect(assertTask("browser:example-org/x#1", [row({})] as any).id).toBe("browser:example-org/x#1");
   });
   test("collect is one search call for the label", () => {
     const calls: string[][] = [];
     const out = collect(((a: string[]) => {
       calls.push(a);
-      return { code: 0, stdout: JSON.stringify([{ html_url: "https://github.com/gh-intel/x/issues/1", title: "t", user: { login: "u" }, updated_at: "2026-12-01T00:00:00Z", body: "b" }]), stderr: "", timedOut: false };
-    }) as any);
+      return { code: 0, stdout: JSON.stringify([{ html_url: "https://github.com/example-org/x/issues/1", title: "t", user: { login: "u" }, updated_at: "2026-12-01T00:00:00Z", body: "b" }]), stderr: "", timedOut: false };
+    }) as any, ["example-org"]);
     expect(calls).toHaveLength(1);
+    expect(calls[0]!.join(" ")).toContain("org:example-org");
     expect(calls[0]!.join(" ")).toContain("label:factory:needs-browser");
-    expect(out[0]).toMatchObject({ source: "browser", ball: "mine", url: "https://github.com/gh-intel/x/issues/1" });
+    expect(out[0]).toMatchObject({ source: "browser", ball: "mine", url: "https://github.com/example-org/x/issues/1" });
   });
 });
 
@@ -88,7 +94,7 @@ describe("GitHub Mobile", () => {
 
 describe("the agent closes the human's turn", () => {
   test("while waiting the ledger shows the number and no options", () => {
-    const a = mobileDispatchArgs("browser:gh-intel/x#1", "42", "https://github.com/x");
+    const a = mobileDispatchArgs("browser:example-org/x#1", "42", "https://github.com/x");
     expect(a).not.toContain("--option");
     expect(a.join(" ")).toContain("GitHub Mobile で承認してください（番号 42）");
   });
@@ -96,8 +102,8 @@ describe("the agent closes the human's turn", () => {
     const { mkdtempSync } = require("node:fs");
     const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/browser-`);
     const ledger = `${dir}/tasks.jsonl`;
-    const id = "browser:gh-intel/x#1";
-    writeTasks(ledger, [{ id, source: "browser", axis: "review", url: "https://github.com/gh-intel/x/issues/1", title: "t", ball: "human", question: "GitHub Mobile で承認してください（番号 42）", options: [] } as any]);
+    const id = "browser:example-org/x#1";
+    writeTasks(ledger, [{ id, source: "browser", axis: "review", url: "https://github.com/example-org/x/issues/1", title: "t", ball: "human", question: "GitHub Mobile で承認してください（番号 42）", options: [] } as any]);
     const calls: string[][] = [];
     closeHumanTurn(id, ledger, ((c: string[]) => (calls.push(c), { code: 0, stdout: "", stderr: "", timedOut: false })) as any);
     expect(readTasks(ledger)[0]!.answer).toMatchObject({ choice: APPROVED, by: "auto" });

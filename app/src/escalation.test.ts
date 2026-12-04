@@ -25,6 +25,6 @@ test("in scope passes with its kind in the question", () => {
   const p = tmp();
   expect(gate("t1", "Shield Advanced?", { kind: "cost", monthlyUsd: "3000", planSearch: "s1" }, [search], now, p)).toBe("[費用 月 3000 ドル] Shield Advanced?");
   expect(gate("t2", "S3 を消す?", { kind: "irreversible", planSearch: "s1" }, [search], now, p)).toBe("[不可逆] S3 を消す?");
-  const s = stats([...readLog(p), { event: "resolved", id: "s1", at: "2026-12-03T00:00:00Z", ref: "t3", by: "https://github.com/gh-intel/landing-zone/issues/203" }]);
+  const s = stats([...readLog(p), { event: "resolved", id: "s1", at: "2026-12-03T00:00:00Z", ref: "t3", by: "https://github.com/example-org/plans/issues/203" }]);
   expect(s["2026-11-30"]).toEqual({ dispatched: 2, resolved_by_plan: 1, refused: 0, plan_ratio: 1 / 3 });
 });

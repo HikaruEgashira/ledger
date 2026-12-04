@@ -1,5 +1,5 @@
 /-
-Recurrence escalation ladder (gh-intel/hikaevi model routing). When the same Issue fingerprint recurs, the next run
+Recurrence escalation ladder (remote host model routing). When the same Issue fingerprint recurs, the next run
 moves one rung up a finite ladder of (model, effort); past the top rung the chain escalates to a human: dispatch
 stops, the Issue is held (factory:held) and surfaced on #decide. A verified done resets the chain to the bottom.
 
@@ -13,7 +13,7 @@ structure Rung where
   effort : String
   deriving DecidableEq, Repr
 
-/-- The ladder as shipped in gh-intel/hikaevi src/modelTiers.json (2026-12-04): the one rung between opus/low and
+/-- The ladder as shipped in the remote host src/modelTiers.json (2026-12-04): the one rung between opus/low and
 mythos/low is opus/high. -/
 def RECURRENCE_LADDER : List Rung :=
   [⟨"haiku", "high"⟩, ⟨"haiku", "xhigh"⟩, ⟨"sonnet", "high"⟩, ⟨"opus", "low"⟩, ⟨"opus", "high"⟩,

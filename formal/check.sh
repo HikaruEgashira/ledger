@@ -12,7 +12,7 @@ if [ -n "$bad" ]; then echo "unexpected axioms: $bad" >&2; exit 1; fi
 lake env lean --run Conformance.lean > conformance/model.json.new
 if ! cmp -s conformance/model.json conformance/model.json.new; then
   mv conformance/model.json.new conformance/model.json
-  echo "conformance/model.json was stale; regenerated it — commit it and refresh gh-intel/hikaevi tests/fixtures/formal/model.json" >&2
+  echo "conformance/model.json was stale; regenerated it — commit it and refresh any consumer that pins it" >&2
   exit 1
 fi
 rm conformance/model.json.new

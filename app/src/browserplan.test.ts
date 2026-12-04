@@ -45,7 +45,7 @@ describe("browserplan", () => {
   });
   test("Cloudflare login pages are recognized", () => {
     expect(cloudflareLogin("https://dash.cloudflare.com/login")).toBe(true);
-    expect(cloudflareLogin("https://gh-intel.cloudflareaccess.com/cdn-cgi/access/login")).toBe(true);
+    expect(cloudflareLogin("https://example-org.cloudflareaccess.com/cdn-cgi/access/login")).toBe(true);
     expect(cloudflareLogin("https://github.com/login")).toBe(false);
   });
 });

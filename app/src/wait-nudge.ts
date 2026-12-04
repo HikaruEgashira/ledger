@@ -1,5 +1,5 @@
 // A worker (or a delegate) that ends its turn declaring it will wait for a notification leaves work undone: nothing
-// wakes it again (gh-intel/hikaevi#1411). This detects that ending and words the one push back.
+// wakes it again. This detects that ending and words the one push back.
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
