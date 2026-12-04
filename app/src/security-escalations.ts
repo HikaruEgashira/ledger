@@ -20,6 +20,30 @@ export const SETTLE_MS = 24 * 3_600_000;
 export const PRIORITY = { critical: -30, high: -20, other: -10 } as const;
 export const ATTRIBUTIONS = ["strong", "weak", "none"] as const;
 export type Attribution = (typeof ATTRIBUTIONS)[number];
+/**
+ * What a `strong` verdict rests on. Both tie the record to the event's own credential issuance:
+ * - own-credential: the credential the event's issuance produced made the calls the record names (by access key, not session name);
+ * - named-issuance: the record itself names this issuance (its event id, access key, or the actor's own log of it).
+ * A shared session name, principal, source IP, nearby time, or calls made with another issuance's credential are circumstantial: at most `weak`.
+ */
+export const STRONG_BASES = ["own-credential", "named-issuance"] as const;
+export type StrongBasis = (typeof STRONG_BASES)[number];
+export interface Basis {
+  basis?: string;
+  /** Event id of the credential issuance the event traces to (AssumeRole, GetSessionToken, ...). */
+  issuance?: string;
+  /** URL of the specific record (run, apply log, PR, ticket) that explains it. */
+  record?: string;
+}
+/** Why this verdict cannot be recorded, or null. Only `strong` needs a basis; the others are the safe direction. */
+export function verdictError(a: Attribution, b: Basis): string | null {
+  if (a !== "strong") return null;
+  if (!b.basis || !(STRONG_BASES as readonly string[]).includes(b.basis))
+    return `strong needs --basis ${STRONG_BASES.join("|")}; a shared session name, principal, IP, nearby time or another issuance's calls are at most weak`;
+  if (!b.issuance?.trim()) return "strong needs --issuance <event id of the credential issuance this event traces to>";
+  if (!b.record || !/^https:\/\//.test(b.record)) return "strong needs --record <URL of the specific record>";
+  return null;
+}
 
 export interface Config {
   repos: string[];
@@ -100,7 +124,7 @@ export type Event =
   | { event: "closed"; url: string; at: string; by: string; by_type: string; reason: string }
   | { event: "reopened"; url: string; at: string; by: string }
   | { event: "claimed"; url: string; at: string; cycle: number; label: string }
-  | { event: "triaged"; url: string; at: string; cycle: number; attribution: Attribution; note: string; comment?: string }
+  | { event: "triaged"; url: string; at: string; cycle: number; attribution: Attribution; note: string; comment?: string; basis?: StrongBasis; issuance?: string; record?: string }
   | { event: "asked"; url: string; at: string; cycle: number; question: string }
   /** The operator voids this cycle's investigations (e.g. the audit log was unreadable), so the Issue is investigated again. */
   | { event: "retriage"; url: string; at: string; cycle: number; reason: string };
@@ -303,6 +327,9 @@ if (import.meta.main) {
       attribution: { type: "string" },
       note: { type: "string" },
       comment: { type: "string" },
+      basis: { type: "string" },
+      issuance: { type: "string" },
+      record: { type: "string" },
       reason: { type: "string" },
       kind: { type: "string" },
       "plan-search": { type: "string" },
@@ -334,7 +361,7 @@ if (import.meta.main) {
   }
   const e = url ? current(url) : undefined;
   if (!e) {
-    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
+    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL] [--basis own-credential|named-issuance --issuance ID --record URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
     process.exit(2);
   }
   if (cmd === "show") {
@@ -347,7 +374,10 @@ if (import.meta.main) {
     if (!ATTRIBUTIONS.includes(a)) throw new Error(`--attribution must be ${ATTRIBUTIONS.join("|")}`);
     if (!v.note) throw new Error("--note is required");
     if (v.comment && !v.comment.startsWith(url + "#issuecomment-")) throw new Error("--comment must be a comment URL of this Issue");
-    append([{ event: "triaged", url: url!, at: new Date().toISOString(), cycle: e.cycle, attribution: a, note: v.note.slice(0, 500), ...(v.comment ? { comment: v.comment } : {}) }]);
+    const err = verdictError(a, { basis: v.basis, issuance: v.issuance, record: v.record });
+    if (err) throw new Error(err);
+    const basis = a === "strong" ? { basis: v.basis as StrongBasis, issuance: v.issuance!.trim().slice(0, 200), record: v.record!.slice(0, 500) } : {};
+    append([{ event: "triaged", url: url!, at: new Date().toISOString(), cycle: e.cycle, attribution: a, note: v.note.slice(0, 500), ...(v.comment ? { comment: v.comment } : {}), ...basis }]);
     console.log(`triaged\t${url}\tcycle:${e.cycle}\t${a}`);
     process.exit(0);
   }

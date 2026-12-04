@@ -27,8 +27,10 @@ gh issue view <URL> --comments
 3. Read the cloud audit log around that time (for AWS: CloudTrail `lookup-events` in the event's account and region, `AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=12`): the session's other calls, its origin, and whether anything was written with it.
    `$AWS_PROFILE` may be the Organization's management account rather than the event's account. Then `lookup-events` only covers the management account; read the organization trail instead: find it with `aws cloudtrail describe-trails` (`IsOrganizationTrail`, `CloudWatchLogsLogGroupArn`) and query it with `aws logs filter-log-events --log-group-name <group> --start-time <ms> --end-time <ms> --filter-pattern '{ $.recipientAccountId = "<account>" }'` (narrow further by `$.userIdentity.arn`, `$.eventName` or the session name). Do not assume into the event's account to read it.
 4. Look for the record of the work that explains it: merged PRs, CI or apply runs, deployment logs, Issues and plan documents of the owners in `plan_owners`, with times that bracket the event.
-5. Decide the attribution:
-   - `strong`: a specific record (a run, an apply log, a PR or ticket naming this session or change) whose time, principal and action match the event, and nothing in the audit log contradicts it.
+5. Trace the event to its own credential issuance. A session name is chosen by the caller and is reused: one session name can cover many separate `AssumeRole` issuances, each with its own access key. Find the issuance whose credential the event used (`userIdentity.accessKeyId` = the issuance's `responseElements.credentials.accessKeyId`); for an `AssumeRole` alert, the issuance is the event itself. List what that credential did, and only that.
+6. Decide the attribution:
+   - `strong`: a specific record (a run, an apply log, a PR or ticket) explains this issuance, and nothing in the audit log contradicts it. Either the calls made with this issuance's own credential are the change the record names (`own-credential`), or the record itself names this issuance: its event id, its access key, or the actor's own log of it (`named-issuance`).
+   - Never `strong` on the session name, principal, source IP or nearby time alone, nor on calls made with another issuance's credential, before or after it. An issuance whose credential made no calls is explained only by a record that names it.
    - `weak`: circumstantial only (same principal, same IP, nearby time, plausible work) with no record tying them, or a record that matches only partly.
    - `none`: no explanation found, or the audit log could not be read.
    If you could not read the audit log, the attribution is at most `weak`, whatever the other records show: the audit log is what rules out a contradiction.
@@ -39,7 +41,7 @@ gh issue view <URL> --comments
 Post exactly one comment on the Issue, in the Issue's language, starting with `<!-- ledger-security-triage:cycle:N -->`:
 
 - 判定 (verdict): `strong` / `weak` / `none`, and whether the Issue's closing condition is met.
-- 根拠: each fact labeled measured (you read it, with the event ID, run or PR) or inferred.
+- 根拠: the issuance the event traces to (event id, access key) and what its own credential did; each fact labeled measured (you read it, with the event ID, run or PR) or inferred.
 - 未確認: what is still open.
 - 次の一手: for `strong`, that the assignee can close it citing the record; otherwise the one question only the actor can answer.
 
@@ -55,7 +57,9 @@ Use `--kind auth` when only the person whose session it was can confirm it, `--k
 ## Record and finish
 
 ```sh
-bun app/src/security-escalations.ts record <URL> --attribution strong|weak|none --note "<one line>" --comment <comment URL>
+bun app/src/security-escalations.ts record <URL> --attribution weak|none --note "<one line>" --comment <comment URL>
+bun app/src/security-escalations.ts record <URL> --attribution strong --basis own-credential|named-issuance \
+  --issuance <event id of the issuance> --record <URL of the record> --note "<one line>" --comment <comment URL>
 bun app/src/security-escalations.ts check <URL>   # exit 0 = done
 ```
 
