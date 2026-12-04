@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { putReviewRequest, reviewIntent, reviewRequests } from "./review-request.ts";
+import { putReviewRequest, reviewIntent, reviewRequests } from "../../packages/core/src/review-request.ts";
 
 describe("reviewRequests", () => {
   test("legacy GitHub, poller and task fields map to one shape", () => {
