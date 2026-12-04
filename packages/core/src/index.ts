@@ -6,3 +6,5 @@ export * from "./ports.js";
 export * from "./review.js";
 export * from "./issue.js";
 export * from "./review-request.js";
+export * from "./review-target.js";
+export * from "./review-gate.js";

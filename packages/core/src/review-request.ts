@@ -89,12 +89,22 @@ export interface Peers {
 const REVIEW_BOTS = new Set(["coderabbitai", "claude", "copilot-pull-request-reviewer", "github-actions", "devin-ai-integration"]);
 export const isBotLogin = (login: string): boolean => REVIEW_BOTS.has(login.toLowerCase()) || /\[bot\]$|^app\//i.test(login);
 
+/** Lean `Who`: how `peers` classifies a review's login. */
+export type Who = "unknown" | "author" | "self" | "bot" | "human";
+/** Lean `whoOf`: empty → unknown; exact author → author; case-folded `selves` → self; review bots → bot; else human. */
+export function whoOf(login: string, author: string, selves: Set<string>): Who {
+  if (!login) return "unknown";
+  if (login === author) return "author";
+  if (selves.has(login.toLowerCase())) return "self";
+  return isBotLogin(login) ? "bot" : "human";
+}
+const COUNTED = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]);
+
 export function peers(live: Row, selves: Set<string>): Peers {
   const author = String(live?.author?.login ?? "");
-  const others = ((live?.latestReviews ?? []) as Row[]).filter((r) => {
-    const login = String(r?.author?.login ?? "");
-    return login && login !== author && !selves.has(login.toLowerCase()) && !isBotLogin(login) && ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state);
-  });
+  const others = ((live?.latestReviews ?? []) as Row[]).filter(
+    (r) => whoOf(String(r?.author?.login ?? ""), author, selves) === "human" && COUNTED.has(r?.state),
+  );
   return {
     reviewed: others.length > 0,
     approved: others.some((r) => r.state === "APPROVED"),

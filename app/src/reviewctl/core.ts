@@ -1,5 +1,6 @@
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
-import { org } from "../lib/org.ts";
+import { localConfig, org } from "../lib/org.ts";
+import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
 import * as store from "../lib/store.ts";
 import {
   existsSync,
@@ -242,7 +243,13 @@ type CheckState = "success" | "pending" | "failure";
 export interface Check {
   name: string;
   state: CheckState;
+  /** When the check entered its state; lets an advisory review agent's stuck pending time out. */
+  since?: string;
 }
+
+/** Check names of review agents (advisory gates): config `review_agents`, else CodeRabbit. */
+export const reviewAgents = (cfg: Record<string, any> = localConfig()): string[] =>
+  Array.isArray(cfg.review_agents) ? cfg.review_agents.map(String) : DEFAULT_REVIEW_AGENTS;
 
 
 export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
@@ -273,7 +280,8 @@ export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
         state = "pending";
       else state = "failure";
     }
-    checks.push({ name, state });
+    const since = String(item.completedAt || item.startedAt || item.createdAt || "");
+    checks.push(since ? { name, state, since } : { name, state });
   }
   return checks.sort((a, b) => compareStrings(a.name, b.name));
 }
@@ -874,12 +882,12 @@ export function evaluate(
   const confirmedApproval = hasConfirmedApproval(row, live);
   // Confirmed evidence stays valid while refs, CI and review state are unchanged; it never expires by age.
   const ignored = currentApproval ? new Set<string>() : PRE_APPROVAL_REVIEW_CHECKS;
-  const failed = checks
-    .filter((c) => c.state === "failure" && !ignored.has(c.name))
-    .map((c) => c.name);
-  const pending = checks
-    .filter((c) => c.state === "pending" && !ignored.has(c.name))
-    .map((c) => c.name);
+  // A review agent (CodeRabbit, ...) is advisory: rate-limited, failed or timed-out, it never holds the verdict.
+  const { failed, pending } = blockingChecks(
+    checks.filter((c) => !ignored.has(c.name)),
+    current / 1000,
+    reviewAgents(),
+  );
   let failedReason: string | null = null;
   const pendingReason = pending.length ? "pending checks: " + pending.join(", ") : null;
   if (failed.length) {

@@ -556,20 +556,29 @@ export function stackOf(row: AuthoredRow, all: AuthoredRow[]): AuthoredRow[] {
   return chain;
 }
 
+import { stackDecision } from "../../packages/core/src/review-gate.ts";
 export type StackPlan = { kind: "single" } | { kind: "stack"; top: AuthoredRow; members: AuthoredRow[] } | { kind: "skip"; reason: string };
 // Stacked PRs land only together: act on the top member once every member is ready, never one by one.
 export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   if (!row.base_ref || !row.default_branch) return { kind: "skip", reason: "base ref unknown (run sync)" };
   const chain = stackOf(row, all);
-  if (chain.length === 1 && row.base_ref === row.default_branch) return { kind: "single" };
   const top = chain[chain.length - 1]!;
-  if (all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r)))
-    return { kind: "skip", reason: "stack branches (not linear)" };
+  const branching = all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r));
+  const kind = stackDecision({
+    baseKnown: true,
+    single: chain.length === 1 && row.base_ref === row.default_branch,
+    branching,
+    rootOnDefault: chain[0]!.base_ref === row.default_branch,
+    isTop: row === top,
+    members: chain.map((r) => (r.reason === "mergeable" ? "go" : "wait")),
+  });
+  if (kind === "single") return { kind };
+  if (kind === "stack") return { kind, top, members: chain };
+  if (branching) return { kind: "skip", reason: "stack branches (not linear)" };
   if (chain[0]!.base_ref !== row.default_branch) return { kind: "skip", reason: `stack root targets ${chain[0]!.base_ref}, not ${row.default_branch}` };
   if (row !== top) return { kind: "skip", reason: `stacked: merged together with ${top.url}` };
   const notReady = chain.filter((r) => r.reason !== "mergeable");
-  if (notReady.length) return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
-  return { kind: "stack", top, members: chain };
+  return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
 }
 
 // Heads whose enable attempt failed (e.g. auto-merge disallowed); retried only after a new push.

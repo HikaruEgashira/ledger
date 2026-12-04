@@ -9,11 +9,13 @@ import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
-import { repoExcluder } from "./review-poller.ts";
+import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
-import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { blockingChecks } from "../../packages/core/src/review-gate.ts";
+import { reviewAgents } from "./reviewctl/core.ts";
+import { admitted, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -28,7 +30,6 @@ export const BACKOFF_MS = 10 * 60_000;
 /** Times an exhausted job gets a fresh budget after another worker succeeds (outage recovered). */
 export const MAX_REVIVALS = 3;
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
-const UNLANDED_APPROVALS = new Set(["write-rejected", "write-outcome-unknown"]);
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 export interface Job {
@@ -98,33 +99,18 @@ export function rowScope(row: Row): string | null {
 // The agent's own approval turns these green, so they must not re-trigger the job that wrote it.
 const OWN_CHECKS = new Set(["validate-review", "require-approval"]);
 /** CI outcome a hold waited on: a check finishing changes no head or updatedAt, so it must change the job key. Pending progress is not an outcome. */
-export function ciKey(checks: unknown): string {
+export function ciKey(checks: unknown, now = Date.now(), agents: string[] = reviewAgents()): string {
   if (!Array.isArray(checks)) return "ci:unknown";
-  const rest = checks.filter((c) => !OWN_CHECKS.has(c?.name));
-  const failed = rest.filter((c) => c?.state !== "success" && c?.state !== "pending").map((c) => `${c.state}:${c.name}`).sort();
-  const pending = rest.some((c) => c?.state === "pending") ? ["pending"] : [];
-  return failed.length || pending.length ? `ci:${[...failed, ...pending].join(",")}` : "ci:green";
+  // A review agent that stops answering drops out of the key, so its timeout is new work for the job that waited on it.
+  const { failed, pending } = blockingChecks(checks.filter((c) => !OWN_CHECKS.has(c?.name)), now, agents);
+  const parts = [...failed.map((n) => `failure:${n}`).sort(), ...(pending.length ? ["pending"] : [])];
+  return parts.length ? `ci:${parts.join(",")}` : "ci:green";
 }
 const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
 
 /** Rows a worker should process now: scoped or directly requested, queued or awaiting post-approval verification. */
 // A scope's exclude_repo_patterns also holds for rows already in the ledger, not only for new search hits.
-// Re-applies scope filters every tick so narrowing a scope also drops PRs already listed under it.
-export function scopeExcluder(scopes: { name: string; repo?: string; repos?: string[]; exclude_repo_patterns?: string[]; max_age_days?: number }[] = localConfig().scopes ?? [], now = Date.now()): (url: string, scope: string, updatedAt?: string) => boolean {
-  const by = new Map(scopes.map((s) => {
-    const allowed = [s.repo, ...(s.repos ?? [])].filter(Boolean).map((r) => r!.toLowerCase());
-    return [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days, allowed }];
-  }));
-  return (url, scope, updatedAt) => {
-    const s = by.get(scope);
-    // A scope removed from config stops its rows too; direct requests have no scope entry.
-    if (!s) return scope !== DIRECT && by.size > 0;
-    if (s.repo(url)) return true;
-    // Narrowing repo/repos also drops rows queued under the wider list.
-    if (s.allowed.length && !s.allowed.includes(url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "").toLowerCase())) return true;
-    return !!(s.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000);
-  };
-}
+export const scopeExcluder = (scopes: ScopeConfig[] = localConfig().scopes ?? [], now = Date.now()) => coreScopeExcluder(scopes, now);
 
 /** Authors whose PRs the worker may edit: dependency bots never answer review feedback themselves. */
 export const EDITABLE_AUTHORS = new Set(["app/dependabot", "dependabot[bot]", "app/renovate", "renovate[bot]"]);
@@ -137,27 +123,19 @@ const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    // A queued row with no poller scope came in directly (request, dismissed review, manual): it still owes a review.
-    // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
+    const kind = targetKind(targetFacts(r, excluded, selves));
+    if (!kind) continue;
     const reqs = reviewRequests(r);
     const scope = scopeOf(reqs);
-    if (excluded(r.url, scope, r.live?.updatedAt)) continue;
-    if (r.live?.isDraft) continue; // drafts are not ready for review; they re-enter once marked ready
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;
-    const approvedHead = r.approval?.head_sha;
-    const verifying = r.approval?.verification === "pending";
-    // A rejected or unknown approval write never landed on GitHub, so the head still needs a review.
-    const landed = !UNLANDED_APPROVALS.has(r.approval?.verification);
     const evidence = r.evidence_sha256 ?? null;
-    const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
-    if (r.status === "queued" && !admitted(reqs, peers(r.live ?? {}, selves))) continue;
+    const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
+    if (kind === "verify") { out.push(base); continue; }
+    // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
-    // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.
-    if (r.status === "queued" && !(approvedHead && approvedHead === head && landed && evidence && !verifying))
-      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
-    else if (r.status === "approval_pending_verification" && verifying)
-      out.push({ url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence });
+    const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
+    out.push({ ...base, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
   }
   return out;
 }

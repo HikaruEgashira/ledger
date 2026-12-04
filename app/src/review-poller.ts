@@ -110,10 +110,8 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
 }
 
 // Globs (`*` only) filtered after search: GitHub caps a search query at 256 chars, so long -repo: lists do not fit.
-export function repoExcluder(patterns: string[] = []): (url: string) => boolean {
-  const res = patterns.map((p) => new RegExp(`^https://github\\.com/${p.split("*").map(escapeRe).join("[^/]*")}/pull/`, "i"));
-  return (url) => res.some((re) => re.test(url));
-}
+export { repoExcluder } from "../../packages/core/src/review-target.ts";
+import { repoExcluder } from "../../packages/core/src/review-target.ts";
 
 /** {url: [head, scope]} for open org PRs (drafts included); earlier scopes win. */
 export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = runGh, orgName = org()): Map<string, [string, string]> {
