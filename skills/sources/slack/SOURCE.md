@@ -21,7 +21,7 @@ Run only the searches the prompt gives inputs for: keyword searches come in thei
 
 - alert channels: for each channel ID the prompt lists under `alert_channels`, one search `in:<#ID>` with `include_bots: true`, `after:<recent window start date>`, newest first, at most 2 pages. Emit every alert thread root (bot or app posts such as CloudWatch alarms), even when nobody mentions me, with `axis: "review"` and a summary that names the alarm, the resource and the account. Their OK/recovery notices go in too; the worker closes them.
 
-Skip my DM with myself, and relays of items another inbox owns (GitHub PR events belong to the PR ledgers). Keep other bot and app DMs. Group hits by thread root: `url` = thread root permalink, `activity` = ISO time of the newest hit in the thread, `ball: "triage"`, `axis: "review"` (placeholder). Read each root with `slack_read_thread` and add `thread`: every message as `{author: <display name or user ID>, at: <ISO time>, text}`, oldest first; omit `thread` when the read fails, never rebuild it from search hits.
+Skip my DM with myself, and relays of items another inbox owns (GitHub PR events belong to the PR ledgers). Keep other bot and app DMs. Group hits by thread root: `url` = thread root permalink, `activity` = ISO time of the newest hit in the thread, `ball: "triage"`, `axis: "review"` (placeholder). Read each root with `slack_read_thread` and add `thread`: every message as `{author: <display name or user ID>, at: <ISO time of that message's ts>, text}` (`at` is `""` only when the read gave no time), oldest first; omit `thread` when the read fails, never rebuild it from search hits.
 
 ## Act
 
