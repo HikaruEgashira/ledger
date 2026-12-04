@@ -75,6 +75,10 @@ When CodeRabbit is configured for the repository:
 - Verify that CodeRabbit ran against the current head and that its current-head
   findings are resolved. A green check alone does not close unresolved review
   threads; inspect the thread state separately.
+- A review agent (CodeRabbit or any check named in config `review_agents`) is an
+  advisory gate. When it is rate-limited, failed, or still pending past the
+  timeout (`ADVISORY_TIMEOUT_MIN`), the ledger stops waiting on it: review the
+  fine-grained quality yourself and do not hold the PR for it.
 - Keep agent ownership of runtime correctness, security and authorization
   impact, data-loss risk, test and CI evidence, cross-component behavior, and
   release and recovery safety. Do not delegate these gates to CodeRabbit.

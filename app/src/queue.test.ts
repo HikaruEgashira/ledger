@@ -257,6 +257,14 @@ describe("queue CI key", () => {
     expect(ciKey([{ name: "a", state: "success" }, { name: "require-approval", state: "failure" }])).toBe("ci:green");
     expect(ciKey(undefined)).toBe("ci:unknown");
   });
+  it("drops a review agent that is rate-limited, failed or stuck pending past its timeout", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const cr = (state: string, since: string) => [{ name: "build", state: "success" }, { name: "CodeRabbit", state, since }];
+    expect(ciKey(cr("pending", "2026-12-04T11:30:00Z"), now, ["CodeRabbit"])).toBe("ci:pending");
+    expect(ciKey(cr("pending", "2026-12-04T10:00:00Z"), now, ["CodeRabbit"])).toBe("ci:green");
+    expect(ciKey(cr("failure", "2026-12-04T11:59:00Z"), now, ["CodeRabbit"])).toBe("ci:green");
+    expect(ciKey([{ name: "build", state: "pending", since: "2026-01-01T00:00:00Z" }], now, ["CodeRabbit"])).toBe("ci:pending");
+  });
 });
 
 describe("own writes", () => {
