@@ -75,3 +75,9 @@ import Formal
 #print axioms Formal.Reconcile.dead_not_running
 #print axioms Formal.Reconcile.owed_not_done
 #print axioms Formal.Reconcile.attempts_not_grow
+#print axioms Formal.Authored.draft_authors_turn
+#print axioms Formal.Authored.mergeable_iff
+#print axioms Formal.Authored.unanswered_review_authors_turn
+#print axioms Formal.Authored.needs_reviewer
+#print axioms Formal.Authored.draft_member_holds_stack
+#print axioms Formal.Authored.stackOf_sound

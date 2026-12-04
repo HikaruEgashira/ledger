@@ -7,7 +7,7 @@ import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUM
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
-  reconcileJob, freshJob, MAX_ATTEMPTS }
+  reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf }
   from "../../packages/core/dist/index.js";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
@@ -151,4 +151,23 @@ for (const j of jobs) for (const owes of [null, false, true]) {
 assert.equal(rec.length, model.reconcile_table.length, "reconcile table size");
 const rdiff = [...rec].findIndex((c, i) => c !== model.reconcile_table[i]);
 assert.equal(rdiff, -1, `reconcileJob differs from Reconcile.step at row ${Math.floor(rdiff / 5)}: core ${rec.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)} lean ${model.reconcile_table.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)}`);
+// Authored classification and stacks.
+const RC = { mergeable: "m", draft: "d", conflicting: "c", ci_failed: "f", re_request: "r", needs_reviewer: "n", waiting_ci: "w", review_requested: "q", blocked: "b" };
+const RESP = [[true, true], [true, false], [false, true], [false, false]];
+let cls = "";
+for (const isDraft of [false, true]) for (const mergeable of ["MERGEABLE", "CONFLICTING", "UNKNOWN"])
+  for (const mergeStateStatus of ["CLEAN", "HAS_HOOKS", "DIRTY", "BLOCKED", "BEHIND"])
+    for (const checks of [null, "SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"])
+      for (const rs of upTo2(RESP)) for (const p of [0, 1])
+        cls += RC[classify({ isDraft, mergeable, mergeStateStatus, checks },
+          { pending: p ? ["x"] : [], responded: rs.map(([a, c], i) => ({ login: `r${i}`, state: a ? "APPROVED" : "CHANGES_REQUESTED", canPush: c })) })];
+assert.equal(cls, model.classify_table, "classify vs Authored.classify");
+const NODES = ["main", "a", "b"].flatMap((b) => [undefined, "a", "b"].map((h) => [b, h]));
+const graphs = [...NODES.map((x) => [x]), ...NODES.flatMap((x) => NODES.map((y) => [x, y])),
+  ...NODES.flatMap((x) => NODES.flatMap((y) => NODES.map((z) => [x, y, z])))];
+const chains = graphs.flatMap((g) => {
+  const rows = g.map(([base_ref, head_ref], id) => ({ id, repository: "r", base_ref, head_ref }));
+  return rows.map((row) => stackOf(row, rows).map((n) => n.id).join(""));
+});
+assert.deepEqual(chains, model.stackof_table, "stackOf vs Authored.stackOf");
 console.log(`core conforms to the Lean model (${table.length} stage rows)`);
