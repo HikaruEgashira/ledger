@@ -198,3 +198,17 @@ describe("outageProbeDue", () => {
     expect(outageProbeDue({ error: "x", last_probe_ms: 0 }, OUTAGE_PROBE_MS)).toBe(true);
   });
 });
+
+describe("syncRows on error rows", () => {
+  const viewed: string[] = [];
+  const viewer = (u: string) => {
+    viewed.push(u);
+    throw new GhTimeout("stop");
+  };
+  it("resumes a row whose frozen evidence file is gone, but not other PR-specific errors", () => {
+    const gone = { ...row(1), status: "error", last_error: "cannot read evidence artifact a.json: ENOENT: no such file" };
+    const other = { ...row(2), status: "error", last_error: "evidence artifact changed after it was recorded" };
+    syncRows([gone, other], null, viewer);
+    expect([...new Set(viewed)]).toEqual([gone.url]);
+  });
+});
