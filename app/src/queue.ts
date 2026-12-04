@@ -13,7 +13,7 @@ import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
-import { admitted, DIRECT, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -202,9 +202,9 @@ export function plan(
     if (job.state === "running") {
       // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
       // Except when I was asked: a requested review whose row is still queued ended in a silent hold, which leaves the author waiting on me.
-      const silentHold = !job.kind && !!(t.requested || t.editable) && job.exit_code === 0;
-      if (silentHold) console.log(JSON.stringify({ event: "REQUESTED_HOLD", url, attempt: job.attempts, at: iso }));
-      const ok = job.exit_code === 0 && !silentHold;
+      const clean = job.exit_code === 0;
+      const ok = holdSettles(!job.kind && !!(t.requested || t.editable), clean);
+      if (clean && !ok) console.log(JSON.stringify({ event: "REQUESTED_HOLD", url, attempt: job.attempts, at: iso }));
       next[url] = {
         ...job,
         pid: undefined,
