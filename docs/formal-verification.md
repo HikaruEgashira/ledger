@@ -100,7 +100,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
 - レビュー依頼・ゲート・targets で、conformance が入力の全域を比べるのは `takenByOther` (16)、`holdSettles` (4)、`scopeExcluded` (128)、`targetKind` (480) です。`decideGates` は長さ 2 以下のゲート列 (601)、`composeDecisions` は長さ 3 以下 (40)、`stackDecision` は 416 通り、`whoOf` は 15 ログイン × 2 作者、glob は 7 パターン × 9 repo、`peers` は 1684 通り、`reviewRequests` は 96 行、`targetFacts` は 480 行の実際の ledger 行で比べます。任意長・任意文字列での一般性は Lean の同値定理が担います。
-- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。stack の鎖の組み立て（`stackOf`）と各メンバーの分類（`classify`）は、`stackDecision` へ渡す facts の手前の処理です。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob と小文字化は ASCII で比べます。JavaScript の `i` フラグと `toLowerCase` は ASCII の外で違いえます。
+- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。stack の鎖の組み立て（`stackOf`）と各メンバーの分類（`classify`）は、`stackDecision` へ渡す facts の手前の処理です。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob とログイン・repo の小文字化は、コードもモデルも ASCII だけを小文字にします（`asciiLower`、`Char.toLower`）。照合の語彙には非 ASCII のログインと repo も含めています。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
 
