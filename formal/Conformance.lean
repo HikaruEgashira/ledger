@@ -107,16 +107,16 @@ def stackTable : String := String.join <| (List.range 32).flatMap fun m => (upTo
     ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) ms))
 
 def LOGINS : List String := ["", "dev", "Dev", "me", "ME", "coderabbitai", "CodeRabbitAI", "x[bot]", "X[BOT]",
-  "app/renovate", "APP/Foo", "peer", "github-actions", "app", "bot"]
+  "app/renovate", "APP/Foo", "peer", "github-actions", "app", "bot", "Émile", "ÉMILE[BOT]", "İme", "ME\u0301"]
 def AUTHORS : List String := ["dev", "app/dependabot"]
 def wchar : Review.Who → String
   | .unknown => "u" | .author => "a" | .self => "s" | .bot => "b" | .human => "h"
 def whoTable : String := String.join <| AUTHORS.flatMap fun a => LOGINS.map fun l => wchar (Review.whoOf l a ["me"])
 def botTable : String := String.join <| LOGINS.map fun l => b (Review.isBotLogin l)
 
-def PATTERNS : List String := ["org/infra-*", "org/*", "*/core", "Org/Core", "org/a*b", "org/**", "*"]
+def PATTERNS : List String := ["org/infra-*", "org/*", "*/core", "Org/Core", "org/a*b", "org/**", "*", "org/ünï*", "ORG/Ü*"]
 def REPOS : List String := ["org/infra-x", "org/infra-", "org/core", "ORG/core", "org/ab", "org/axyb", "org/a-b-c",
-  "other/core", "org/infrax"]
+  "other/core", "org/infrax", "org/Ünïcode", "ORG/ÜNÏCODE", "org/ünïcode"]
 def globTable : String := String.join <| PATTERNS.flatMap fun p => REPOS.map fun r => b (Review.glob p r)
 
 def scopeTable : String := String.join <| (List.range 128).map fun m =>
