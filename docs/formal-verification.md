@@ -59,6 +59,24 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RQ13 | 作者・自分・bot のレビューだけでは PR は外れない | `Formal.Review.non_human_reviews_never_take` | 同上 |
 | RQ14 | 行が結論を要求するのは、GitHub の依頼が有効、タスクからの依頼、他ツールの required 依頼のいずれかのときに限り、poller の拾い上げは要求しない（等式） | `Formal.Review.row_requested_iff` | `review-request.ts` `reviewRequests` |
 | RQ15 | 結論を負う run は、きれいに終了しても done にならず再試行される | `Formal.Review.owed_never_settles` | `review-request.ts` `holdSettles`、`queue.ts` `plan` |
+| RQ16 | 他の人間のレビュー扱いになるのは、ログインが空でなく、作者でも自分（大文字小文字を無視）でも bot でもないときに限る（同値） | `Formal.Review.whoOf_human_iff` | `review-request.ts` `whoOf`、`isBotLogin` |
+| RQ17 | 自分・作者・bot のログインのレビューだけでは PR は外れない | `Formal.Review.non_human_logins_never_take` | `review-request.ts` `peers` |
+| SC1 | repo の glob の `*` は `/` を含まない文字列にちょうど一致する | `Formal.Review.star_iff` | `review-target.ts` `repoExcluder` |
+| SC2 | direct の行（どのツールの依頼でも）はスコープ設定で外れない | `Formal.Review.direct_kept` | `review-target.ts` `scopeExcluded` |
+| SC3 | 設定から消えたスコープの行は、他のスコープが設定されている限り外れる | `Formal.Review.removed_scope` | 同上 |
+| SC4 | 設定済みスコープで外れるのは、除外 repo・リスト外 repo・期限切れのときに限る（同値） | `Formal.Review.known_scope_iff` | 同上 |
+| T1 | draft はレビューも検証もされず、ready になれば draft でない場合と同じ判定に戻る | `Formal.Review.draft_never_target`、`ready_same_as_nondraft` | `review-target.ts` `targetKind` |
+| T2 | レビューするのは、queued・スコープ内・ready・admitted で、head が承認済みで確定していない PR に限る（同値） | `Formal.Review.review_iff` | 同上 |
+| T3 | 検証するのは、スコープ内・ready で承認の検証待ちの行に限る（同値） | `Formal.Review.verify_iff` | 同上 |
+| T4 | 書き込みが拒否された・結果不明の承認はレビューを止めない | `Formal.Review.unlanded_reviewed` | `review-target.ts` `targetFacts` |
+| T5 | どのツールからでも依頼された queued の PR は、他の人のレビューにかかわらずレビューされる | `Formal.Review.requested_reviewed` | `review-target.ts` `targetKind`、`review-request.ts` `admitted` |
+| G1 | PR を blocked にできるのは required ゲートだけで、失敗か provider が答えられないときに限る（同値） | `Formal.Gate.blocked_iff` | `review-gate.ts` `decideGates` |
+| G2 | 答えた・失敗した・答えられない advisory ゲート（review agent）は判定を変えない | `Formal.Gate.advisory_settled_ignored` | `review-gate.ts` `effective` |
+| G3 | required ゲートがすべて pass なら、advisory ゲートがどんな状態で止まっていても、タイムアウト後は必ず go になる | `Formal.Gate.goes_after_timeout` | `review-gate.ts` `effective`、`decideGates`、`reviewctl/core.ts` `evaluate`、`queue.ts` `ciKey` |
+| G4 | pending の required ゲートがある限り go にならない | `Formal.Gate.required_pending_not_go` | `review-gate.ts` `decideGates` |
+| G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
+| G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
+| G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
 
 ## 証明の要点
 
@@ -81,7 +99,8 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
-- レビュー依頼 (RQ1–RQ15) で conformance が全域を比べるのは `takenByOther` (16 通り) と `holdSettles` (4 通り) です。`isRequested`、`scopeOf`、`reviewRequests` は語彙 5 件と 96 行、`peers` は長さ 2 以下のレビュー列 × bot 作成 × REVIEW_REQUIRED (1684 通り) の有限表で比べ、任意長の一般性は Lean の同値定理 (RQ8–RQ14) が担います。ログインの分類 (`isBotLogin`、`exclude_authors`) と `queue.ts` の `targets` の他の条件 (draft、承認済み head、スコープ除外) はモデル外です。
+- レビュー依頼・ゲート・targets で、conformance が入力の全域を比べるのは `takenByOther` (16)、`holdSettles` (4)、`scopeExcluded` (128)、`targetKind` (480) です。`decideGates` は長さ 2 以下のゲート列 (601)、`composeDecisions` は長さ 3 以下 (40)、`stackDecision` は 416 通り、`whoOf` は 15 ログイン × 2 作者、glob は 7 パターン × 9 repo、`peers` は 1684 通り、`reviewRequests` は 96 行、`targetFacts` は 480 行の実際の ledger 行で比べます。任意長・任意文字列での一般性は Lean の同値定理が担います。
+- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。stack の鎖の組み立て（`stackOf`）と各メンバーの分類（`classify`）は、`stackDecision` へ渡す facts の手前の処理です。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob と小文字化は ASCII で比べます。JavaScript の `i` フラグと `toLowerCase` は ASCII の外で違いえます。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
 

@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUMAN_HOLD_LABEL, BOT_HOLD_LABEL,
-  isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles }
+  isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
+  ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
+  targetKind, targetFacts, blockingChecks }
   from "../../packages/core/dist/index.js";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
@@ -67,4 +69,61 @@ assert.equal(peersOut, model.peers_table, "peers vs Review.peersOf");
 let hold = "";
 for (const o of [false, true]) for (const c of [false, true]) hold += holdSettles(o, c) ? "1" : "0";
 assert.equal(hold, model.hold_table, "holdSettles vs Review.holdSettles");
+// Gates: same enumeration as Conformance.lean GATES / upTo2.
+assert.equal(ADVISORY_TIMEOUT_MIN, model.advisory_timeout_min, "ADVISORY_TIMEOUT_MIN");
+const upTo2 = (xs) => [[], ...xs.map((x) => [x]), ...xs.flatMap((x) => xs.map((y) => [x, y]))];
+const upTo3 = (xs) => [...upTo2(xs), ...xs.flatMap((x) => xs.flatMap((y) => xs.map((z) => [x, y, z])))];
+const GATES = [false, true].flatMap((required) => ["pass", "pending", "fail", "unavailable"].flatMap((state) =>
+  [0, ADVISORY_TIMEOUT_MIN, ADVISORY_TIMEOUT_MIN + 1].map((age) => ({ source: "g", required, state, age }))));
+const D = { go: "g", wait: "w", blocked: "b" };
+assert.equal(upTo2(GATES).map((gs) => D[decideGates(gs)]).join(""), model.gate_table, "decideGates vs Gate.decide");
+// The same gates read off real checks (review agent = advisory), where a check can express the state.
+const NOW = Date.parse("2026-12-04T12:00:00Z");
+const toCheck = (g, i) => ({ name: g.required ? `build${i}` : `CodeRabbit${i}`,
+  state: { pass: "success", pending: "pending", fail: "failure" }[g.state], since: new Date(NOW - g.age * 60_000).toISOString() });
+const gateRows = model.gate_table;
+upTo2(GATES).forEach((gs, i) => {
+  if (gs.some((g) => g.state === "unavailable")) return;
+  const { failed, pending } = blockingChecks(gs.map(toCheck), NOW, ["CodeRabbit0", "CodeRabbit1"]);
+  assert.equal(failed.length ? "b" : pending.length ? "w" : "g", gateRows[i], `blockingChecks row ${i}`);
+});
+const DEC = ["go", "wait", "blocked"];
+assert.equal(upTo3(DEC).map((ds) => D[composeDecisions(ds)]).join(""), model.compose_table, "composeDecisions vs Gate.compose");
+const SP = { single: "1", stack: "s", skip: "k" };
+let stacks = "";
+for (let m = 0; m < 32; m++) for (const members of upTo2(DEC))
+  stacks += SP[stackDecision({ baseKnown: !!(m & 1), single: !!(m & 2), branching: !!(m & 4), rootOnDefault: !!(m & 8), isTop: !!(m & 16), members })];
+assert.equal(stacks, model.stack_table, "stackDecision vs Gate.stackDecision");
+// Logins.
+const W = { unknown: "u", author: "a", self: "s", bot: "b", human: "h" };
+assert.equal(model.authors.flatMap((a) => model.logins.map((l) => W[whoOf(l, a, new Set(["me"]))])).join(""), model.who_table, "whoOf vs Review.whoOf");
+assert.equal(model.logins.map((l) => (isBotLogin(l) ? "1" : "0")).join(""), model.bot_table, "isBotLogin vs Review.isBotLogin");
+// Globs: repoExcluder on a PR URL of the repo.
+assert.equal(model.patterns.flatMap((p) => model.repos.map((r) => (repoExcluder([p])(`https://github.com/${r}/pull/1`) ? "1" : "0"))).join(""),
+  model.glob_table, "repoExcluder vs Review.glob");
+let scopes = "";
+for (let m = 0; m < 128; m++)
+  scopes += scopeExcluded({ known: !!(m & 1), direct: !!(m & 2), anyScopes: !!(m & 4), repoExcluded: !!(m & 8), restricted: !!(m & 16), allowed: !!(m & 32), tooOld: !!(m & 64) }) ? "1" : "0";
+assert.equal(scopes, model.scope_table, "scopeExcluded vs Review.scopeExcluded");
+// Targets: the decision on facts, and the facts read off a real ledger row.
+const STATUS = ["queued", "approval_pending_verification", "other"];
+const VERIF = ["none", "pending", "rejected", "unknown", "landed"];
+const RAW_VERIF = [undefined, "pending", "write-rejected", "write-outcome-unknown", "verified"];
+const K = (k) => (k === "review" ? "r" : k === "verify" ? "v" : "-");
+let facts = "", fromRows = "";
+for (let k = 0; k < 3 * 5 * 32; k++) {
+  const m = Math.floor(k / 15);
+  const f = { status: STATUS[k % 3], verification: VERIF[Math.floor(k / 3) % 5], excluded: !!(m & 1), draft: !!(m & 2),
+    admitted: !!(m & 4), approvedSame: !!(m & 8), evidence: !!(m & 16) };
+  facts += K(targetKind(f));
+  const head = "a".repeat(40);
+  const row = { url: "u", status: f.status === "other" ? "approved" : f.status,
+    live: { headRefOid: head, isDraft: f.draft, author: { login: "dev" },
+      latestReviews: f.admitted ? [] : [{ author: { login: "peer" }, state: "COMMENTED" }] },
+    approval: { head_sha: f.approvedSame ? head : "b".repeat(40), verification: RAW_VERIF[Math.floor(k / 3) % 5] },
+    evidence_sha256: f.evidence ? "e" : null };
+  fromRows += K(targetKind(targetFacts(row, () => f.excluded, new Set(["me"]))));
+}
+assert.equal(facts, model.target_table, "targetKind vs Review.targetKind");
+assert.equal(fromRows, model.target_table, "targetFacts on ledger rows vs Review.targetKind");
 console.log(`core conforms to the Lean model (${table.length} stage rows)`);
