@@ -28,3 +28,9 @@
 - Cause: `loadArtifact` threw on a deleted frozen record, so sync never reached `evaluate` and the row stayed `error`.
 - Recovery: sync requeues them once the fix is live; rows end `queued` with `evidence_path` null.
 - Fix: `loadArtifact` returns null on ENOENT (evaluate then says `review evidence is missing`); `known-errors.ts` id `evidence-artifact-missing`.
+
+## Frozen evidence file deleted
+- Symptom: `error` with `cannot read evidence artifact review-artifacts/records/<name>.json: ENOENT`, many rows at once.
+- Confirm: `ls review-artifacts/records` lacks the files named in `evidence_path` (the dir is untracked, so a clean/wipe removes it).
+- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` per row; the row returns to review.
+- Fix: `loadArtifact` treats ENOENT as no evidence; `known-errors.ts` has `evidence-artifact-missing`.
