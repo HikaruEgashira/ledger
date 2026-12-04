@@ -27,7 +27,7 @@ launchd_label_prefix = "com.example"
 # and carrying the hidden `marker` (all three) become read-only investigation jobs that run before every other
 # job (app/src/security-escalations.ts, skills/triage-security-escalation). Anything else with the label is never acted on.
 # The lifecycle (open, close, reopen, investigation, verified closure) goes to logs/security-escalations.jsonl;
-# `bun app/src/security-escalations.ts stats` reports time to verified closure and what is still unresolved.
+# `bun app/src/security-escalations.ts stats` reports time to verified closure (only a completed close by a known human over this cycle's supported strong, settled 24h) and what is still unresolved.
 # respond = false ingests and tracks only. claim_label is the human label that hands the Issue to this ledger
 # so a remote factory leaves it alone (added once per cycle with claim_app). aws_profile is the only AWS
 # profile the worker gets: a read-only one the worker's sandbox can reach (e.g. a credential_process broker;
