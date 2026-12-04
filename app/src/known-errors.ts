@@ -28,6 +28,11 @@ export const KNOWN_ERRORS: KnownError[] = [
     handling: "Frozen evidence file was deleted; loadArtifact treats ENOENT as no evidence and sync requeues the row for review.",
     match: (r) => /^cannot read evidence artifact .*: ENOENT\b/.test(err(r)),
   },
+  {
+    id: "request-changes-write-rejected-422",
+    handling: "Duplicate commit-bound request-changes write; the earlier identical review already stands on GitHub, and request-changes now settles on it instead of erroring.",
+    match: (r) => /^commit-bound request-changes write was rejected \(HTTP 422\)/.test(err(r)),
+  },
 ];
 
 /** Id of the first known error matching `row`, or null. */

@@ -34,3 +34,9 @@
 - Confirm: `ls review-artifacts/records` lacks the files named in `evidence_path` (the dir is untracked, so a clean/wipe removes it).
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` per row; the row returns to review.
 - Fix: `loadArtifact` treats ENOENT as no evidence; `known-errors.ts` has `evidence-artifact-missing`.
+
+## Request-changes write rejected (HTTP 422)
+- Symptom: `error` with `commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)`.
+- Confirm: `gh pr view URL --json reviews` already shows our CHANGES_REQUESTED review at `change_request.head_sha`, submitted a second before `attempted_at` (a duplicate write; the earlier one stands).
+- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL`; the row returns to `queued`.
+- Fix: on a 4xx rejection `request-changes` re-reads the PR and settles as `changes_requested` when an identical-head request already stands; `known-errors.ts` id `request-changes-write-rejected-422`.
