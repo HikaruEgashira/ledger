@@ -1,0 +1,31 @@
+// Ledger errors whose cause is known: each is a pure predicate over the row, so the same row always gets the same verdict.
+// A triage that finds a new cause adds an entry here with a test in known-errors.test.ts.
+import { UNAVAILABLE_RE } from "./reviewctl/core.ts";
+
+type Row = Record<string, any>;
+export interface KnownError {
+  id: string;
+  /** Why no agent needs to look at it. */
+  handling: string;
+  match: (row: Row) => boolean;
+}
+
+const err = (r: Row) => String(r.last_error ?? "");
+
+export const KNOWN_ERRORS: KnownError[] = [
+  {
+    id: "outage",
+    handling: "Host or GitHub unavailable; sync retries these rows on its own (UNAVAILABLE_RE).",
+    match: (r) => UNAVAILABLE_RE.test(err(r)),
+  },
+  {
+    id: "delivery-monitoring-gave-up",
+    handling: "Terminal by design: delivery tracking stopped after its budget.",
+    match: (r) => /delivery monitoring gave up/i.test(err(r)),
+  },
+];
+
+/** Id of the first known error matching `row`, or null. */
+export function knownError(row: Row, known: KnownError[] = KNOWN_ERRORS): string | null {
+  return known.find((k) => k.match(row))?.id ?? null;
+}
