@@ -361,6 +361,9 @@ export function pausedUntil(root: string): number {
   return Number.isFinite(until) ? until : 0;
 }
 
+// 126/127: the runner itself could not be executed (config or PATH broken), so no session ran.
+export const launchFailed = (code: number | null) => code === 126 || code === 127;
+
 function readFrom(path: string, offset: number): string {
   try {
     const buf = readFileSync(path);
@@ -399,7 +402,7 @@ function recordExit(root: string, url: string, pid: number | undefined, code: nu
   }
   writeQueue(root, q);
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
-  if (job.kind && GATED_KINDS.has(job.kind))
+  if (job.kind && GATED_KINDS.has(job.kind) && !launchFailed(code))
     record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
 }
@@ -485,7 +488,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.on("exit", (code) => {
           recordExit(root, job.url, child.pid, code);
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
-          if (localConfig(join(root, "config/config.toml")).session_summary === true) void summarize(root, job.url, args, sid, env);
+          if (localConfig(join(root, "config/config.toml")).session_summary === true && !launchFailed(code)) void summarize(root, job.url, args, sid, env);
         });
         child.unref();
         job.pid = child.pid;

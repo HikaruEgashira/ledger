@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { BACKOFF_MS, ciKey, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
+import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -309,5 +309,15 @@ describe("wait ending", () => {
   });
   test("resume swaps the prompt and keeps the session", () => {
     expect(resumeArgs(["claude", "-p", "task"], "s", "go")).toEqual(["claude", "--resume", "s", "-p", "go"]);
+  });
+});
+
+describe("launch failures", () => {
+  test("a runner that never executed says nothing about the model tier", () => {
+    expect(launchFailed(127)).toBe(true);
+    expect(launchFailed(126)).toBe(true);
+    expect(launchFailed(1)).toBe(false);
+    expect(launchFailed(0)).toBe(false);
+    expect(launchFailed(null)).toBe(false);
   });
 });
