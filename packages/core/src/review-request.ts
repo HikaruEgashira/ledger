@@ -86,8 +86,14 @@ export interface Peers {
   reviewRequired: boolean;
 }
 
+/** Lean `Formal.lower`: ASCII-only lower case, so code and model agree on every string (GitHub logins and repo names are ASCII). */
+export const asciiLower = (s: string): string => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+
 const REVIEW_BOTS = new Set(["coderabbitai", "claude", "copilot-pull-request-reviewer", "github-actions", "devin-ai-integration"]);
-export const isBotLogin = (login: string): boolean => REVIEW_BOTS.has(login.toLowerCase()) || /\[bot\]$|^app\//i.test(login);
+export const isBotLogin = (login: string): boolean => {
+  const l = asciiLower(login);
+  return REVIEW_BOTS.has(l) || l.endsWith("[bot]") || l.startsWith("app/");
+};
 
 /** Lean `Who`: how `peers` classifies a review's login. */
 export type Who = "unknown" | "author" | "self" | "bot" | "human";
@@ -95,7 +101,7 @@ export type Who = "unknown" | "author" | "self" | "bot" | "human";
 export function whoOf(login: string, author: string, selves: Set<string>): Who {
   if (!login) return "unknown";
   if (login === author) return "author";
-  if (selves.has(login.toLowerCase())) return "self";
+  if (selves.has(asciiLower(login))) return "self";
   return isBotLogin(login) ? "bot" : "human";
 }
 const COUNTED = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]);

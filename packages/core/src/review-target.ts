@@ -1,15 +1,28 @@
 // Whether a ledger row is review work now: scope config, drafts, peer ownership, and an already-approved head.
 // Proved in formal/Formal/Review.lean (§ targets); formal/conformance/check-core.mjs compares the two.
-import { admitted, DIRECT, peers, reviewRequests, scopeOf } from "./review-request.js";
+import { admitted, asciiLower, DIRECT, peers, reviewRequests, scopeOf } from "./review-request.js";
 
 type Row = Record<string, any>;
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Lean `globC`: `*` matches within one path segment; other characters match ASCII case-insensitively. */
+export function glob(p: string, s: string): boolean {
+  const go = (i: number, j: number): boolean => {
+    if (i === p.length) return j === s.length;
+    if (p[i] === "*") return go(i + 1, j) || (j < s.length && s[j] !== "/" && go(i, j + 1));
+    return j < s.length && asciiLower(p[i]!) === asciiLower(s[j]!) && go(i + 1, j + 1);
+  };
+  return go(0, 0);
+}
 
-/** Lean `glob`: `owner/repo` patterns where `*` matches within one path segment, case-insensitive. */
+/** The `owner/repo` part of a PR URL, or null for anything else. */
+export const repoOf = (url: string): string | null => /^https:\/\/github\.com\/(.*?)\/pull\//.exec(url)?.[1] ?? null;
+
+/** `exclude_repo_patterns`: a PR is excluded when its repo matches any pattern (Lean `glob`). */
 export function repoExcluder(patterns: string[] = []): (url: string) => boolean {
-  const res = patterns.map((p) => new RegExp(`^https://github\\.com/${p.split("*").map(escapeRe).join("[^/]*")}/pull/`, "i"));
-  return (url) => res.some((re) => re.test(url));
+  return (url) => {
+    const repo = repoOf(url);
+    return repo !== null && patterns.some((p) => glob(p, repo));
+  };
 }
 
 export interface ScopeConfig { name: string; repo?: string; repos?: string[]; exclude_repo_patterns?: string[]; max_age_days?: number }
@@ -36,19 +49,20 @@ export const scopeExcluded = (f: ScopeFacts): boolean =>
 /** Re-applies scope filters every tick, so narrowing a scope also drops PRs already listed under it. */
 export function scopeExcluder(scopes: ScopeConfig[], now: number): (url: string, scope: string, updatedAt?: string) => boolean {
   const by = new Map(scopes.map((s) => {
-    const allowed = [s.repo, ...(s.repos ?? [])].filter(Boolean).map((r) => r!.toLowerCase());
+    const allowed = [s.repo, ...(s.repos ?? [])].filter(Boolean).map((r) => asciiLower(r!));
     return [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days, allowed }];
   }));
   return (url, scope, updatedAt) => {
     const s = by.get(scope);
-    const repo = url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "").toLowerCase();
+    const repo = url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "");
+    const repoKey = asciiLower(repo);
     return scopeExcluded({
       known: !!s,
       direct: scope === DIRECT,
       anyScopes: by.size > 0,
       repoExcluded: !!s?.repo(url),
       restricted: !!s?.allowed.length,
-      allowed: !!s?.allowed.includes(repo),
+      allowed: !!s?.allowed.includes(repoKey),
       tooOld: !!(s?.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000),
     });
   };

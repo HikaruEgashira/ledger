@@ -1,3 +1,5 @@
+import { asciiLower } from "./review-request.js";
+
 // What a PR waits on before a verdict or a merge, as gates from any provider (CI, a review agent such as CodeRabbit,
 // CODEOWNERS, draft, a stack's members). Proved in formal/Formal/Gate.lean; check-core.mjs compares the two.
 
@@ -48,12 +50,12 @@ export interface CheckLike { name: string; state: "success" | "pending" | "failu
 
 /** A PR's checks as gates: review agents are advisory, everything else required. */
 export function checkGates(checks: CheckLike[], now: number, agents: string[] = DEFAULT_REVIEW_AGENTS): Gate[] {
-  const isAgent = new Set(agents.map((a) => a.toLowerCase()));
+  const isAgent = new Set(agents.map((a) => asciiLower(a)));
   return checks.map((c) => {
     const since = c.since ? Date.parse(c.since) : NaN;
     return {
       source: c.name,
-      required: !isAgent.has(c.name.toLowerCase()),
+      required: !isAgent.has(asciiLower(c.name)),
       state: c.state === "success" ? "pass" : c.state === "pending" ? "pending" : "fail",
       age: Number.isFinite(since) ? Math.max(0, Math.floor((now - since) / 60_000)) : 0,
     };
