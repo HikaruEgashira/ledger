@@ -152,6 +152,28 @@ def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap f
   [none, some (Reconcile.Target.mk 0 0 0 kd false), some (Reconcile.Target.mk 0 0 0 kd true)].map fun ot =>
     jout (Reconcile.step oj ot))
 
+/-! Authored PRs and stacks; mirrored in check-core.mjs. -/
+def AMERGE : List Authored.Mergeable := [.mergeable, .conflicting, .unknown]
+def ASTATE : List Authored.MergeState := [.clean, .hasHooks, .dirty, .blocked, .other]
+def ACHECKS : List Authored.Checks := [.none, .success, .failure, .error, .pending, .expected]
+def RESP : List Authored.Responded := [⟨true, true⟩, ⟨true, false⟩, ⟨false, true⟩, ⟨false, false⟩]
+def rchar : Authored.Reason → String
+  | .mergeable => "m" | .draft => "d" | .conflicting => "c" | .ciFailed => "f" | .reRequest => "r"
+  | .needsReviewer => "n" | .waitingCi => "w" | .reviewRequested => "q" | .blocked => "b"
+def classifyTable : String := String.join <| [false, true].flatMap fun d => AMERGE.flatMap fun m => ASTATE.flatMap fun st =>
+  ACHECKS.flatMap fun c => (upTo2 RESP).flatMap fun rs => [0, 1].map fun p =>
+    rchar (Authored.classify (Authored.PrFacts.mk d m st c rs p))
+def REFS_B : List String := ["main", "a", "b"]
+def REFS_H : List (Option String) := [none, some "a", some "b"]
+def NODES : List (Option String × Option String) := REFS_B.flatMap fun b => REFS_H.map fun h => (some b, h)
+def graphs : List (List Authored.Node) :=
+  let mk (xs : List (Option String × Option String)) : List Authored.Node :=
+    xs.zipIdx.map fun ((b, h), i) => Authored.Node.mk i b h
+  (NODES.map fun x => mk [x]) ++ (NODES.flatMap fun x => NODES.map fun y => mk [x, y]) ++
+    (NODES.flatMap fun x => NODES.flatMap fun y => NODES.map fun z => mk [x, y, z])
+def stackOfTable : List String := graphs.flatMap fun g => g.map fun row =>
+  String.join ((Authored.stackOf row g).map fun n => toString n.id)
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -199,6 +221,8 @@ def main : IO Unit := do
     "  \"target_table\": " ++ q targetTable,
     "  \"max_attempts\": " ++ toString Reconcile.MAX_ATTEMPTS,
     "  \"reconcile_table\": " ++ q reconcileTable,
+    "  \"classify_table\": " ++ q classifyTable,
+    "  \"stackof_table\": " ++ arr stackOfTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"

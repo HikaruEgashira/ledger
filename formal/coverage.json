@@ -93,7 +93,8 @@
         "stackDecision",
         "checkGates",
         "blockingChecks",
-        "ADVISORY_TIMEOUT_MIN"
+        "ADVISORY_TIMEOUT_MIN",
+        "stackOf"
       ],
       "lean": "Formal/Gate.lean",
       "theorems": [
@@ -150,11 +151,37 @@
       "code": "app/src/authored-prs.ts",
       "symbols": [
         "stackPlan",
-        "stackDecision"
+        "stackDecision",
+        "stackOf",
+        "classify"
       ],
       "lean": "Formal/Gate.lean",
       "theorems": [
         "stackDecision"
+      ]
+    },
+    {
+      "code": "packages/core/src/authored.ts",
+      "symbols": [
+        "classify",
+        "ball"
+      ],
+      "lean": "Formal/Authored.lean",
+      "theorems": [
+        "classify",
+        "ball"
+      ]
+    },
+    {
+      "code": "packages/core/src/review-gate.ts",
+      "symbols": [
+        "stackOf"
+      ],
+      "lean": "Formal/Authored.lean",
+      "theorems": [
+        "stackOf",
+        "down",
+        "up"
       ]
     }
   ],

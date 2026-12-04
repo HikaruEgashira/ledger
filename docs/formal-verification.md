@@ -83,6 +83,12 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RC4 | 死んだ worker が running のまま残ることはない | `Formal.Reconcile.dead_not_running` | 同上 |
 | RC5 | 結論を負うレビューは、どんな状態から来ても done で閉じない | `Formal.Reconcile.owed_not_done` | 同上、`holdSettles` |
 | RC6 | 照合は予算を使わない（attempts が増えるのは開始時だけ） | `Formal.Reconcile.attempts_not_grow` | 同上 |
+| A1 | draft の自分の PR は常に draft と分類され、作者の番になる | `Formal.Authored.draft_authors_turn` | `authored.ts` `classify`、`ball` |
+| A2 | merge 可能なのは、draft でなく、conflict がなく、GitHub が branch protection（CODEOWNERS・必要承認数を含む）を満たすと判定したときに限る（同値） | `Formal.Authored.mergeable_iff` | 同上 |
+| A3 | GitHub が通していない間、承認でないレビューへの応答は他の待ちより先に作者の番になる | `Formal.Authored.unanswered_review_authors_turn` | 同上 |
+| A4 | 誰も依頼されておらず数えられる承認もなければ、レビュアーを探すのは作者の番 | `Formal.Authored.needs_reviewer` | 同上 |
+| A5 | draft のメンバーがいる stack は扱わない | `Formal.Authored.draft_member_holds_stack` | `authored.ts` `classify`、`review-gate.ts` `stackDecision` |
+| K1 | GitHub の base/head がどんな状態（循環・分岐・付け替え）でも、stack の鎖は元の PR を含み、重複がなく、各メンバーが前のメンバーの上に積まれている | `Formal.Authored.stackOf_sound` | `review-gate.ts` `stackOf` |
 
 ## 証明の要点
 
@@ -106,7 +112,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
 - レビュー依頼・ゲート・targets で、conformance が入力の全域を比べるのは `takenByOther` (16)、`holdSettles` (4)、`scopeExcluded` (128)、`targetKind` (480) です。`decideGates` は長さ 2 以下のゲート列 (601)、`composeDecisions` は長さ 3 以下 (40)、`stackDecision` は 416 通り、`whoOf` は 15 ログイン × 2 作者、glob は 7 パターン × 9 repo、`peers` は 1684 通り、`reviewRequests` は 96 行、`targetFacts` は 480 行の実際の ledger 行で比べます。任意長・任意文字列での一般性は Lean の同値定理が担います。
-- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。stack の鎖の組み立て（`stackOf`）と各メンバーの分類（`classify`）は、`stackDecision` へ渡す facts の手前の処理です。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob とログイン・repo の小文字化は、コードもモデルも ASCII だけを小文字にします（`asciiLower`、`Char.toLower`）。照合の語彙には非 ASCII のログインと repo も含めています。
+- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。`classify` は 7560 通り、`stackOf` は 3 ノードまでの全グラフ（2358 本の鎖）で比べます。`stackOf` の Lean モデルは各方向 |all| 歩で止めます。コードは重複検出で止まり、毎歩で新しいメンバーを足すので同じ歩数で止まります。repository の一致による絞り込みは照合では 1 repo に固定しています。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob とログイン・repo の小文字化は、コードもモデルも ASCII だけを小文字にします（`asciiLower`、`Char.toLower`）。照合の語彙には非 ASCII のログインと repo も含めています。
 - 照合 (RC1–RC6) は 1 URL ずつのモデルで、全エントリ状態 6144 通り × 観測 3 通りを実コードと比べます。worker の起動順と同時実行数、障害復旧時の exhausted の復活 (`MAX_REVIVALS`) は `plan` の残りでモデル外です。authored の done は同じキーで次の sync に再試行へ戻すので、冪等性は成り立たず、証明していません。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
