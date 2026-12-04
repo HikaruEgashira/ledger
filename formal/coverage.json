@@ -1,0 +1,27 @@
+{
+  "sync": {
+    "ledger": "9169df6",
+    "host": "f227816"
+  },
+  "ledger": [
+    { "code": "packages/core/src/stage.ts", "symbols": ["issueStage", "ISSUE_STAGES"], "lean": "Formal/Stage.lean", "theorems": ["issueStage"] },
+    { "code": "packages/core/src/pr.ts", "symbols": ["ACTIVE_STATUSES", "ALL_STATUSES", "PRE_MERGE", "invalidate"], "lean": "Formal/Pr.lean", "theorems": ["ACTIVE_STATUSES", "onInvalidation"] },
+    { "code": "packages/core/src/holds.ts", "symbols": ["HUMAN_HOLD_LABEL", "BOT_HOLD_LABEL"], "lean": "Conformance.lean", "theorems": ["hold_labels"] },
+    { "code": "packages/core/src/review-request.ts", "symbols": ["reviewRequests", "isRequested", "scopeOf", "whoOf", "isBotLogin", "peers", "takenByOther", "admitted", "holdSettles"], "lean": "Formal/Review.lean", "theorems": ["requested", "scopeOf", "whoOf", "isBotLogin", "peersOf", "takenByOther", "admitted", "requestsOf", "holdSettles"] },
+    { "code": "packages/core/src/review-target.ts", "symbols": ["repoExcluder", "scopeExcluded", "scopeExcluder", "targetKind", "targetFacts", "verificationOf"], "lean": "Formal/Review.lean", "theorems": ["glob", "scopeExcluded", "targetKind", "settled"] },
+    { "code": "packages/core/src/review-gate.ts", "symbols": ["effective", "decideGates", "composeDecisions", "stackDecision", "checkGates", "blockingChecks", "ADVISORY_TIMEOUT_MIN"], "lean": "Formal/Gate.lean", "theorems": ["effective", "decide", "compose", "stackDecision", "ADVISORY_TIMEOUT_MIN"] },
+    { "code": "app/src/queue.ts", "symbols": ["targets", "ciKey", "holdSettles", "blockingChecks"], "lean": "Formal/Review.lean", "theorems": ["targetKind", "holdSettles"] },
+    { "code": "app/src/reviewctl/core.ts", "symbols": ["blockingChecks", "reviewAgents"], "lean": "Formal/Gate.lean", "theorems": ["decide"] },
+    { "code": "app/src/authored-prs.ts", "symbols": ["stackPlan", "stackDecision"], "lean": "Formal/Gate.lean", "theorems": ["stackDecision"] }
+  ],
+  "host": [
+    { "code": "src/ledger.mjs", "symbols": ["issueStage", "withStoredLabels"], "lean": "Formal/Stage.lean", "theorems": ["issueStage", "storedView"] },
+    { "code": "scripts/heal.py", "symbols": ["REPAIR_ATTEMPTS", "MAX_RETIREMENTS", "MAX_PROGRESS_RETIREMENTS", "MANUAL_RETRY_LIMIT", "retire_terminal_issue"], "lean": "Formal/Issue.lean", "theorems": ["REPAIR_ATTEMPTS", "MAX_RETIREMENTS", "fail"] },
+    { "code": "scripts/intake.py", "symbols": ["charged", "MAX_RETIREMENTS"], "lean": "Formal/Issue.lean", "theorems": ["fail", "triageAsk", "ownerInfo"] },
+    { "code": "src/invoke.mjs", "symbols": ["AGENT_KINDS", "providerHold", "repositoryHolds"], "lean": "Formal/Issue.lean", "theorems": ["dispatch"] },
+    { "code": "src/reconcile.mjs", "symbols": ["REFUSAL_PROBE_MS", "refusalState", "markRefusal", "triageHold"], "lean": "Formal/Issue.lean", "theorems": ["refuse", "holdExpire"] },
+    { "code": "src/modelTiers.json", "symbols": ["RECURRENCE_LADDER"], "lean": "Formal/Ladder.lean", "theorems": ["RECURRENCE_LADDER"] },
+    { "code": "scripts/review_worker.py", "symbols": ["DECISIONS", "RELEASE_WAITING", "RELEASE_TIMEOUT", "release_action"], "lean": "Formal/Pr.lean", "theorems": ["DECISIONS", "RELEASE_WAITING", "releaseAction"] }
+  ],
+  "note": "A change also counts when it adds a new path that writes these labels or fields (a new event), even in another file."
+}
