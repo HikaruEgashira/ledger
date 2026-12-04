@@ -67,15 +67,14 @@ flowchart LR
 
 ## セットアップ
 
-端末・組織固有の値は gitignore 済みの `config/` に置きます。
+Bun があれば、リポジトリのルートから台帳の CLI と画面を起動できる。
 
 ```sh
-cp config/config.example.toml config/config.toml
-(cd app && bun install --frozen-lockfile)
-scripts/install-launchd.sh
+bun --no-install app/src/reviewctl/cli.ts list
+cd app && bun run start
 ```
 
-launchd が依頼の同期、業務ツールの同期、判断の DM、`serve`（queue と画面）を定期実行します。`config.toml` で稼働時間帯を指定できます。
+画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で同期と画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。
 
 ## 詳細
 
