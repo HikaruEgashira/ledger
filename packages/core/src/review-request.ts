@@ -108,3 +108,6 @@ export const takenByOther = (p: Peers): boolean => p.reviewed && !p.botAuthor &&
 
 /** Lean `admitted`: a queued PR stays in my queue when someone asked me, or no peer owns it. */
 export const admitted = (reqs: ReviewRequest[], p: Peers): boolean => isRequested(reqs) || !takenByOther(p);
+
+/** Lean `holdSettles`: a clean exit settles a run as done only when it owes no verdict (requested, or a bot PR it must fix). */
+export const holdSettles = (owesVerdict: boolean, clean: boolean): boolean => clean && !owesVerdict;
