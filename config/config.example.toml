@@ -30,7 +30,9 @@ launchd_label_prefix = "com.example"
 # `bun app/src/security-escalations.ts stats` reports time to verified closure and what is still unresolved.
 # respond = false ingests and tracks only. claim_label is the human label that hands the Issue to this ledger
 # so a remote factory leaves it alone (added once per cycle with claim_app). aws_profile is the only AWS
-# profile the worker gets (read-only).
+# profile the worker gets: a read-only one the worker's sandbox can reach (e.g. a credential_process broker;
+# a plain SSO profile fails when the sandbox denies the SSO token cache).
+# `bun app/src/security-escalations.ts retriage URL --reason T` voids a cycle's investigation to run it again.
 # [security_escalations]
 # repos = ["example-org/alerts"]
 # authors = ["example-alerts[bot]"]

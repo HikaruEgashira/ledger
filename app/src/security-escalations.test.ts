@@ -87,6 +87,17 @@ describe("dispatch", () => {
   });
 });
 
+describe("retriage", () => {
+  it("voids this cycle's investigations so the Issue is queued again", () => {
+    const t: Event = { event: "triaged", url: URL, at: "2026-12-01T01:00:00Z", cycle: 1, attribution: "none", note: "audit log unread" };
+    const r: Event = { event: "retriage", url: URL, at: "2026-12-01T02:00:00Z", cycle: 1, reason: "audit log unread" };
+    expect(securityTargets(fold([opened(), t], T0), cfg).length).toBe(0);
+    expect(securityTargets(fold([opened(), t, r], T0), cfg).map((x) => x.head)).toEqual(["cycle:1"]);
+    const again: Event = { ...t, at: "2026-12-01T03:00:00Z", attribution: "strong" };
+    expect(fold([opened(), t, r, again], T0)[0]).toMatchObject({ triaged: true, attribution: "strong" });
+  });
+});
+
 describe("sync", () => {
   it("ingests once, reads timelines only on change, and claims each open trusted Issue once per cycle", () => {
     const p = tmp();
