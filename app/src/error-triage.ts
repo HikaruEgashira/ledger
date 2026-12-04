@@ -1,20 +1,11 @@
 // Ledger `error` rows go to one top-priority triage job per error signature; known errors never reach an agent.
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { UNAVAILABLE_RE } from "./reviewctl/core.ts";
+import { KNOWN_ERRORS, knownError, type KnownError } from "./known-errors.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-export const KNOWN_ERRORS = join(ROOT, "skills/doctor/references/known-errors.json");
 export const TRIAGE_SKILL = "skills/doctor/SKILL.md";
 /** Lower runs first: triage outranks every review, authored and task job. */
 export const TRIAGE_PRIORITY = 0;
 export const TRIAGE_PREFIX = "triage:";
 
-export interface KnownError {
-  id: string;
-  pattern: string;
-  handling: string;
-}
 export interface TriageTarget {
   url: string;
   kind: "triage";
@@ -28,20 +19,6 @@ export interface TriageTarget {
   error: string;
 }
 type Row = Record<string, any>;
-
-export function readKnown(path = KNOWN_ERRORS): KnownError[] {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return [];
-  }
-}
-
-/** Known id for `msg`, or null; sync already retries outage errors on its own. */
-export function knownError(msg: string, known: KnownError[]): string | null {
-  if (UNAVAILABLE_RE.test(msg)) return "outage";
-  return known.find((k) => new RegExp(k.pattern, "i").test(msg))?.id ?? null;
-}
 
 /** Deterministic error class: the PR-specific parts (URLs, SHAs, numbers, quoted values) are masked so one cause yields one key. */
 export function signature(msg: string): string {
@@ -58,12 +35,12 @@ export function signature(msg: string): string {
 
 const hash = (s: string) => new Bun.CryptoHasher("sha1").update(s).digest("hex").slice(0, 12);
 
-export function errorTargets(rows: Row[], known: KnownError[] = readKnown()): TriageTarget[] {
+export function errorTargets(rows: Row[], known: KnownError[] = KNOWN_ERRORS): TriageTarget[] {
   const groups = new Map<string, { members: string[]; error: string }>();
   for (const r of rows) {
     if (r.status !== "error" || r.live?.isDraft || (r.live?.state ?? "OPEN") !== "OPEN") continue;
     const msg = String(r.last_error ?? "");
-    if (knownError(msg, known)) continue;
+    if (knownError(r, known)) continue;
     const sig = signature(msg);
     const g = groups.get(sig) ?? { members: [], error: msg };
     g.members.push(r.url);
@@ -85,5 +62,5 @@ export function errorTargets(rows: Row[], known: KnownError[] = readKnown()): Tr
 export function triagePrompt(t: { url: string; members?: string[]; error?: string }): string {
   return `Read ${TRIAGE_SKILL} and triage exactly this ledger error group (${t.url}), skipping the scan: last_error ${JSON.stringify(t.error ?? "")} on ${(t.members ?? []).join(" ")}. ` +
     "Diagnose the shared cause once, recover every listed row, and fix recurring causes in code. " +
-    "Then add a deterministic entry for this error to skills/doctor/references/known-errors.json (id, pattern regex, handling) so it is never triaged again.";
+    "Then add a deterministic predicate for this error to app/src/known-errors.ts (id, handling, match over the row) with a case in known-errors.test.ts, so it is never triaged again.";
 }

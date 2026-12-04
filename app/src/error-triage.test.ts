@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { errorTargets, knownError, signature, TRIAGE_PRIORITY } from "./error-triage.ts";
+import { errorTargets, signature, TRIAGE_PRIORITY } from "./error-triage.ts";
+import { KNOWN_ERRORS } from "./known-errors.ts";
 import { plan } from "./queue.ts";
 
 const row = (n: number, last_error: string, extra: Record<string, any> = {}) => ({ url: `https://github.com/o/r/pull/${n}`, status: "error", last_error, live: { state: "OPEN" }, ...extra });
-const known = [{ id: "gave-up", pattern: "delivery monitoring gave up", handling: "terminal" }];
+const known = KNOWN_ERRORS;
 
 describe("error triage", () => {
   it("groups errors of one cause into a single job across PRs", () => {
@@ -25,7 +26,6 @@ describe("error triage", () => {
       row(4, "boom", { live: { state: "MERGED" } }),
       row(5, "boom", { status: "queued" }),
     ], known)).toEqual([]);
-    expect(knownError("delivery monitoring gave up", known)).toBe("gave-up");
   });
   it("keeps the key stable as members join, so a done triage is not rerun", () => {
     const a = errorTargets([row(1, "x failed at 1")], known)[0]!;

@@ -1,0 +1,14 @@
+import { describe, expect, it } from "bun:test";
+import { KNOWN_ERRORS, knownError } from "./known-errors.ts";
+
+const row = (last_error: string) => ({ status: "error", last_error });
+
+describe("known errors", () => {
+  it.each([
+    ["HTTP 502 from api", "outage"],
+    ["gh pr view timed out", "outage"],
+    ["delivery monitoring gave up after 7d", "delivery-monitoring-gave-up"],
+  ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));
+  it("leaves unknown errors to triage", () => expect(knownError(row("schema mismatch"))).toBeNull());
+  it("has unique ids", () => expect(new Set(KNOWN_ERRORS.map((k) => k.id)).size).toBe(KNOWN_ERRORS.length));
+});
