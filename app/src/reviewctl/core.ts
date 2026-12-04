@@ -1122,6 +1122,18 @@ export const UNAVAILABLE_RE =
 
 // A frozen evidence file that was deleted: loadArtifact now reads it as no evidence, so sync resumes these rows without --url.
 export const EVIDENCE_MISSING_RE = /^cannot read evidence artifact .*: ENOENT\b/;
+export const EVIDENCE_ESCAPE_RE = /^evidence_path escapes the workspace$/;
+
+/** A relative evidence_path without `..`: it can only escape when resolved under a foreign ROOT (a reviewctl run from a temp checkout). */
+export function evidencePathConfined(rel: unknown): boolean {
+  return typeof rel === "string" && rel !== "" && !isAbsolute(rel) && !rel.split(/[\\/]/).includes("..");
+}
+
+/** Evidence errors that depend on where reviewctl ran, not on the row: sync retries them from the real ROOT. */
+export function evidenceErrorRetryable(row: Obj): boolean {
+  const e = String(row.last_error ?? "");
+  return EVIDENCE_MISSING_RE.test(e) || (EVIDENCE_ESCAPE_RE.test(e) && evidencePathConfined(row.evidence_path));
+}
 
 export interface Outage {
   error: string;
@@ -1162,7 +1174,7 @@ export function syncRows(
   const events: Event[] = [];
   const targets = selectedUrl
     ? [findRow(rows, selectedUrl)]
-    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || UNAVAILABLE_RE.test(r.last_error ?? "") || EVIDENCE_MISSING_RE.test(r.last_error ?? ""))); // PR-specific errors resume only via --url
+    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || UNAVAILABLE_RE.test(r.last_error ?? "") || evidenceErrorRetryable(r))); // PR-specific errors resume only via --url
   let stalled = 0;
   for (const [i, row] of targets.entries()) {
     if (stalled >= 2) {

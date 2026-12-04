@@ -211,4 +211,12 @@ describe("syncRows on error rows", () => {
     syncRows([gone, other], null, viewer);
     expect([...new Set(viewed)]).toEqual([gone.url]);
   });
+  it("resumes a confined evidence_path that escaped under a foreign ROOT, but not a `..` path", () => {
+    viewed.length = 0;
+    const esc = { status: "error", last_error: "evidence_path escapes the workspace" };
+    const foreign = { ...row(3), ...esc, evidence_path: "review-artifacts/records/a.json" };
+    const tampered = { ...row(4), ...esc, evidence_path: "../a.json" };
+    syncRows([foreign, tampered], null, viewer);
+    expect([...new Set(viewed)]).toEqual([foreign.url]);
+  });
 });
