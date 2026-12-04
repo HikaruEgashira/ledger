@@ -33,6 +33,10 @@
     "./holds": {
       "types": "./dist/holds.d.ts",
       "default": "./dist/holds.js"
+    },
+    "./review-request": {
+      "types": "./dist/review-request.d.ts",
+      "default": "./dist/review-request.js"
     }
   },
   "files": [

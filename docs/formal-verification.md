@@ -44,6 +44,13 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、リモートの host `src/ledger.mjs` |
 | P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `review_worker.py` `release_action` |
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
+| R1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
+| R2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
+| R3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
+| R4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
+| R5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
+| R6 | 他の人の承認後も REVIEW_REQUIRED の PR は外れない | `Formal.Review.review_required_not_taken` | 同上 |
+| R7 | 他の人のレビューがなければ PR は外れない | `Formal.Review.unreviewed_admitted` | `review-request.ts` `admitted` |
 
 ## 証明の要点
 

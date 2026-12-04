@@ -34,6 +34,29 @@ def storedTable : String := Id.run do
     out := out ++ toString (stageIndex (storedStage (labelsOfMask m)))
   return out
 
+/-- Request vocabulary of the review table: row m holds the requests whose bit is set in m. -/
+def REQUESTS : List Review.Request :=
+  [{ source := "github", scope := none, strength := .required, active := true },
+   { source := "github", scope := none, strength := .required, active := false },
+   { source := "review-poller", scope := some "s", strength := .optional, active := true },
+   { source := "review-poller", scope := some "t", strength := .optional, active := false },
+   { source := "jira", scope := some "u", strength := .required, active := true }]
+
+def requestsOfMask (mask : Nat) : List Review.Request :=
+  (REQUESTS.zipIdx.filter fun (_, i) => (mask >>> i) % 2 == 1).map (·.1)
+
+def b (x : Bool) : String := if x then "1" else "0"
+
+/-- Row m: requested, then scope ("-" = direct). -/
+def reviewTable : List String := (List.range (2 ^ REQUESTS.length)).map fun m =>
+  let rs := requestsOfMask m
+  b (Review.requested rs) ++ (Review.scopeOf rs).getD "-"
+
+/-- Row m: peers bits reviewed, approved, botAuthor, reviewRequired = bits 0..3 of m. -/
+def takenTable : String := String.join <| (List.range 16).map fun m =>
+  b (Review.takenByOther { reviewed := m % 2 == 1, approved := (m / 2) % 2 == 1,
+                           botAuthor := (m / 4) % 2 == 1, reviewRequired := (m / 8) % 2 == 1 })
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -58,6 +81,11 @@ def main : IO Unit := do
     "  \"all_statuses\": " ++ arr Pr.ALL_STATUSES,
     "  \"pre_merge\": " ++ arr Pr.PRE_MERGE,
     "  \"decisions\": {" ++ ", ".intercalate pairs ++ "}",
+    "  \"review_requests\": [" ++ ", ".intercalate (REQUESTS.map fun r =>
+      "{\"source\": " ++ q r.source ++ ", \"scope\": " ++ q (r.scope.getD "direct") ++ ", \"strength\": " ++
+      q (if r.strength = .required then "required" else "optional") ++ ", \"active\": " ++ (if r.active then "true" else "false") ++ "}") ++ "]",
+    "  \"review_table\": " ++ arr reviewTable,
+    "  \"taken_table\": " ++ q takenTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"
