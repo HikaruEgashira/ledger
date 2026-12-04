@@ -15,7 +15,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { reviewAgents } from "./reviewctl/core.ts";
-import { admitted, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { admitted, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -25,8 +25,8 @@ export function concurrency(cfg: Record<string, any> = localConfig()): number {
 export const CONCURRENCY = concurrency();
 /** Own-PR responders share the host's GitHub access with reviewers; keep them from crowding it out. */
 export const AUTHORED_CONCURRENCY = 5;
-export const MAX_ATTEMPTS = 3;
-export const BACKOFF_MS = 10 * 60_000;
+export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
+import { BACKOFF_MS, MAX_ATTEMPTS, freshJob, reconcileJob } from "../../packages/core/src/reconcile.ts";
 /** Times an exhausted job gets a fresh budget after another worker succeeds (outage recovered). */
 export const MAX_REVIVALS = 3;
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
@@ -106,7 +106,6 @@ export function ciKey(checks: unknown, now = Date.now(), agents: string[] = revi
   const parts = [...failed.map((n) => `failure:${n}`).sort(), ...(pending.length ? ["pending"] : [])];
   return parts.length ? `ci:${parts.join(",")}` : "ci:green";
 }
-const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
 
 /** Rows a worker should process now: scoped or directly requested, queued or awaiting post-approval verification. */
 // A scope's exclude_repo_patterns also holds for rows already in the ledger, not only for new search hits.
@@ -154,53 +153,9 @@ export function plan(
   const next: Queue = {};
   let succeeded = false;
   for (const [url, job] of Object.entries(queue)) {
-    const t = want.get(url);
-    if (job.state === "running" && job.pid && alive(job.pid)) {
-      next[url] = job;
-      continue;
-    }
-    if (!t) {
-      succeeded ||= job.state === "running" && job.exit_code === 0;
-      continue; // processed: the row left the queue
-    }
-    // A review that exited clean caused the only activity on its own PR (approval, comments) unless head or CI moved.
-    const ownWrite = !job.kind && job.state === "running" && job.exit_code === 0 && t.head === job.head && ciPart(t.updated) === ciPart(job.updated);
-    // A new head, PR activity (e.g. resolved threads) or a CI outcome change is new work with a fresh budget.
-    if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) continue;
-    if (ownWrite) job.updated = t.updated;
-    if (job.state === "running" && job.exit_code !== 0 && job.rate_limited_until) {
-      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: job.rate_limited_until, rate_limited_until: undefined };
-      continue;
-    }
-    if (job.state === "running" && job.exit_code !== 0 && job.nudge_session) {
-      // Ended on a wait with the ball still mine: resume it once right away, without spending an attempt.
-      next[url] = { ...job, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, job.attempts - 1), next_at: undefined };
-      continue;
-    }
-    if (job.state === "running") {
-      // A clean exit is done even without new evidence: the worker held the PR (CI red, open threads) and only a PR or CI change is new work.
-      // Except when I was asked: a requested review whose row is still queued ended in a silent hold, which leaves the author waiting on me.
-      const clean = job.exit_code === 0;
-      const ok = holdSettles(!job.kind && !!(t.requested || t.editable), clean);
-      if (clean && !ok) console.log(JSON.stringify({ event: "REQUESTED_HOLD", url, attempt: job.attempts, at: iso }));
-      next[url] = {
-        ...job,
-        pid: undefined,
-        finished_at: iso,
-        state: ok ? "done" : job.attempts >= MAX_ATTEMPTS ? "exhausted" : "waiting",
-        next_at: ok ? undefined : new Date(now + BACKOFF_MS).toISOString(),
-        peer_ok: undefined,
-      };
-      succeeded ||= ok;
-    } else if (!job.kind && (t.requested || t.editable) && job.state === "done") {
-      // A hold settled before the requested rule (or before the request arrived) is still a silent hold on a requested PR.
-      const out = job.attempts >= MAX_ATTEMPTS;
-      next[url] = { ...job, requested: t.requested, editable: t.editable, state: out ? "exhausted" : "waiting", next_at: undefined };
-    } else if (job.kind === "authored" && job.state === "done") {
-      // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
-      const out = job.attempts >= MAX_ATTEMPTS;
-      next[url] = { ...job, state: out ? "exhausted" : "waiting", next_at: out ? undefined : new Date(now + BACKOFF_MS).toISOString() };
-    } else next[url] = { ...job, priority: t.priority, scope: t.scope, evidence: t.evidence, requested: t.requested, editable: t.editable, members: t.members, error: t.error };
+    const r = reconcileJob(job, want.get(url), now, alive, (e) => console.log(JSON.stringify(e)));
+    succeeded ||= r.succeeded;
+    if (r.job) next[url] = r.job as Job;
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
@@ -209,7 +164,7 @@ export function plan(
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
-    if (!next[t.url]) next[t.url] = { ...t, state: "waiting", attempts: 0, enqueued_at: iso };
+    if (!next[t.url]) next[t.url] = freshJob(t, iso);
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now))
