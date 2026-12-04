@@ -84,4 +84,4 @@ cd app && bun run start
 - [業務ツールの同期](skills/sync-tasks/SKILL.md) と [対応](skills/respond-tasks/SKILL.md)
 - [判断の GitHub 通知](app/src/decide-gh.ts)
 - [pstack とのマッピング](docs/pstack-mapping.md)
-- [ブラウザの代理操作](docs/browser-proxy.md)
+- [agent runner の設定](docs/agent-runner.md)

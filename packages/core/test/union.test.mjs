@@ -15,7 +15,7 @@ test("ledger legacy learned entries convert to the unified shape", () => {
   assert.deepEqual(l, { a: { model: "default", at: "t", reason: "demote: x" }, b: { model: "haiku", at: "t", reason: "promote" } });
 });
 
-test("invalidate matches the remote host", () => {
+test("invalidate matches a host", () => {
   const r = invalidate({ status: "approved", decision: {}, evidence_sha256: "x", ci_completed: {}, approval: { by: "a" } }, "HEAD_CHANGED");
   assert.deepEqual(r, { status: "queued", last_event: "HEAD_CHANGED", approval: { by: "a", verification: "pending" } });
   assert.ok(PRE_MERGE.has("approved") && !PRE_MERGE.has("merged_waiting_release"));

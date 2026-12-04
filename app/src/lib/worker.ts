@@ -20,7 +20,7 @@ export function oneShot(command: string[], prompt: string, opts: { model?: strin
 }
 // Daily batches (retro, auto-decide) use a strong model at low effort.
 export const BATCH = { model: "opus", effort: "low" };
-// claude authenticates through its own CLI login on this machine; ledger holds no claude credential.
+// The runner authenticates itself (docs/agent-runner.md); ledger holds no credential.
 export const workerCommand = (): string[] => localConfig(join(ROOT, "config/config.toml")).worker_command;
 
 if (import.meta.main) {

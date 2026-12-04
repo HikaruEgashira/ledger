@@ -106,9 +106,9 @@ def scan(grace):
         state = launchd(label)
         if state not in ("running", "not running"):  # periodic jobs sit at "not running" between runs
             out.append({"kind": "service", "label": label, "state": state})
-    auth = json.loads(body("logs/auth-watch.json") or "{}") if body("logs/auth-watch.json") else {}
-    if auth.get("expired_since"):
-        out.append({"kind": "auth_expired", "since": auth["expired_since"]})
+    health = json.loads(body("logs/worker-health.json") or "{}") if body("logs/worker-health.json") else {}
+    if health.get("failing_since"):
+        out.append({"kind": "worker_failing", "since": health["failing_since"], "reason": health.get("reason")})
     q = json.loads(body("logs/queue.json") or "{}")
     for key, it in owed().items():
         if key.startswith("https://github.com/") and not key.startswith(ORG_PREFIX):

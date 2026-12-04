@@ -1,4 +1,4 @@
-// Ports: what the core needs from its host. A remote host implements them with DynamoDB/S3/GitHub App; the local ledger with
+// Ports: what the core needs from its host. A host implements them with DynamoDB/S3/GitHub App; the local ledger with
 // SQLite/files/gh. The core never imports a host SDK.
 
 export interface StateStore {

@@ -18,7 +18,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 - `authored`: the user's PRs in `mine_changes_requested` / `mine_ready_to_merge`.
 - `task`: tasks with ball `triage`.
 
-An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (a launchd job not running) and `auth_expired`.
+An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (a launchd job not running) and `worker_failing` (the runner failed several times in a row).
 
 Intentional holds are skipped using the app's own predicates (`app/src/doctor-holds.ts`: draft, scope exclusion, approved at head, parked, dispatched to a human, merge loop). When you find a new intentional hold, add its predicate there rather than to the scan; a hold that leaves no trace the app can check is a bug.
 
@@ -37,7 +37,7 @@ Check `references/causes.md` for causes seen before. When the cause is new, appe
 
 - Queue job stuck (exhausted, dead pid): `python3 -I skills/doctor/doctor.py revive --execute URL ...`. The queue's source of truth is the `files` row `logs/queue.json` (`records` is a mirror) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
 - Service down: `launchctl kickstart -k gui/$(id -u)/<label>`.
-- `auth_expired`: ask the user to log in; reviving before that only burns attempts.
+- `worker_failing`: fix the runner (worker_command) first, see `reason`; reviving before that only burns attempts.
 - Upstream gap (intake, targeting, verdict): fix the cause rather than forcing the item in.
 
 When a cause can recur, fix it in code with a test (commit and push to main) so the next scan does not see it again.

@@ -1,0 +1,2 @@
+# Allowlist for scripts/check-host-neutral.sh: `path:regex`, one per line, each with a reason.
+# Keep it empty unless a hit is generic (e.g. a GitHub API error text the sync code classifies).

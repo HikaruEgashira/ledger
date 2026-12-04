@@ -2,7 +2,7 @@ import Formal
 /-
 Run with `lake env lean --run Conformance.lean > conformance/model.json`. Prints formal/conformance/model.json: the facts of the Lean model that code must agree with. CI regenerates it and
 fails if the committed copy differs (proof ↔ golden), then formal/conformance/check-core.mjs (ledger) and
-a remote host's conformance tests compare the code with it (golden ↔ code).
+a host's conformance tests compare the code with it (golden ↔ code).
 -/
 open Formal
 

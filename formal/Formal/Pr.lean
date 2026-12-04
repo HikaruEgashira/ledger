@@ -1,6 +1,6 @@
 /-
 PR ledger rows: packages/core/src/pr.ts (ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, invalidate) and the review worker
-of the remote host scripts/review_worker.py (DECISIONS, RELEASE_WAITING, RELEASE_TIMEOUT, release_action).
+of a host scripts/review_worker.py (DECISIONS, RELEASE_WAITING, RELEASE_TIMEOUT, release_action).
 The status vocabularies are compared with the code by the conformance check.
 -/
 namespace Formal.Pr
