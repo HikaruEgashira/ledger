@@ -30,6 +30,7 @@ gh issue view <URL> --comments
    - `strong`: a specific record (a run, an apply log, a PR or ticket naming this session or change) whose time, principal and action match the event, and nothing in the audit log contradicts it.
    - `weak`: circumstantial only (same principal, same IP, nearby time, plausible work) with no record tying them, or a record that matches only partly.
    - `none`: no explanation found, or the audit log could not be read.
+   If you could not read the audit log, the attribution is at most `weak`, whatever the other records show: the audit log is what rules out a contradiction.
    Anything not `strong` is unresolved: say what record would make it strong.
 
 ## Report

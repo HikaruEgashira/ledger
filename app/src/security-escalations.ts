@@ -101,7 +101,9 @@ export type Event =
   | { event: "reopened"; url: string; at: string; by: string }
   | { event: "claimed"; url: string; at: string; cycle: number; label: string }
   | { event: "triaged"; url: string; at: string; cycle: number; attribution: Attribution; note: string; comment?: string }
-  | { event: "asked"; url: string; at: string; cycle: number; question: string };
+  | { event: "asked"; url: string; at: string; cycle: number; question: string }
+  /** The operator voids this cycle's investigations (e.g. the audit log was unreadable), so the Issue is investigated again. */
+  | { event: "retriage"; url: string; at: string; cycle: number; reason: string };
 
 /** Identity of an event: a claim is once per cycle; everything else is its own moment. */
 export const eventKey = (e: Event) => [e.url, e.event, "cycle" in e ? e.cycle : "", e.event === "claimed" ? "" : e.at].join("|");
@@ -152,7 +154,8 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
     const moves = es.filter((e) => e.event === "closed" || e.event === "reopened").sort((a, b) => a.at.localeCompare(b.at));
     const cycle = 1 + moves.filter((e) => e.event === "reopened").length;
     const last = moves.at(-1) as Extract<Event, { event: "closed" }> | undefined;
-    const triage = es.filter((e): e is Extract<Event, { event: "triaged" }> => e.event === "triaged" && e.cycle === cycle).at(-1);
+    const voided = es.filter((e) => e.event === "retriage" && e.cycle === cycle).map((e) => e.at).sort().at(-1) ?? "";
+    const triage = es.filter((e): e is Extract<Event, { event: "triaged" }> => e.event === "triaged" && e.cycle === cycle && e.at > voided).at(-1);
     let status: Status = "open";
     if (last?.event === "closed") {
       const reason = last.reason.toLowerCase();
@@ -328,7 +331,7 @@ if (import.meta.main) {
   }
   const e = url ? current(url) : undefined;
   if (!e) {
-    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL]|ask URL --reason T --kind K --plan-search ID|check URL}");
+    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
     process.exit(2);
   }
   if (cmd === "show") {
@@ -343,6 +346,12 @@ if (import.meta.main) {
     if (v.comment && !v.comment.startsWith(url + "#issuecomment-")) throw new Error("--comment must be a comment URL of this Issue");
     append([{ event: "triaged", url: url!, at: new Date().toISOString(), cycle: e.cycle, attribution: a, note: v.note.slice(0, 500), ...(v.comment ? { comment: v.comment } : {}) }]);
     console.log(`triaged\t${url}\tcycle:${e.cycle}\t${a}`);
+    process.exit(0);
+  }
+  if (cmd === "retriage") {
+    if (!v.reason) throw new Error("--reason is required");
+    append([{ event: "retriage", url: url!, at: new Date().toISOString(), cycle: e.cycle, reason: v.reason.slice(0, 300) }]);
+    console.log(`retriage\t${url}\tcycle:${e.cycle}`);
     process.exit(0);
   }
   if (cmd === "ask") {
