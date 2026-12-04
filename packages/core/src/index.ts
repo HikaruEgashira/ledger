@@ -10,3 +10,4 @@ export * from "./review-target.js";
 export * from "./review-gate.js";
 export * from "./reconcile.js";
 export * from "./authored.js";
+export * from "./review-action.js";
