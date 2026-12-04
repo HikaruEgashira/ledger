@@ -61,7 +61,7 @@ const svgEl = (tag: string, attrs: Record<string, string | number>): SVGElement 
 };
 const avatar = (login: string) => {
   const i = el("img", "avatar") as HTMLImageElement;
-  i.src = `https://github.com/${encodeURIComponent(login)}.png?size=32`;
+  i.src = `/avatar/${encodeURIComponent(login)}`;
   i.alt = login;
   i.title = login;
   i.loading = "lazy";

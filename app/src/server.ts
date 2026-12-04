@@ -23,7 +23,7 @@ const db = openDb(ROOT);
 const DIST = resolve(import.meta.dir, "../dist");
 const HOSTS = ["127.0.0.1", "localhost", "::1"];
 const CSP =
-  "default-src 'self'; img-src https://github.com https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'";
+  "default-src 'self'; img-src 'self' https://github.com https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'";
 
 const { values: args } = parseArgs({
   options: {
@@ -295,6 +295,21 @@ async function answerTask(req: Request): Promise<Response> {
   }
 }
 
+// Bot logins ("app[bot]") have no github.com/<login>.png; resolve the real avatar_url once and redirect.
+const avatars = new Map<string, string>();
+function avatarUrl(login: string): string {
+  const hit = avatars.get(login);
+  if (hit) return hit;
+  let url = `https://github.com/${encodeURIComponent(login)}.png`;
+  if (/^[A-Za-z0-9-]+(\[bot\])?$/.test(login)) {
+    const r = Bun.spawnSync(["gh", "api", `users/${login}`, "--jq", ".avatar_url"], { stderr: "pipe" });
+    const out = r.stdout.toString().trim();
+    if (r.exitCode === 0 && out.startsWith("https://avatars.githubusercontent.com/")) url = out;
+  }
+  avatars.set(login, url);
+  return url;
+}
+
 async function asset(pathname: string): Promise<Response> {
   const path = resolve(DIST, "." + (pathname === "/" ? "/index.html" : pathname));
   const file = Bun.file(path);
@@ -331,6 +346,11 @@ Bun.serve({
     "/api/tasks": () => { try { const t = readTasks(); return json({ tasks: t, pending: pendingTasks(t) }); } catch (e) { return fail(e); } },
     "/api/tasks/decide": answerTask,
     "/api/sync": forceSync,
+    "/avatar/:login": (req) => {
+      const u = new URL(avatarUrl(decodeURIComponent(req.params.login)));
+      u.searchParams.set("s", "32");
+      return Response.redirect(u.toString(), 302);
+    },
   },
   fetch: (req) => asset(new URL(req.url).pathname),
 });
