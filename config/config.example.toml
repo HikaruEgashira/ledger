@@ -6,7 +6,8 @@ ghtkn_read_app = "example-org/read"
 launchd_label_prefix = "com.example"
 # The human's turn (decisions, own login, GitHub Mobile numbers) goes out as a bot Issue in notify_repo, assigned to
 # notify_user, through notify_repo's human-turn workflow (app/src/decide-gh.ts). notify_app dispatches it (default: the write app).
-# notify_repo = "gh-intel/hikaevi"
+# Off unless both are set.
+# notify_repo = "your-org/your-notify-repo"
 # notify_user = "your-github-login"
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
