@@ -18,13 +18,10 @@ export function oneShot(command: string[], prompt: string, opts: { model?: strin
   if (opts.json) out.push("--output-format", "json");
   return [...out, "-p", prompt];
 }
-/** Every claude launch goes through scripts/claude-auth.sh: the setup-token from env.age (age), never the interactive login. */
-export const AUTH_WRAPPER = join(ROOT, "scripts", "claude-auth.sh");
-export const authed = (command: string[], root = ROOT): string[] =>
-  command[1] === join(root, "scripts", "claude-auth.sh") ? command : ["/bin/sh", join(root, "scripts", "claude-auth.sh"), ...command];
 // Daily batches (retro, auto-decide) use a strong model at low effort.
 export const BATCH = { model: "opus", effort: "low" };
-export const workerCommand = (): string[] => authed(localConfig(join(ROOT, "config/config.toml")).worker_command);
+// claude authenticates through its own CLI login on this machine; ledger holds no claude credential.
+export const workerCommand = (): string[] => localConfig(join(ROOT, "config/config.toml")).worker_command;
 
 if (import.meta.main) {
   const prompt = await Bun.stdin.text();
