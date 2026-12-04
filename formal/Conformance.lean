@@ -133,6 +133,25 @@ def targetTable : String := String.join <| (List.range (3 * 5 * 32)).map fun k =
   kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 3]! (m % 2 == 1) ((m / 2) % 2 == 1)
     ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 3) % 5]!))
 
+/-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
+def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]
+def KINDS : List Reconcile.Kind := [.review, .authored, .task]
+def bits (n k : Nat) : Bool := (n >>> k) % 2 == 1
+def JOBS : List Reconcile.Job := (List.range (4 * 3 * 2 * 128)).map fun k =>
+  let m := k / 24
+  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 12) 0 then 3 else 0) (if bits m 0 then 1 else 0)
+    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 3]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
+def jchar : Reconcile.JState → String
+  | .waiting => "w" | .running => "r" | .done => "d" | .exhausted => "x"
+def jout : Option Reconcile.Job → String
+  | none => "-----"
+  | some j => jchar j.state ++ toString j.attempts ++ toString j.head ++ toString j.act ++ toString j.ci
+/-- Row: job index (or none first), then target none / owes false / owes true; the target shows head 0, act 0, ci 0. -/
+def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap fun oj =>
+  let kd := match oj with | some j => j.kind | none => .review
+  [none, some (Reconcile.Target.mk 0 0 0 kd false), some (Reconcile.Target.mk 0 0 0 kd true)].map fun ot =>
+    jout (Reconcile.step oj ot))
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -178,6 +197,8 @@ def main : IO Unit := do
     "  \"glob_table\": " ++ q globTable,
     "  \"scope_table\": " ++ q scopeTable,
     "  \"target_table\": " ++ q targetTable,
+    "  \"max_attempts\": " ++ toString Reconcile.MAX_ATTEMPTS,
+    "  \"reconcile_table\": " ++ q reconcileTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"

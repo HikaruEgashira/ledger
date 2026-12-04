@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUMAN_HOLD_LABEL, BOT_HOLD_LABEL,
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
-  targetKind, targetFacts, blockingChecks }
+  targetKind, targetFacts, blockingChecks,
+  reconcileJob, freshJob, MAX_ATTEMPTS }
   from "../../packages/core/dist/index.js";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
@@ -126,4 +127,28 @@ for (let k = 0; k < 3 * 5 * 32; k++) {
 }
 assert.equal(facts, model.target_table, "targetKind vs Review.targetKind");
 assert.equal(fromRows, model.target_table, "targetFacts on ledger rows vs Review.targetKind");
+// Reconciliation: same enumeration as Conformance.lean JOBS × targets.
+assert.equal(MAX_ATTEMPTS, model.max_attempts, "MAX_ATTEMPTS");
+const JS = ["waiting", "running", "done", "exhausted"], JK = [undefined, "authored", "task"];
+const JC = { waiting: "w", running: "r", done: "d", exhausted: "x" };
+const NOWR = Date.parse("2026-12-04T12:00:00Z");
+const jobs = [null];
+for (let k = 0; k < 4 * 3 * 2 * 128; k++) {
+  const m = Math.floor(k / 24), bit = (n, i) => !!((n >> i) & 1);
+  jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 12), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
+    updated: `a${+bit(m, 1)}|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 3], pid: bit(m, 3) ? 1 : 2,
+    exit_code: bit(m, 4) ? 0 : 1, rate_limited_until: bit(m, 5) ? "2026-12-04T13:00:00Z" : undefined,
+    nudge_session: bit(m, 6) ? "s" : undefined, enqueued_at: "", priority: 50, scope: "s" });
+}
+const out = (j) => (j ? JC[j.state] + j.attempts + j.head.slice(1) + j.updated[1] + j.updated.split("|")[1].slice(1) : "-----");
+let rec = "";
+for (const j of jobs) for (const owes of [null, false, true]) {
+  const t = owes === null ? undefined : { url: "u", head: "h0", updated: "a0|c0", kind: j?.kind, requested: owes, scope: "s", priority: 50, evidence: null };
+  let r = j ? reconcileJob(structuredClone(j), t, NOWR, (pid) => pid === 1).job : null;
+  if (!r && t) r = freshJob(t, "");
+  rec += out(r);
+}
+assert.equal(rec.length, model.reconcile_table.length, "reconcile table size");
+const rdiff = [...rec].findIndex((c, i) => c !== model.reconcile_table[i]);
+assert.equal(rdiff, -1, `reconcileJob differs from Reconcile.step at row ${Math.floor(rdiff / 5)}: core ${rec.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)} lean ${model.reconcile_table.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)}`);
 console.log(`core conforms to the Lean model (${table.length} stage rows)`);

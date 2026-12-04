@@ -65,3 +65,13 @@ import Formal
 #print axioms Formal.Review.verify_iff
 #print axioms Formal.Review.unlanded_reviewed
 #print axioms Formal.Review.requested_reviewed
+#print axioms Formal.Reconcile.settle_not_running
+#print axioms Formal.Reconcile.settle_attempts
+#print axioms Formal.Reconcile.settle_owed
+#print axioms Formal.Reconcile.step_some
+#print axioms Formal.Reconcile.tracked
+#print axioms Formal.Reconcile.vanished
+#print axioms Formal.Reconcile.converges
+#print axioms Formal.Reconcile.dead_not_running
+#print axioms Formal.Reconcile.owed_not_done
+#print axioms Formal.Reconcile.attempts_not_grow

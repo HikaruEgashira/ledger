@@ -77,6 +77,12 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
 | G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
 | G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
+| RC1 | 障害後どんな状態のエントリでも、世界にまだある target は sync 後に必ずエントリを持つ（仕事を失わない） | `Formal.Reconcile.tracked` | `reconcile.ts` `reconcileJob`、`freshJob` |
+| RC2 | target が消えたエントリは、worker が生きていない限り消える | `Formal.Reconcile.vanished` | 同上 |
+| RC3 | 自己安定化: 障害でどんな状態に残ったエントリも、世界の head が変わるか、自分のレビュー以外の活動・CI が変わったら、新規に作るのと同じエントリになる | `Formal.Reconcile.converges` | 同上 |
+| RC4 | 死んだ worker が running のまま残ることはない | `Formal.Reconcile.dead_not_running` | 同上 |
+| RC5 | 結論を負うレビューは、どんな状態から来ても done で閉じない | `Formal.Reconcile.owed_not_done` | 同上、`holdSettles` |
+| RC6 | 照合は予算を使わない（attempts が増えるのは開始時だけ） | `Formal.Reconcile.attempts_not_grow` | 同上 |
 
 ## 証明の要点
 
@@ -101,6 +107,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
 - レビュー依頼・ゲート・targets で、conformance が入力の全域を比べるのは `takenByOther` (16)、`holdSettles` (4)、`scopeExcluded` (128)、`targetKind` (480) です。`decideGates` は長さ 2 以下のゲート列 (601)、`composeDecisions` は長さ 3 以下 (40)、`stackDecision` は 416 通り、`whoOf` は 15 ログイン × 2 作者、glob は 7 パターン × 9 repo、`peers` は 1684 通り、`reviewRequests` は 96 行、`targetFacts` は 480 行の実際の ledger 行で比べます。任意長・任意文字列での一般性は Lean の同値定理が担います。
 - 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。stack の鎖の組み立て（`stackOf`）と各メンバーの分類（`classify`）は、`stackDecision` へ渡す facts の手前の処理です。`reviewctl` の `evaluate` は、pending / failed の算出だけがゲート経由で、それ以外の分岐（証拠の鮮度、スレッド、human_required）はモデル外です。glob とログイン・repo の小文字化は、コードもモデルも ASCII だけを小文字にします（`asciiLower`、`Char.toLower`）。照合の語彙には非 ASCII のログインと repo も含めています。
+- 照合 (RC1–RC6) は 1 URL ずつのモデルで、全エントリ状態 6144 通り × 観測 3 通りを実コードと比べます。worker の起動順と同時実行数、障害復旧時の exhausted の復活 (`MAX_REVIVALS`) は `plan` の残りでモデル外です。authored の done は同じキーで次の sync に再試行へ戻すので、冪等性は成り立たず、証明していません。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
 
