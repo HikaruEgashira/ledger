@@ -91,11 +91,10 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | K1 | GitHub の base/head がどんな状態（循環・分岐・付け替え）でも、stack の鎖は元の PR を含み、重複がなく、各メンバーが前のメンバーの上に積まれている | `Formal.Authored.stackOf_sound` | `review-gate.ts` `stackOf` |
 | E1 | 承認するのは、新しい証拠が承認し、ready で merge 可能（計算済み）、必須ゲートが失敗も pending もなく、変更要求・blocking 指摘・未解決スレッドがないときに限る（同値） | `Formal.Action.approve_iff` | `review-action.ts` `reviewAction`、`reviewctl/core.ts` `evaluate` |
 | E2 | request-changes は CI の言い直しにならない（証拠・有効な変更要求・blocking 指摘のどれかが要る） | `Formal.Action.changes_not_from_ci` | 同上 |
-| E3 | `wait_ci` は CI か UNKNOWN の mergeability だけが残るときに限る（human_required で CI pending の場合を除く、E7） | `Formal.Action.wait_only_ci` | 同上 |
+| E3 | `wait_ci` は、証拠の verdict によらず、CI か UNKNOWN の mergeability だけが残るときに限る | `Formal.Action.wait_only_ci` | 同上 |
 | E4 | 証拠がない・別の head・未来・古いときは必ず review に戻る | `Formal.Action.bad_evidence_reviews` | 同上 |
 | E5 | draft は承認されない | `Formal.Action.draft_never_approved` | 同上 |
 | E6 | incident coordination は証拠が健全なら必ず人に渡る | `Formal.Action.incident_human` | 同上 |
-| E7 | （記録）human_required の証拠で CI が pending の間は、draft・merge block・スレッドより先に CI を待つ。CI が落ち着けば E3 の範囲に戻る | `Formal.Action.human_pending_waits` | 同上 |
 
 ## 証明の要点
 
