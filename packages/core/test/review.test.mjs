@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyReview,
+  applyRelease,
+  answerRow,
+  decisionCard,
+  needsReview,
+  toReviewCard,
+} from "../dist/index.js";
+
+test("owner answers stay bound to a head across review and delivery", () => {
+  const repository = { full_name: "org/repo", id: 7 };
+  const pr = {
+    state: "open",
+    head_sha: "a",
+    number: 3,
+    url: "pr",
+    author: "owner",
+  };
+  const row = applyReview(
+    null,
+    { pr, repository, conclusion: "review_requested" },
+    "t0",
+  );
+  assert.equal(needsReview(null, row), true);
+  const pending = {
+    ...row,
+    status: "human_required",
+    evidence_sha256: "previous",
+  };
+  assert.equal(
+    typeof answerRow(pending, { head: "old", choice: "Retry" }, "owner"),
+    "string",
+  );
+  const { next, record } = answerRow(
+    pending,
+    { head: "a", choice: "Hold" },
+    "owner",
+    "t1",
+  );
+  assert.equal(decisionCard(next).held, true);
+  assert.equal(record.evidence_sha256, "previous");
+  const changed = applyReview(
+    next,
+    { pr: { ...pr, head_sha: "b" }, repository, conclusion: "synchronize" },
+    "t2",
+  );
+  assert.equal(changed.evidence_sha256, undefined);
+  assert.equal(next.evidence_sha256, "previous");
+  const merged = applyReview(
+    changed,
+    {
+      pr: { ...pr, merged: true, merge_commit_sha: "m" },
+      repository,
+      conclusion: "closed",
+    },
+    "t3",
+  );
+  const done = applyRelease(
+    merged,
+    { repository, release: { state: "success", sha: "m" } },
+    "t4",
+  );
+  assert.equal(toReviewCard(done).completed_at, "t4");
+  assert.equal(applyRelease(done, { repository }, "t5"), null);
+});
