@@ -576,16 +576,18 @@
       .side-todos li.in_progress {
         font-weight: 600;
       }
+      * {
+        scrollbar-width: none;
+      }
+      *::-webkit-scrollbar {
+        display: none;
+      }
       .side-thread {
         list-style: none;
         padding: 0;
         font-size: 13px;
         max-height: 40vh;
         overflow-y: auto;
-        scrollbar-width: none;
-      }
-      .side-thread::-webkit-scrollbar {
-        display: none;
       }
       .side-thread li {
         border-bottom: 1px solid var(--border);
