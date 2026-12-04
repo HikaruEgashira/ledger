@@ -60,8 +60,9 @@ signing or authentication fails, stop and dispatch; never bypass it.
   same check, write the premise down and test it before a third. For policy
   checks (labels, milestones, PR metadata) apply what the check asks for when the
   repository's own rules determine the value; otherwise dispatch.
+  Approval-gated checks (`validate-pr-review`, `check-approval`) are already excluded from `ci_failed`; never try to make them pass.
   When the failure is not caused by this PR (red on the base too, flaky or missing
-  infra credentials, a check that only passes after a reviewer's approval), do not
+  infra credentials), do not
   retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then `check <URL>`;
   only if it is still `still-mine`, `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
   unrelated failure only ends in a "自動対応をN回試しました" question.
