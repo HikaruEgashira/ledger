@@ -953,7 +953,7 @@ export function evaluate(
     incident: () => [dispatch.reason_code, dispatch.detail],
     human_changes: () => [...reasons, ...threadReasons, ...blockingReason],
     human_failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
-    human_pending: () => [pendingReason!],
+    human_pending: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : []), pendingReason!],
     human_blockers: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : [])],
     human: () => [dispatch.reason_code, dispatch.detail],
     changes: () => [...reasons, ...threadReasons, ...blockingReason],

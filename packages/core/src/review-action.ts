@@ -45,7 +45,8 @@ export function reviewAction(f: ActionFacts): { action: ReviewAction; path: Acti
     if (f.incident) return { action: "human_required", path: "incident" };
     if (f.changeActive || f.blocking) return { action: "changes_requested", path: "human_changes" };
     if (f.failed) return { action: nonCi ? "review" : "wait_ci", path: "human_failed" };
-    if (f.pending) return { action: "wait_ci", path: "human_pending" };
+    // Pending CI never hides what the author must still change: draft, a computed merge block, threads, gaps.
+    if (f.pending) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "human_pending" };
     if (nonCi || f.mergeLazy || f.incomplete) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "human_blockers" };
     return { action: "human_required", path: "human" };
   }
