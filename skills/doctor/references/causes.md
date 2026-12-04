@@ -40,3 +40,9 @@
 - Confirm: `gh pr view URL --json reviews` already shows our CHANGES_REQUESTED review at `change_request.head_sha`, submitted a second before `attempted_at` (a duplicate write; the earlier one stands).
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL`; the row returns to `queued`.
 - Fix: on a 4xx rejection `request-changes` re-reads the PR and settles as `changes_requested` when an identical-head request already stands; `known-errors.ts` id `request-changes-write-rejected-422`.
+
+## Evidence path escapes the workspace (foreign ROOT)
+- Symptom: `error` with `evidence_path escapes the workspace` while `evidence_path` is a plain `review-artifacts/records/<name>.json`.
+- Confirm: loading the row from the main checkout succeeds (`loadArtifact(row)`); the error was written on 2026-11-30 when reviewctl ran from a `/private/tmp/...t3-worktrees...` copy whose `ROOT` resolved the artifact outside itself (the same run also wrote the ENOENT rows above).
+- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (gh-intel/sisakulint-api#50 went to `closed`).
+- Fix: sync retries these rows itself (`evidenceErrorRetryable`); `known-errors.ts` id `evidence-path-foreign-root`. An absolute or `..` path is not matched and still goes to triage.
