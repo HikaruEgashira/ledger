@@ -12,7 +12,7 @@ import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
-import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
+import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
@@ -137,22 +137,6 @@ async function autoDecideLoop() {
     await Bun.sleep(30_000);
   }
 }
-// Browser proxy (docs/browser-proxy.md): opt-in with browser_proxy = true. Every few minutes `browserctl tick` takes in
-// the issues labeled factory:needs-browser and runs their browser-steps, with no model in the loop. Answers on the
-// ledger (認証した, ログインした, 実行する, 中止) resume or stop the run on the next tick.
-const BROWSER = localConfig().browser_proxy === true;
-const BROWSER_EVERY_MS = 120_000;
-async function browserLoop() {
-  for (;;) {
-    try {
-      const code = await Bun.spawn([process.execPath, join(ROOT, "app/src/browserctl.ts"), "tick"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
-      if (code !== 0) console.error(`error: browser tick exited ${code}`);
-    } catch (e) {
-      console.error(`error: browser tick: ${(e as Error).message}`);
-    }
-    await Bun.sleep(BROWSER_EVERY_MS);
-  }
-}
 // Dispatch runs on its own cadence so a slow ledger sync never delays starting workers.
 // Consecutive failures mean a broken process (e.g. EBADF); exit so launchd KeepAlive restarts it.
 const MAX_TICK_FAILURES = 5;
@@ -160,7 +144,7 @@ async function queueLoop() {
   let failures = 0;
   for (;;) {
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks().filter((r) => !BROWSER || r.source !== "browser")) : []);
+      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : []);
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
       failures = 0;
     } catch (e) {
@@ -173,24 +157,20 @@ async function queueLoop() {
     await Bun.sleep(15_000);
   }
 }
-// Expired worker login: state is tracked and logged (dashboard banner stays); no notice goes out on recovery.
-let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
-function authCheck() {
+// Worker health: a failure streak of the agent runner shows a dashboard banner; credentials are the runner's concern.
+let health: WorkerHealth = readHealth(join(ROOT, "logs", "worker-health.json"));
+function healthCheck() {
   try {
-    authState = authTick(ROOT, {
-      alert: (s) => {
-        // Re-login is the human's job in the claude CLI on this machine; the dashboard banner shows it.
-        console.error(JSON.stringify({ event: "AUTH_EXPIRED", since: s.expired_since, reason: s.reason }));
-      },
-      dm: () => true,
-    });
+    const r = healthTick(ROOT);
+    health = r.state;
+    if (r.started) console.error(JSON.stringify({ event: "WORKER_FAILING", since: health.failing_since, reason: health.reason }));
   } catch (e) {
-    console.error(`error: auth watch: ${(e as Error).message}`);
+    console.error(`error: worker health: ${(e as Error).message}`);
   }
 }
 async function loop() {
   for (;;) {
-    authCheck();
+    healthCheck();
     await monitorTick();
     await mergeTick();
     await deploymentTick();
@@ -212,7 +192,7 @@ async function loop() {
 function events(req: Request): Response {
   let seen: number | null = null;
   let sentSync: typeof syncState | null = null;
-  let sentAuth: AuthState | null = null;
+  let sentHealth: WorkerHealth | null = null;
   let timer: Timer;
   const stream = new ReadableStream({
     start(c) {
@@ -222,8 +202,8 @@ function events(req: Request): Response {
         seen = mtime;
         if (syncState !== sentSync) c.enqueue(`event: sync\ndata: ${JSON.stringify(syncState)}\n\n`);
         sentSync = syncState;
-        if (authState !== sentAuth) c.enqueue(`event: auth\ndata: ${JSON.stringify(authState)}\n\n`);
-        sentAuth = authState;
+        if (health !== sentHealth) c.enqueue(`event: worker\ndata: ${JSON.stringify(health)}\n\n`);
+        sentHealth = health;
       }, 1000);
       req.signal.addEventListener("abort", () => clearInterval(timer));
     },
@@ -355,6 +335,5 @@ Bun.serve({
 console.error(`http://${args.host}:${args.port}/`);
 void loop();
 void queueLoop();
-if (BROWSER) void browserLoop();
 void authoredLoop();
 if (RESPOND) void autoDecideLoop();

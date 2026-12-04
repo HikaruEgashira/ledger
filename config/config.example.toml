@@ -23,12 +23,6 @@ launchd_label_prefix = "com.example"
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
 # task_sources = ["jira"]
-# Run the browser proxy on the resident server: take in factory:needs-browser issues and run their browser-steps (docs/browser-proxy.md).
-# browser_proxy = true
-# Owners searched for factory:needs-browser issues (default: org), and extra domains the proxy may open
-# (each also allows its subdomains) besides github.com, dash.cloudflare.com and the AWS console.
-# browser_owners = ["example-org"]
-# browser_host_domains = ["example.com"]
 # Owners whose issues hold plans, searched before a question reaches the human (app/src/escalation.ts; default: org).
 # plan_owners = ["example-org"]
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
@@ -80,6 +74,8 @@ launchd_label_prefix = "com.example"
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
 # session_summary = true: right after a worker exits, resume its session (prompt cache still warm) and store the agent's own summary for the sidebar.
+# worker_command is the agent runner port (docs/agent-runner.md): any command that reads the prompt after -p and
+# prints stream-json results. Its credentials stay with the runner; ledger never reads or refreshes them.
 worker_command = [
   "/usr/bin/env",
   "LANG=en_US.UTF-8",

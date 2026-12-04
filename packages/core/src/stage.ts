@@ -1,5 +1,5 @@
 // Issue stage machine: the factory stage of an Issue derived from its state and labels. Shared by the local ledger and
-// the remote host so both boards read the same stage for the same Issue.
+// a host so both boards read the same stage for the same Issue.
 
 export const ISSUE_STAGES = ["triage", "queued", "in_progress", "verifying", "human_required", "backlog", "completed", "closed"] as const;
 export type IssueStage = (typeof ISSUE_STAGES)[number];

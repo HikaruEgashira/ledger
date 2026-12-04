@@ -639,12 +639,12 @@ events.addEventListener("sync", (e) => {
   sync = JSON.parse((e as MessageEvent).data);
   tickSync();
 });
-// Worker login expired: a banner until workers succeed again.
-events.addEventListener("auth", (e) => {
-  const a = JSON.parse((e as MessageEvent).data) as { expired_since: string | null; reason?: string };
-  const b = document.getElementById("auth")!;
-  b.hidden = !a.expired_since;
-  b.textContent = a.expired_since ? `worker の Claude ログインが ${fmtJst(a.expired_since).slice(5, 16)} から切れています。worker の設定ディレクトリで /login してください。` : "";
+// Agent runner failing: a banner until a run succeeds again.
+events.addEventListener("worker", (e) => {
+  const a = JSON.parse((e as MessageEvent).data) as { failing_since: string | null; reason?: string };
+  const b = document.getElementById("worker-health")!;
+  b.hidden = !a.failing_since;
+  b.textContent = a.failing_since ? `worker (worker_command) が ${fmtJst(a.failing_since).slice(5, 16)} から連続して失敗しています: ${a.reason ?? ""}` : "";
 });
 events.onmessage = () => {
   if (side) void loadSummary(side);
