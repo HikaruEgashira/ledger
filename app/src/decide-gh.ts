@@ -12,11 +12,11 @@ import { exec as run, type Exec } from "./lib/util.ts";
 const ROOT = resolve(import.meta.dir, "../..");
 const STATE = join(ROOT, "logs", "decide-gh.json");
 export const WORKFLOW = "human-turn.yml";
-/** A question is due this long after it was first posted; GitHub Mobile numbers expire in about a minute instead. */
+/** A question is due this long after it was first posted. */
 export const DUE_MS = 24 * 3_600_000;
 
 export interface Open {
-  key: string; // stable per ref: a changed question or a new GitHub Mobile number edits the same notice
+  key: string; // stable per ref: a changed question edits the same notice
   kind: "authored" | "task";
   ref: string;
   url: string;
@@ -62,14 +62,12 @@ export function githubTarget(url: string): { repo: string; number: number } | nu
   return m ? { repo: m[1]!, number: Number(m[2]) } : null;
 }
 
-export const isMobile = (o: Pick<Open, "question">) => /GitHub Mobile/.test(o.question);
-
 const jst = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ") + " JST";
 
 /** Notice body: what to decide, the recommendation, the deadline and how to answer. */
 export function render(o: Open, firstAt: number): { title: string; body: string } {
   const rec = o.options.find((x) => x.endsWith("（推奨）"));
-  const due = isMobile(o) ? "番号は約 1 分で切れる。切れて新しい番号が出るたびに、この Issue を編集する" : `${jst(firstAt + DUE_MS)}（過ぎたら再確認して知らせる）`;
+  const due = `${jst(firstAt + DUE_MS)}（過ぎたら再確認して知らせる）`;
   const lines = [
     `**決めること**: ${o.question}`,
     "",
@@ -80,9 +78,9 @@ export function render(o: Open, firstAt: number): { title: string; body: string 
     "",
     `**期限**: ${due}`,
     "",
-    isMobile(o) ? "GitHub Mobile で承認するだけでよい。承認は ledger が検出してこの Issue を閉じる。" : "**答え方**: この Issue に番号か自由記述でコメントする。",
+    "**答え方**: この Issue に番号か自由記述でコメントする。",
   ];
-  return { title: `[ledger] ${isMobile(o) ? "GitHub Mobile 承認" : "判断"}: ${o.title}`.slice(0, 240), body: lines.join("\n") };
+  return { title: `[ledger] 判断: ${o.title}`.slice(0, 240), body: lines.join("\n") };
 }
 
 const hash = (s: string) => new Bun.CryptoHasher("sha1").update(s).digest("hex").slice(0, 12);
@@ -163,7 +161,7 @@ function record(o: Open, choice: string, custom: boolean): void {
   else decideTask(TASK_LEDGER, o.ref, choice, custom);
 }
 
-/** One pass: notify, read answers, close what is settled. `only` limits it to one ref (GitHub Mobile numbers can't wait for the next run). */
+/** One pass: notify, read answers, close what is settled. `only` limits it to one ref. */
 export function sync(only?: string, gh?: Run): number {
   const c = cfg();
   if (!c.on) return 0;
@@ -184,7 +182,7 @@ export function sync(only?: string, gh?: Run): number {
     s.issue = issue;
     const rs = replies(g, c.repo, issue, c.user, s.handled);
     const last = rs.at(-1);
-    if (!last || isMobile(o)) continue;
+    if (!last) continue;
     try {
       const { choice, custom } = parseReply(last.body, o.options);
       record(o, choice, custom);

@@ -18,7 +18,6 @@ describe("decide-gh", () => {
     expect(body).toContain("**決めること**: q");
     expect(body).toContain("**推奨**: A");
     expect(body).toContain("**期限**: 2026-12-04 09:00 JST");
-    expect(render(O({ question: "GitHub Mobile で承認してください（番号 42）" }), 0).body).toContain("約 1 分");
   });
   it("upserts new and changed questions, keeps unchanged ones and closes gone ones", () => {
     const first = plan([O()], {}, 0);
@@ -27,8 +26,8 @@ describe("decide-gh", () => {
     const same = plan([O()], st, 0);
     expect(same.upsert).toEqual([]);
     expect(same.close).toEqual(["task:gone"]);
-    // A new GitHub Mobile number changes the question: the same key is edited, not a new notice.
-    expect(plan([O({ question: "番号 43" })], st, 0).upsert.map((u) => u.key)).toEqual(["task:a"]);
+    // A changed question edits the same notice instead of opening a new one.
+    expect(plan([O({ question: "q2" })], st, 0).upsert.map((u) => u.key)).toEqual(["task:a"]);
   });
   it("dispatches the bot workflow", () => {
     const calls: string[][] = [];

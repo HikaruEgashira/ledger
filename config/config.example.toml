@@ -4,7 +4,7 @@ ghtkn_read_app = "example-org/read"
 # GHTKN app for review writes (approve / request changes); defaults to "<org>/write".
 # ghtkn_write_app = "example-org/write"
 launchd_label_prefix = "com.example"
-# The human's turn (decisions, own login, GitHub Mobile numbers) goes out as a bot Issue in notify_repo, assigned to
+# The human's turn (decisions) goes out as a bot Issue in notify_repo, assigned to
 # notify_user, through notify_repo's human-turn workflow (app/src/decide-gh.ts). notify_app dispatches it (default: the write app).
 # Off unless both are set.
 # notify_repo = "your-org/your-notify-repo"
