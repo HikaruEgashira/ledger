@@ -195,7 +195,7 @@ function renderSide() {
   const thList = el("ol", "side-thread");
   for (const m of th?.messages ?? []) {
     const li = el("li");
-    li.append(el("time", null, fmtJst(m.at).slice(5, 16)), el("b", null, m.author), el("div", null, m.text));
+    li.append(el("time", null, m.at ? fmtJst(m.at).slice(5, 16) : "時刻不明"), el("b", null, m.author), el("div", null, m.text));
     thList.append(li);
   }
   const thread = th ? [el("h3", null, `スレッド · 取得 ${fmtJst(th.fetched_at).slice(5, 16)}`), thList] : threads.has(r.url) && r.pr_number == null ? [el("h3", null, "スレッド"), el("div", "side-sub", "未取得")] : [];
