@@ -13,6 +13,7 @@ import { repoExcluder } from "./review-poller.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { DIRECT, reviewIntent, reviewRequests } from "./review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -26,9 +27,7 @@ export const MAX_ATTEMPTS = 3;
 export const BACKOFF_MS = 10 * 60_000;
 /** Times an exhausted job gets a fresh budget after another worker succeeds (outage recovered). */
 export const MAX_REVIVALS = 3;
-export const POLLER_SOURCE = "review-poller";
-const LEGACY_REASON = "team poller";
-const DIRECT = "direct";
+export { POLLER_SOURCE } from "./review-request.ts";
 const UNLANDED_APPROVALS = new Set(["write-rejected", "write-outcome-unknown"]);
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
@@ -91,11 +90,9 @@ export interface Target {
   error?: string;
 }
 
+/** The poller scope a row belongs to, or null when every request is direct. */
 export function rowScope(row: Row): string | null {
-  const intake = row.intake ?? {};
-  if (intake.source === POLLER_SOURCE) return intake.scope ?? null;
-  if (String(intake.reason ?? "").includes(LEGACY_REASON)) return "ai-driven-dev";
-  return null;
+  return reviewRequests(row).find((r) => r.active && r.scope !== DIRECT)?.scope ?? null;
 }
 
 // The agent's own approval turns these green, so they must not re-trigger the job that wrote it.
@@ -157,7 +154,8 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
   const out: Target[] = [];
   for (const r of rows) {
     // A queued row with no poller scope came in directly (request, dismissed review, manual): it still owes a review.
-    const scope = rowScope(r) ?? DIRECT;
+    // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
+    const { scope, requested } = reviewIntent(r);
     if (excluded(r.url, scope, r.live?.updatedAt)) continue;
     if (r.live?.isDraft) continue; // drafts are not ready for review; they re-enter once marked ready
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
@@ -167,8 +165,6 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // A rejected or unknown approval write never landed on GitHub, so the head still needs a review.
     const landed = !UNLANDED_APPROVALS.has(r.approval?.verification);
     const evidence = r.evidence_sha256 ?? null;
-    // Asked on GitHub, or in a work-tool request the task inbox linked to this PR.
-    const requested = r.review_request?.active === true || !!r.ask;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     if (r.status === "queued" && !requested && takenByOther(r, selves)) continue;
     // Re-reviewing an unchanged approved head only risks clobbering its evidence; once sync invalidated that evidence, it must be reviewed again.

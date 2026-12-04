@@ -75,6 +75,13 @@ describe("requested reviews", () => {
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false)], none)[0].requested).toBeUndefined();
   });
+  it("keeps a PR another tool asked me to review even when a peer already reviewed it", () => {
+    const live = { author: { login: "dev" }, latestReviews: [{ author: { login: "peer" }, state: "COMMENTED" }] };
+    const row = (extra: object) => ({ url: T(1).url, status: "queued", intake: { head_sha: "h" }, live, ...extra });
+    expect(targets([row({})], none, new Set())).toEqual([]);
+    const asked = targets([row({ review_requests: [{ source: "jira", from: "OPS-1", strength: "required" }] })], none, new Set());
+    expect(asked.map((t) => [t.scope, t.requested])).toEqual([["direct", true]]);
+  });
 });
 
 describe("queue completion", () => {
