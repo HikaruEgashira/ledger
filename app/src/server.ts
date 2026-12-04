@@ -13,7 +13,6 @@ import { ingestLogs, openDb } from "./db.ts";
 import { CONCURRENCY, readQueue, tick } from "./queue.ts";
 import { readSummary } from "./session-summary.ts";
 import { authTick, readAuthState, type AuthState } from "./auth-watch.ts";
-import { decrypt, inspect, judge, report } from "./claude-token.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
@@ -176,23 +175,12 @@ async function queueLoop() {
 }
 // Expired worker login: state is tracked and logged (dashboard banner stays); no notice goes out on recovery.
 let authState: AuthState = readAuthState(join(ROOT, "logs", "auth-watch.json"));
-let tokenCheckedAt = 0;
 function authCheck() {
-  // Token missing or near its one-year expiry: hourly, from env.age (only presence and issue date are kept).
-  if (Date.now() - tokenCheckedAt >= 3_600_000) {
-    tokenCheckedAt = Date.now();
-    try {
-      report(judge(inspect(decrypt())));
-    } catch (e) {
-      console.error(`error: claude token check: ${(e as Error).message}`);
-    }
-  }
   try {
     authState = authTick(ROOT, {
       alert: (s) => {
+        // Re-login is the human's job in the claude CLI on this machine; the dashboard banner shows it.
         console.error(JSON.stringify({ event: "AUTH_EXPIRED", since: s.expired_since, reason: s.reason }));
-        // The setup-token was rejected: the human re-issues it (GitHub notice with the steps), no interactive login.
-        report({ status: "invalid" });
       },
       dm: () => true,
     });
