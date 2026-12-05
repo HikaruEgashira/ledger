@@ -72,10 +72,10 @@ async function inspect(remote, width) {
       await page.keyboard.press('Escape');
       await page.mouse.move(0,0);
     }
-    for (const unit of ["daily","hourly","weekly"]) {
+    for (const unit of ["daily","weekly"]) {
       await page.click('.dashboard-periods button[value="'+unit+'"]');
       assert.equal(await page.$eval("#issue-unit",el=>el.value),unit);
-      if (unit === "hourly") await page.select("#issue-date","2026-12-04");
+      assert.equal(await page.$$eval("#view + .seg button", buttons => buttons.map(b => b.textContent).join(",")), "day,week");
       states.push(await page.evaluate(() => ({
         navigation:[...document.querySelectorAll("#view button")].map(button=>[button.dataset.v,button.textContent]),
         table:document.querySelector("#issue-table").innerHTML,
