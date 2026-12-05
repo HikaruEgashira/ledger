@@ -20,7 +20,7 @@ import {
 import { localConfig } from "./lib/org.ts";
 import { decideTask, historyPath as taskHistoryPath, pendingTasks, readTasks, TASK_LEDGER } from "./tasks.ts";
 import { exec } from "./lib/util.ts";
-import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
+import { BATCH, oneShot, runnerArgs, workerCommand } from "./lib/worker.ts";
 
 export const QUIET_MS = 10 * 60_000;
 const ROOT = resolve(import.meta.dir, "../..");
@@ -164,7 +164,7 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
 }
 
 function ask(text: string): string {
-  const r = exec(oneShot(workerCommand(), text, { ...BATCH, json: true }), { timeoutMs: 10 * 60_000, cwd: ROOT });
+  const r = exec(runnerArgs(oneShot(workerCommand(), text, { ...BATCH, json: true })), { timeoutMs: 10 * 60_000, cwd: ROOT });
   if (r.code !== 0) throw new Error(`auto-decide model call failed: ${r.stderr.slice(0, 300)}`);
   try {
     return String(JSON.parse(r.stdout).result ?? "");
