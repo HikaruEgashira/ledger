@@ -2,8 +2,8 @@
 import * as store from "./lib/store.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
@@ -140,7 +140,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
   return out;
 }
 
-/** Pure state transition: settle finished jobs, sync with targets, pick jobs to start. */
+/** Settle finished jobs and sync targets before consulting the start budget for eligible workers. */
 export function plan(
   queue: Queue,
   wanted: Target[],
@@ -148,6 +148,7 @@ export function plan(
   alive: (pid: number) => boolean,
   limit = CONCURRENCY,
   authoredLimit = AUTHORED_CONCURRENCY,
+  startBudget?: (running: number) => number,
 ): { queue: Queue; start: Job[] } {
   const iso = new Date(now).toISOString();
   const want = new Map(wanted.map((t) => [t.url, t]));
@@ -173,9 +174,10 @@ export function plan(
   // Own-PR responders and work-tool task workers each get their own cap.
   const busy: Record<string, number> = {};
   for (const j of Object.values(next)) if (j.state === "running" && j.kind) busy[j.kind] = (busy[j.kind] ?? 0) + 1;
-  const start = ready
+  const candidates = ready
     .filter((j) => !j.kind || (busy[j.kind] = (busy[j.kind] ?? 0) + 1) <= authoredLimit)
     .slice(0, Math.max(0, limit - running));
+  const start = candidates.length && startBudget ? candidates.slice(0, startBudget(running)) : candidates;
   for (const j of start) {
     j.state = "running";
     j.attempts += 1;
@@ -383,29 +385,43 @@ const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?;
 const SECURITY_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
 let lastGithubBlock: string | null = null;
-const runningCount = (q: Queue) => Object.values(q).filter((j) => j.state === "running").length;
-
-export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
-  const q = settleExits(readQueue(root), readExit(root));
+function startBudget(root: string, running: number, now: number): number {
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
   // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
-  const paused = now < pausedUntil(root);
+  if (now < pausedUntil(root)) return 0;
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
-  const gh = paused ? null : githubBudget(runningCount(q), now);
-  if (gh && gh.starts === 0) {
+  const gh = githubBudget(running, now, localConfig(join(root, "config/config.toml")));
+  if (gh.starts === 0) {
     const until = gh.until ? new Date(gh.until).toISOString() : "";
     if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
     lastGithubBlock = until;
   } else lastGithubBlock = null;
-  const { queue, start } = plan(q, [...errorTargets(rows), ...targets(rows), ...authored.map((t) => ({ ...t, kind: "authored" as const })), ...tasks.map((t) => ({ ...t, kind: "task" as const })), ...security.map((t) => ({ ...t, kind: "security" as const }))], now, (pid) => workerAlive(pid, q), paused ? 0 : Math.min(CONCURRENCY, runningCount(q) + (gh?.starts ?? Infinity)));
+  return gh.starts;
+}
+
+export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
+  const q = settleExits(readQueue(root), readExit(root));
+  const wanted = [
+    ...errorTargets(rows), ...targets(rows),
+    ...authored.map((t) => ({ ...t, kind: "authored" as const })),
+    ...tasks.map((t) => ({ ...t, kind: "task" as const })),
+    ...security.map((t) => ({ ...t, kind: "security" as const })),
+  ];
+  const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
+    (running) => startBudget(root, running, now));
+  if (!start.length) {
+    if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
+    return start;
+  }
   const logPath = join(root, "logs/review-poller/worker.log");
+  mkdirSync(dirname(logPath), { recursive: true });
   const log = openSync(logPath, "a");
   let failure: Error | null = null;
   try {
     for (const job of start) {
       try {
         const exit = exitPath(root, job.url);
-        job.log_offset = existsSync(logPath) ? statSync(logPath).size : 0;
+        job.log_offset = fstatSync(log).size;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
         const resume = job.nudge_session;
