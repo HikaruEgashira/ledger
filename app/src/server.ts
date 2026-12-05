@@ -1,3 +1,4 @@
+import { readHost, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -185,6 +186,9 @@ function healthCheck() {
 async function loop() {
   for (;;) {
     healthCheck();
+    if (process.platform === "darwin") {
+      try { syncHost(readHost()); } catch (e) { console.error("host audit:", e); }
+    }
     await securityTick();
     await monitorTick();
     await mergeTick();
@@ -355,6 +359,7 @@ Bun.serve({
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
     "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,
+    "/api/host-health": () => json(process.platform === "darwin" ? readHost() : null),
     "/api/decisions": () => { try { return json([...pendingDecisions(readAuthored(), readDispatched(), readDecisions()), ...taskDecisions()]); } catch (e) { return fail(e); } },
     "/api/decide": answer,
     "/api/sources": () => json(sourceRules()),
