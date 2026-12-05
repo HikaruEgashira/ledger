@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
-import { oneShot } from "./lib/worker.ts";
+import { fallbackActive, oneShot, runnerArgs } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
@@ -389,7 +389,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const q = settleExits(readQueue(root), readExit(root));
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
   // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
-  const paused = now < pausedUntil(root);
+  // A configured fallback runner keeps the queue moving through the primary's limit.
+  const paused = now < pausedUntil(root) && !fallbackActive(localConfig(join(root, "config/config.toml")), now, root);
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
   const gh = paused ? null : githubBudget(runningCount(q), now);
   if (gh && gh.starts === 0) {
@@ -411,7 +412,13 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const resume = job.nudge_session;
         job.nudge_session = undefined;
         job.session_id = resume ?? crypto.randomUUID();
-        const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
+        const config = localConfig(join(root, "config/config.toml"));
+        const fallback = fallbackActive(config, now, root);
+        // A primary session cannot resume on the fallback runner: rerun the task fresh there instead of a bare nudge.
+        const resumable = resume && !fallback;
+        if (!resumable) job.session_id = crypto.randomUUID();
+        const args = runnerArgs(resumable ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id), config, now, root);
+        const onFallback = args[1]?.endsWith("codex-runner.ts") ?? false;
         const env = {
           ...(job.kind === "security" ? securityEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
@@ -435,7 +442,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.on("exit", (code) => {
           recordExit(root, job.url, child.pid, code);
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
-          if (localConfig(join(root, "config/config.toml")).session_summary === true && !launchFailed(code)) void summarize(root, job.url, args, sid, env);
+          if (localConfig(join(root, "config/config.toml")).session_summary === true && !onFallback && !launchFailed(code)) void summarize(root, job.url, args, sid, env);
         });
         child.unref();
         job.pid = child.pid;
