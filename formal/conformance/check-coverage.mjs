@@ -20,9 +20,12 @@ for (const e of cov.host) {
   const lean = read(formal, e.lean);
   for (const t of e.theorems) assert.match(lean, word(t), `${e.lean}: ${t} (covering host ${e.code}) is gone`);
 }
-try {
-  execFileSync("git", ["cat-file", "-e", `${cov.sync.ledger}^{commit}`], { cwd: new URL(".", root).pathname, stdio: "ignore" });
-} catch {
+// A shallow clone (CI's depth-1 checkout) lacks older commits: fetch the one named before judging it missing.
+const known = () => { try { execFileSync("git", ["cat-file", "-e", `${cov.sync.ledger}^{commit}`], { cwd: new URL(".", root).pathname, stdio: "ignore" }); return true; } catch { return false; } };
+if (!known()) {
+  try { execFileSync("git", ["fetch", "--quiet", "--no-tags", "--unshallow", "origin"], { cwd: new URL(".", root).pathname, stdio: "ignore" }); } catch {}
+}
+if (!known()) {
   assert.fail(`coverage.json sync.ledger ${cov.sync.ledger} is not a commit in this repository`);
 }
 console.log(`coverage: ${cov.ledger.length} ledger and ${cov.host.length} host entries resolve (sync ${cov.sync.ledger})`);
