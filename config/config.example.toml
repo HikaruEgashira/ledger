@@ -120,7 +120,4 @@ repos = ["example-org/another-repo"]
 profile = "skills/review-ledger-prs/references/team-review-profile.md"
 
 # A worker that hits the Claude usage limit (429) pauses every start until the reset it names.
-# fallback_worker_command (a codex CLI, e.g. ["codex", "exec"]) runs workers instead while that pause lasts, and for every
-# run until fallback_until (RFC 3339). Session resume and --disallowedTools runs stay on worker_command. See docs/agent-runner.md.
-# fallback_worker_command = ["codex", "exec"]
-# fallback_until = "2026-01-02T00:00:00Z"
+# To keep going on another login, put a wrapper in worker_command that retries the run there; the queue does not switch accounts.

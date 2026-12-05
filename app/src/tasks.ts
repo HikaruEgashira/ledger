@@ -6,7 +6,7 @@ import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { BATCH, oneShot, runnerArgs, workerCommand } from "./lib/worker.ts";
+import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
 import { localConfig } from "./lib/org.ts";
 import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib/sources.ts";
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
@@ -500,7 +500,7 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
     const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
     if (!prompt) continue;
     const env = { ...process.env, TASK_LEDGER: path, TASK_SYNC_PHASE: phase };
-    const r = Bun.spawnSync(runnerArgs(oneShot(workerCommand(), prompt, BATCH)), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env });
+    const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env });
     code ||= r.exitCode ?? 1;
   }
   settleFromLedger(path);
