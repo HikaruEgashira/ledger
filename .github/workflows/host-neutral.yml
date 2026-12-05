@@ -1,8 +1,6 @@
 name: host-neutral
 on:
   pull_request:
-  push:
-    branches: [main]
 permissions: {contents: read}
 jobs:
   guard:
