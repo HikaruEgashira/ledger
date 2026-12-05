@@ -46,13 +46,17 @@
       "types": "./dist/issueObservation.d.ts",
       "default": "./dist/issueObservation.js"
     },
-    "./dashboard": "./dashboard.js"
+    "./dashboard": {
+      "types": "./dashboard.d.ts",
+      "default": "./dashboard.js"
+    }
   },
   "files": [
     "dist",
     "README.md",
     "LICENSE",
-    "dashboard.js"
+    "dashboard.js",
+    "dashboard.d.ts"
   ],
   "sideEffects": false,
   "engines": {
