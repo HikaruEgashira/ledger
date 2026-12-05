@@ -102,4 +102,4 @@ cd app && bun run start
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [agent runner の設定](docs/agent-runner.md)
 
-拡張はホストごとに `config/config.toml` のトップレベルの `dashboard_plugins` で選ぶ。設定例は `config/config.example.toml` にある。既定は累積フローのみである。Issue 件数と初回 close 時間の P90 はローカルのエスカレーション履歴を集計する。Quota はこのホストの Codex アカウントが報告した枠の残量であり、ダッシュボード参照中に最大15分ごとに記録する。ホスト監査のグラフでは期間を選び、ポインターまたは左右キーで観測時刻と値を確認できる。
+Dashboard は台帳の累積フロー、Issue 件数と期末未完了 Issue の年齢分布を標準で表示する。day・week・hour で期間を切り替える。Issue の集計は日別と時間別である。箱は第1〜第3四分位数、中央の線は中央値、ひげの両端は最小値と最大値を表す。ホスト固有の拡張は `config/config.toml` の `dashboard_plugins` で選ぶ。Performance Monitoring は直近24時間の実測値を表示する。ポイントを指すかタップするか、グラフにフォーカスして左右キーを押すと、観測時刻と値を確認できる。

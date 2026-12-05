@@ -1,3 +1,4 @@
+import {inspectChart} from "@hikae/ledger-core/dashboard";
 type Row = {time: number} & Record<string, number | string | null>;
 type Series = {key: string; label: string; color: string};
 const DAY = 86400000;
@@ -23,13 +24,10 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
     const v = r[key];
     return mode === "pressure" && pressure.includes(String(v)) ? pressure.indexOf(String(v)) : typeof v === "number" && Number.isFinite(v) ? v : null;
   };
-  if (!rows.some(r => series.some(s => val(r,s.key) !== null))) {
-    section.append(element("p","観測なし"));
-    return section;
-  }
+  rows = rows.filter(row=>row.time >= start && row.time <= end).sort((a,b)=>a.time-b.time);
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("viewBox","0 0 760 170");
-  svg.setAttribute("tabindex","0");
+  svg.setAttribute("role","img");
   svg.setAttribute("aria-label",title + "。左右キーで観測値を選択");
   function draw(tag: string, attrs: Record<string,string|number>, label?: string) {
     const n = document.createElementNS(svg.namespaceURI, tag);
@@ -45,43 +43,30 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
     draw("line",{x1:63,x2:743,y1:y(v),y2:y(v),stroke:"var(--border)"});
     draw("text",{x:58,y:y(v)+4,"text-anchor":"end"},mode === "pressure" ? pressure[v] : String(v) + (mode === "percent" ? "%" : ""));
   }
-  draw("text",{x:63,y:160},stamp(start));
-  draw("text",{x:743,y:160,"text-anchor":"end"},stamp(end)+" JST");
+  const ticks = end-start === DAY ? 4 : 2;
+  for (let i=0; i<=ticks; i++) {
+    const time = start + (end-start)*i/ticks;
+    const label = end-start === DAY ? new Date(time).toLocaleTimeString("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit"}) : stamp(time).split(" ")[0];
+    draw("text",{x:x(time),y:160,"text-anchor":i===0?"start":i===ticks?"end":"middle"},label + (i===ticks?" JST":""));
+  }
   for (const s of series) {
     let prev: {t:number; v:number} | undefined;
     let d = "";
     for (const r of rows) {
       const v = val(r,s.key);
       if (v === null) { prev = undefined; continue; }
-      if (prev && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
+      if (end-start !== DAY && prev && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
       else d += " M"+x(r.time)+" "+y(v);
       draw("circle",{cx:x(r.time),cy:y(v),r:2,fill:s.color});
       prev = {t:r.time,v};
     }
-    draw("path",{d,stroke:s.color,fill:"none","stroke-width":2});
+    if (end-start !== DAY) draw("path",{d,stroke:s.color,fill:"none","stroke-width":2});
   }
-  const cursor = draw("line",{y1:14,y2:136,stroke:"currentColor","stroke-dasharray":"3 3"});
-  const readout = element("output");
-  let index = rows.length-1;
-  function select(i: number) {
-    index = Math.max(0,Math.min(rows.length-1,i));
-    const r = rows[index];
-    for (const k of ["x1","x2"]) cursor.setAttribute(k,String(x(r.time)));
-    readout.textContent = stamp(r.time)+" JST · "+series.map(s => s.label+" "+(val(r,s.key) === null ? "—" : String(r[s.key])+(mode === "percent" ? "%" : ""))).join(" · ");
-  }
-  function point(e: PointerEvent) {
-    const pt = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
-    select(rows.reduce((best,r,i) => Math.abs(x(r.time)-pt.x)<Math.abs(x(rows[best].time)-pt.x) ? i : best,0));
-  }
-  svg.onpointermove = point;
-  svg.onpointerdown = point;
-  svg.onkeydown = e => {
-    if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
-    e.preventDefault();
-    select(e.key === "Home" ? 0 : e.key === "End" ? rows.length-1 : index+(e.key === "ArrowRight" ? 1 : -1));
-  };
-  select(index);
-  section.append(svg,readout);
+  section.append(svg);
+  if (rows.some(row=>series.some(s=>val(row,s.key)!==null))) {
+    inspectChart(section,rows.map(row=>stamp(row.time)+" JST"),series.map(s=>[s.label,s.color,rows.map(row=>val(row,s.key)===null?null:row[s.key])]),
+      mode==="percent"?"%":"",63/760,743/760,rows.map(row=>x(row.time)/760));
+  } else section.append(element("p","観測なし"));
   return section;
 }
 const metric = (key: string,label: string,color: string): Series => ({key,label,color:"var(--"+color+")"});
@@ -89,15 +74,15 @@ export function dashboardPanels(enabled: Set<string>) {
   const root = document.getElementById("dash-plugins")!;
   const controller = new AbortController();
   const timers: number[] = [];
-  function panel(ids: string[], path: () => string, draw: (rows: Row[],now: number) => HTMLElement[], hours?: HTMLSelectElement) {
+  function panel(ids: string[], path: () => string, draw: (rows: Row[],now: number) => HTMLElement[], performance = false) {
     if (!ids.some(id => enabled.has(id))) return;
     const group = element("div"), content = element("div");
-    if (hours) {
+    if (performance) {
       const heading = element("h2", "Performance Monitoring");
       heading.id = "performance-monitoring";
       group.setAttribute("role", "region");
       group.setAttribute("aria-labelledby", heading.id);
-      group.append(heading, hours);
+      group.append(heading);
     }
     group.append(content);
     root.append(group);
@@ -111,19 +96,15 @@ export function dashboardPanels(enabled: Set<string>) {
         if (n === sequence && !controller.signal.aborted) content.replaceChildren(...draw(rows,Date.now()));
       } catch { if (!controller.signal.aborted && n === sequence) content.textContent = "取得失敗"; }
     }
-    if (hours) hours.onchange = refresh;
+
     void refresh();
-    timers.push(window.setInterval(refresh,300000));
+    timers.push(window.setInterval(refresh,performance ? 60000 : 300000));
   }
-  const range = element("select");
-  range.setAttribute("aria-label","ホスト監査の期間");
-  for (const h of [1,6,24,168]) range.add(new Option(h+"時間",String(h)));
-  range.value = "24";
-  panel(["host-health"],()=>"/api/host-history?hours="+range.value,(rows,now) => {
-    const start = now-Number(range.value)*3600000;
+  panel(["host-health"],()=>"/api/host-history?hours=24",(rows,now) => {
+    const start = now-DAY;
     return [chart("ホスト監査 · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
       chart("ホスト監査 · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")];
-  },range);
+  },true);
   panel(["quota-7d","quota-5h"],()=>"/api/quota-history",(rows,now) => [["quota-7d","weekly","Quota Weekly"],["quota-5h","short","アカウント残量（5時間枠）"]].filter(([id]) => enabled.has(id)).map(([,key,title]) => chart(title,rows,[metric(key,"Codex 残量","blue")],now-30*DAY,now,20*60000,"percent")));
   return () => { controller.abort(); timers.forEach(clearInterval); root.replaceChildren(); };
 }
