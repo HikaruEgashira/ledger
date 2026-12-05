@@ -16,6 +16,7 @@ import { readSummary } from "./session-summary.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
+import { config as securityConfig, fold as foldSecurity, readEvents as readSecurity, securityTargets, stats as securityStats } from "./security-escalations.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -23,7 +24,7 @@ const db = openDb(ROOT);
 const DIST = resolve(import.meta.dir, "../dist");
 const HOSTS = ["127.0.0.1", "localhost", "::1"];
 const CSP =
-  "default-src 'self'; img-src https://github.com https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'";
+  "default-src 'self'; img-src 'self' https://github.com https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'";
 
 const { values: args } = parseArgs({
   options: {
@@ -83,6 +84,15 @@ async function deliveryTick(): Promise<void> {
     }).exited;
   } catch (e) {
     console.error(`error: delivery: ${(e as Error).message}`);
+  }
+}
+// Inbound security escalations (config security_escalations): ingest and claim in a child, ahead of everything else each pass.
+async function securityTick(): Promise<void> {
+  if (!securityConfig()) return;
+  try {
+    await Bun.spawn([process.execPath, join(ROOT, "app/src/security-escalations.ts"), "sync"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
+  } catch (e) {
+    console.error(`error: security sync: ${(e as Error).message}`);
   }
 }
 // Enabling GitHub auto-merge on own non-draft PRs is opt-in: set authored_auto_merge_app (a write-capable GHTKN app) in config.toml.
@@ -145,7 +155,7 @@ async function queueLoop() {
   let failures = 0;
   for (;;) {
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : []);
+      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets());
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
       failures = 0;
     } catch (e) {
@@ -172,6 +182,7 @@ function healthCheck() {
 async function loop() {
   for (;;) {
     healthCheck();
+    await securityTick();
     await monitorTick();
     await mergeTick();
     await deploymentTick();
@@ -295,6 +306,21 @@ async function answerTask(req: Request): Promise<Response> {
   }
 }
 
+// Bot logins ("app[bot]") have no github.com/<login>.png; resolve the real avatar_url once and redirect.
+const avatars = new Map<string, string>();
+function avatarUrl(login: string): string {
+  const hit = avatars.get(login);
+  if (hit) return hit;
+  let url = `https://github.com/${encodeURIComponent(login)}.png`;
+  if (/^[A-Za-z0-9-]+(\[bot\])?$/.test(login)) {
+    const r = Bun.spawnSync(["gh", "api", `users/${login}`, "--jq", ".avatar_url"], { stderr: "pipe" });
+    const out = r.stdout.toString().trim();
+    if (r.exitCode === 0 && out.startsWith("https://avatars.githubusercontent.com/")) url = out;
+  }
+  avatars.set(login, url);
+  return url;
+}
+
 async function asset(pathname: string): Promise<Response> {
   const path = resolve(DIST, "." + (pathname === "/" ? "/index.html" : pathname));
   const file = Bun.file(path);
@@ -322,6 +348,7 @@ Bun.serve({
       const sid = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
       return json(sid ? readTodos(configDir(localConfig(join(ROOT, "config/config.toml")).worker_command), sid) : []);
     },
+    "/api/security": () => { try { const all = foldSecurity(readSecurity()); return json({ stats: securityStats(all), escalations: all }); } catch (e) { return fail(e); } },
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
     "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,
@@ -331,6 +358,11 @@ Bun.serve({
     "/api/tasks": () => { try { const t = readTasks(); return json({ tasks: t, pending: pendingTasks(t) }); } catch (e) { return fail(e); } },
     "/api/tasks/decide": answerTask,
     "/api/sync": forceSync,
+    "/avatar/:login": (req) => {
+      const u = new URL(avatarUrl(decodeURIComponent(req.params.login)));
+      u.searchParams.set("s", "32");
+      return Response.redirect(u.toString(), 302);
+    },
   },
   fetch: (req) => asset(new URL(req.url).pathname),
 });

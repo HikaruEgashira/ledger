@@ -23,6 +23,26 @@ launchd_label_prefix = "com.example"
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
 # task_sources = ["jira"]
+# Optional: inbound security escalations. Issues an alert pipeline files with `label`, by one of `authors`
+# and carrying the hidden `marker` (all three) become read-only investigation jobs that run before every other
+# job (app/src/security-escalations.ts, skills/triage-security-escalation). Anything else with the label is never acted on.
+# The lifecycle (open, close, reopen, investigation, verified closure) goes to logs/security-escalations.jsonl;
+# `bun app/src/security-escalations.ts stats` reports time to verified closure (only a completed close by a known human over this cycle's supported strong, settled 24h) and what is still unresolved.
+# respond = false ingests and tracks only. claim_label is the human label that hands the Issue to this ledger
+# so a remote factory leaves it alone (added once per cycle with claim_app). aws_profile is the only AWS
+# profile the worker gets: a read-only one the worker's sandbox can reach (e.g. a credential_process broker;
+# a plain SSO profile fails when the sandbox denies the SSO token cache). For an AWS Organization, prefer the
+# management account's read-only profile: its organization trail covers every member account.
+# `bun app/src/security-escalations.ts retriage URL --reason T` voids a cycle's investigation to run it again.
+# [security_escalations]
+# repos = ["example-org/alerts"]
+# authors = ["example-alerts[bot]"]
+# marker = "<!-- example-alert sns:"
+# respond = true
+# claim_label = "factory:paused"
+# claim_app = "example-org/write"
+# aws_profile = "readonly"
+# severities = { "critical" = "critical", "high" = "high" }
 # Owners whose issues hold plans, searched before a question reaches the human (app/src/escalation.ts; default: org).
 # plan_owners = ["example-org"]
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.

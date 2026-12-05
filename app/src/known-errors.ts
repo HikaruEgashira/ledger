@@ -1,6 +1,6 @@
 // Ledger errors whose cause is known: each is a pure predicate over the row, so the same row always gets the same verdict.
 // A triage that finds a new cause adds an entry here with a test in known-errors.test.ts.
-import { EVIDENCE_MISSING_RE, UNAVAILABLE_RE } from "./reviewctl/core.ts";
+import { EVIDENCE_ESCAPE_RE, EVIDENCE_MISSING_RE, UNAVAILABLE_RE, evidencePathConfined } from "./reviewctl/core.ts";
 
 type Row = Record<string, any>;
 export interface KnownError {
@@ -27,6 +27,11 @@ export const KNOWN_ERRORS: KnownError[] = [
     id: "evidence-artifact-missing",
     handling: "Frozen evidence file was deleted; loadArtifact treats ENOENT as no evidence and sync targets the row (EVIDENCE_MISSING_RE) and requeues it for review.",
     match: (r) => EVIDENCE_MISSING_RE.test(err(r)),
+  },
+  {
+    id: "evidence-path-foreign-root",
+    handling: "A confined evidence_path only escapes when reviewctl ran under a foreign ROOT (temp checkout); sync retries it from the real ROOT (evidenceErrorRetryable). An absolute or `..` path stays for triage.",
+    match: (r) => EVIDENCE_ESCAPE_RE.test(err(r)) && evidencePathConfined(r.evidence_path),
   },
   {
     id: "request-changes-write-rejected-422",
