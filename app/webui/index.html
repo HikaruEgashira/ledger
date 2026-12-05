@@ -265,6 +265,14 @@
         flex-direction: column;
         gap: 8px;
       }
+      #dash-charts { display: grid; gap: 8px; }
+      #plugin-settings { color: var(--muted); font-size: 12px; }
+      #plugin-settings summary, #plugin-settings label { cursor: pointer; }
+      #plugin-settings label { display: block; margin-top: 6px; }
+      .host-audit { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+      .host-audit dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 12px; margin: 0; }
+      .host-audit dt { color: var(--muted); font-size: 12px; }
+      .host-audit dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
       body.dash #board {
         display: none;
       }
@@ -739,11 +747,14 @@
       </select>
       <button id="sync" title="next own-PR sync (click to sync now)"></button>
     </nav>
-    <section aria-label="ホスト監査"><span id="host-health-audit"></span><span id="host-health-memory"></span><span id="host-health-disk"></span><div id="host-health" hidden></div></section>
     <div id="worker-health" hidden></div>
     <div class="stage">
       <main id="board"></main>
-      <section id="dash"></section>
+      <section id="dash">
+        <details id="plugin-settings"><summary>表示設定</summary></details>
+        <div id="dash-charts"></div>
+        <div id="dash-plugins"></div>
+      </section>
       <section id="log"></section>
       <section id="decide"></section>
       <aside id="side"></aside>

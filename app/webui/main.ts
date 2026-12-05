@@ -1,3 +1,4 @@
+import { registerDashboardPlugins, mountHostAudit } from "./plugins.ts";
 import {
   aggregate,
   niceMax,
@@ -393,7 +394,7 @@ function renderDash(rows: Card[]) {
     table.append(tr);
   }
   p3.append(table);
-  document.getElementById("dash")!.replaceChildren(p1, p3);
+  document.getElementById("dash-charts")!.replaceChildren(p1, p3);
 }
 
 function syncAuthors(rows: Card[]) {
@@ -566,7 +567,11 @@ async function refreshDecisions() {
   }
   render();
 }
+const updatePlugins = registerDashboardPlugins([
+  { id: "host-health", label: "ホスト監査", mount: mountHostAudit },
+]);
 function render() {
+  updatePlugins(state.view === "dash");
   document.body.classList.toggle("dash", state.view === "dash");
   document.body.classList.toggle("log", state.view === "log");
   document.body.classList.toggle("decide", state.view === "decide");
@@ -689,22 +694,3 @@ function tickSync() {
   else node.textContent = `⟳ ${Math.max(0, Math.ceil((sync.next_at - Date.now()) / 1000))}s`;
 }
 setInterval(tickSync, 1_000);
-
-async function refreshHost() {
-  const banner = document.getElementById("host-health")!;
-  try {
-    const response = await fetch("/api/host-health", { cache: "no-store" });
-    if (!response.ok) throw new Error();
-    const sample = await response.json();
-    banner.hidden = sample === null;
-    if (!sample) return;
-    const freshness = sample.freshness === "fresh" ? "最新" : sample.freshness === "stale" ? "期限切れ" : "不明";
-    const time = sample.time ? fmtJst(new Date(sample.time).toISOString()) : "不明";
-    banner.textContent = `ホスト監査 · 観測 ${time}（${freshness}） · 観測時のメモリ圧力 ${sample.pressure} · ディスク空き ${sample.disk == null ? "不明" : sample.disk + "%"}`;
-  } catch {
-    banner.hidden = false;
-    banner.textContent = "ホスト監査 · 観測状態を取得できません";
-  }
-}
-void refreshHost();
-setInterval(refreshHost, 30_000);
