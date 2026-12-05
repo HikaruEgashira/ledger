@@ -44,13 +44,57 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、リモートの host `src/ledger.mjs` |
 | P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `review_worker.py` `release_action` |
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
-| R1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
-| R2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
-| R3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
-| R4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
-| R5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
-| R6 | 他の人の承認後も REVIEW_REQUIRED の PR は外れない | `Formal.Review.review_required_not_taken` | 同上 |
-| R7 | 他の人のレビューがなければ PR は外れない | `Formal.Review.unreviewed_admitted` | `review-request.ts` `admitted` |
+| RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
+| RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
+| RQ3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
+| RQ4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
+| RQ5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
+| RQ6 | 他の人の承認後も REVIEW_REQUIRED の PR は外れない | `Formal.Review.review_required_not_taken` | 同上 |
+| RQ7 | 他の人のレビューがなければ PR は外れない | `Formal.Review.unreviewed_admitted` | `review-request.ts` `admitted` |
+| RQ8 | 結論が必要なのは、有効かつ required の依頼があるときに限る（同値） | `Formal.Review.requested_iff` | `review-request.ts` `isRequested` |
+| RQ9 | スコープが direct になるのは、有効な依頼のどれもスコープを持たないときに限る（同値） | `Formal.Review.scopeOf_none_iff` | `review-request.ts` `scopeOf` |
+| RQ10 | direct 以外のスコープは必ず有効な依頼のどれかから来る | `Formal.Review.scopeOf_some_mem` | 同上 |
+| RQ11 | PR がキューから外れるのは、依頼がなく、人のレビューがあり、bot 作成でなく、追加承認待ちでないときに限る（同値） | `Formal.Review.admitted_false_iff` | `review-request.ts` `admitted`、`takenByOther` |
+| RQ12 | 他の人のレビュー扱いになるのは、人間（作者・自分・bot 以外）の approve / request changes / comment に限る（同値） | `Formal.Review.peers_reviewed_iff` | `review-request.ts` `peers` |
+| RQ13 | 作者・自分・bot のレビューだけでは PR は外れない | `Formal.Review.non_human_reviews_never_take` | 同上 |
+| RQ14 | 行が結論を要求するのは、GitHub の依頼が有効、タスクからの依頼、他ツールの required 依頼のいずれかのときに限り、poller の拾い上げは要求しない（等式） | `Formal.Review.row_requested_iff` | `review-request.ts` `reviewRequests` |
+| RQ15 | 結論を負う run は、きれいに終了しても done にならず再試行される | `Formal.Review.owed_never_settles` | `review-request.ts` `holdSettles`、`queue.ts` `plan` |
+| RQ16 | 他の人間のレビュー扱いになるのは、ログインが空でなく、作者でも自分（大文字小文字を無視）でも bot でもないときに限る（同値） | `Formal.Review.whoOf_human_iff` | `review-request.ts` `whoOf`、`isBotLogin` |
+| RQ17 | 自分・作者・bot のログインのレビューだけでは PR は外れない | `Formal.Review.non_human_logins_never_take` | `review-request.ts` `peers` |
+| SC1 | repo の glob の `*` は `/` を含まない文字列にちょうど一致する | `Formal.Review.star_iff` | `review-target.ts` `repoExcluder` |
+| SC2 | direct の行（どのツールの依頼でも）はスコープ設定で外れない | `Formal.Review.direct_kept` | `review-target.ts` `scopeExcluded` |
+| SC3 | 設定から消えたスコープの行は、他のスコープが設定されている限り外れる | `Formal.Review.removed_scope` | 同上 |
+| SC4 | 設定済みスコープで外れるのは、除外 repo・リスト外 repo・期限切れのときに限る（同値） | `Formal.Review.known_scope_iff` | 同上 |
+| T1 | draft はレビューも検証もされず、ready になれば draft でない場合と同じ判定に戻る | `Formal.Review.draft_never_target`、`ready_same_as_nondraft` | `review-target.ts` `targetKind` |
+| T2 | レビューするのは、queued・スコープ内・ready・admitted で、head が承認済みで確定していない PR に限る（同値） | `Formal.Review.review_iff` | 同上 |
+| T3 | 検証するのは、スコープ内・ready で承認の検証待ちの行に限る（同値） | `Formal.Review.verify_iff` | 同上 |
+| T4 | 書き込みが拒否された・結果不明の承認はレビューを止めない | `Formal.Review.unlanded_reviewed` | `review-target.ts` `targetFacts` |
+| T5 | どのツールからでも依頼された queued の PR は、他の人のレビューにかかわらずレビューされる | `Formal.Review.requested_reviewed` | `review-target.ts` `targetKind`、`review-request.ts` `admitted` |
+| G1 | PR を blocked にできるのは required ゲートだけで、失敗か provider が答えられないときに限る（同値） | `Formal.Gate.blocked_iff` | `review-gate.ts` `decideGates` |
+| G2 | 答えた・失敗した・答えられない advisory ゲート（review agent）は判定を変えない | `Formal.Gate.advisory_settled_ignored` | `review-gate.ts` `effective` |
+| G3 | required ゲートがすべて pass なら、advisory ゲートがどんな状態で止まっていても、タイムアウト後は必ず go になる | `Formal.Gate.goes_after_timeout` | `review-gate.ts` `effective`、`decideGates`、`reviewctl/core.ts` `evaluate`、`queue.ts` `ciKey` |
+| G4 | pending の required ゲートがある限り go にならない | `Formal.Gate.required_pending_not_go` | `review-gate.ts` `decideGates` |
+| G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
+| G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
+| G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
+| RC1 | 障害後どんな状態のエントリでも、世界にまだある target は sync 後に必ずエントリを持つ（仕事を失わない） | `Formal.Reconcile.tracked` | `reconcile.ts` `reconcileJob`、`freshJob` |
+| RC2 | target が消えたエントリは、worker が生きていない限り消える | `Formal.Reconcile.vanished` | 同上 |
+| RC3 | 自己安定化: 障害でどんな状態に残ったエントリも、世界の head が変わるか、自分のレビュー以外の活動・CI が変わったら、新規に作るのと同じエントリになる | `Formal.Reconcile.converges` | 同上 |
+| RC4 | 死んだ worker が running のまま残ることはない | `Formal.Reconcile.dead_not_running` | 同上 |
+| RC5 | 結論を負うレビューは、どんな状態から来ても done で閉じない | `Formal.Reconcile.owed_not_done` | 同上、`holdSettles` |
+| RC6 | 照合は予算を使わない（attempts が増えるのは開始時だけ） | `Formal.Reconcile.attempts_not_grow` | 同上 |
+| A1 | draft の自分の PR は常に draft と分類され、作者の番になる | `Formal.Authored.draft_authors_turn` | `authored.ts` `classify`、`ball` |
+| A2 | merge 可能なのは、draft でなく、conflict がなく、GitHub が branch protection（CODEOWNERS・必要承認数を含む）を満たすと判定したときに限る（同値） | `Formal.Authored.mergeable_iff` | 同上 |
+| A3 | GitHub が通していない間、承認でないレビューへの応答は他の待ちより先に作者の番になる | `Formal.Authored.unanswered_review_authors_turn` | 同上 |
+| A4 | 誰も依頼されておらず数えられる承認もなければ、レビュアーを探すのは作者の番 | `Formal.Authored.needs_reviewer` | 同上 |
+| A5 | draft のメンバーがいる stack は扱わない | `Formal.Authored.draft_member_holds_stack` | `authored.ts` `classify`、`review-gate.ts` `stackDecision` |
+| K1 | GitHub の base/head がどんな状態（循環・分岐・付け替え）でも、stack の鎖は元の PR を含み、重複がなく、各メンバーが前のメンバーの上に積まれている | `Formal.Authored.stackOf_sound` | `review-gate.ts` `stackOf` |
+| E1 | 承認するのは、新しい証拠が承認し、ready で merge 可能（計算済み）、必須ゲートが失敗も pending もなく、変更要求・blocking 指摘・未解決スレッドがないときに限る（同値） | `Formal.Action.approve_iff` | `review-action.ts` `reviewAction`、`reviewctl/core.ts` `evaluate` |
+| E2 | request-changes は CI の言い直しにならない（証拠・有効な変更要求・blocking 指摘のどれかが要る） | `Formal.Action.changes_not_from_ci` | 同上 |
+| E3 | `wait_ci` は、証拠の verdict によらず、CI か UNKNOWN の mergeability だけが残るときに限る | `Formal.Action.wait_only_ci` | 同上 |
+| E4 | 証拠がない・別の head・未来・古いときは必ず review に戻る | `Formal.Action.bad_evidence_reviews` | 同上 |
+| E5 | draft は承認されない | `Formal.Action.draft_never_approved` | 同上 |
+| E6 | incident coordination は証拠が健全なら必ず人に渡る | `Formal.Action.incident_human` | 同上 |
 
 ## 証明の要点
 
@@ -73,9 +117,12 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。
+- レビュー依頼・ゲート・targets で、conformance が入力の全域を比べるのは `takenByOther` (16)、`holdSettles` (4)、`scopeExcluded` (128)、`targetKind` (480) です。`decideGates` は長さ 2 以下のゲート列 (601)、`composeDecisions` は長さ 3 以下 (40)、`stackDecision` は 416 通り、`whoOf` は 15 ログイン × 2 作者、glob は 7 パターン × 9 repo、`peers` は 1684 通り、`reviewRequests` は 96 行、`targetFacts` は 480 行の実際の ledger 行で比べます。任意長・任意文字列での一般性は Lean の同値定理が担います。
+- 照合の範囲外として次が残ります。check から gate への変換（`blockingChecks`）は、check で表せる状態（unavailable 以外）だけを比べます。`classify` は 7560 通り、`stackOf` は 3 ノードまでの全グラフ（2358 本の鎖）で比べます。`stackOf` の Lean モデルは各方向 |all| 歩で止めます。コードは重複検出で止まり、毎歩で新しいメンバーを足すので同じ歩数で止まります。repository の一致による絞り込みは照合では 1 repo に固定しています。`evaluate` の分岐は `reviewAction` に移し、12288 通りすべてを照合します。facts の読み取り（証拠の鮮度の時刻比較、スレッドの件数、blocking 指摘の数え方）と理由の文字列は `reviewctl` 側に残ります。glob とログイン・repo の小文字化は、コードもモデルも ASCII だけを小文字にします（`asciiLower`、`Char.toLower`）。照合の語彙には非 ASCII のログインと repo も含めています。
+- 照合 (RC1–RC6) は 1 URL ずつのモデルで、全エントリ状態 6144 通り × 観測 3 通りを実コードと比べます。worker の起動順と同時実行数、障害復旧時の exhausted の復活 (`MAX_REVIVALS`) は `plan` の残りでモデル外です。authored の done は同じキーで次の sync に再試行へ戻すので、冪等性は成り立たず、証明していません。
 - PR の status 遷移の liveness は release 待ちの完了 (P6) だけです。レビュー中の行が終端に届くことは証明していません。
 - Lean の native binary は macOS 27 の dyld で起動しないため、`Conformance.lean` は `lean --run` で実行します。
 
 ## 保守
 
-コードを変えたら [`.claude/skills/verify-task-state-machine`](../.claude/skills/verify-task-state-machine/SKILL.md) に従って確かめます。検証を通さずに入った変更をまとめて追いつかせるときは [`.claude/skills/maintain-task-state-machine-verification`](../.claude/skills/maintain-task-state-machine-verification/SKILL.md) を使います。
+検証の対象と sync commit は [`formal/coverage.json`](../formal/coverage.json) が正本で、`formal/check.sh` が実在を確かめます。コードを変えたら [`.claude/skills/verify-task-state-machine`](../.claude/skills/verify-task-state-machine/SKILL.md) に従って確かめます。検証を通さずに入った変更をまとめて追いつかせるときは [`.claude/skills/maintain-task-state-machine-verification`](../.claude/skills/maintain-task-state-machine-verification/SKILL.md) を使います。

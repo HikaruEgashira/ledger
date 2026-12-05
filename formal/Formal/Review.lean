@@ -1,8 +1,11 @@
+import Formal.Stage
 /-
 PR review requests: packages/core/src/review-request.ts (isRequested, scopeOf, takenByOther, admitted).
 A request is "who asked, from where, how strongly"; the source is an opaque name so any tool (GitHub, a scope poller,
 a work-tool task, ...) enters through the same shape. The conformance check compares the code with these tables.
 -/
+import Formal.Stage
+
 namespace Formal.Review
 
 inductive Strength | required | optional
@@ -58,17 +61,17 @@ theorem requested_of_mem (rs : List Request) (r : Request) (h : r ∈ rs) (ha : 
     | head => simp [requested, ha, hs, isRequired]
     | tail _ h' => simp [requested, ih h']
 
-/-- Spec R1: a PR any tool actively asked me to review is never dropped because a peer reviewed it. -/
+/-- Spec RQ1: a PR any tool actively asked me to review is never dropped because a peer reviewed it. -/
 theorem required_admitted (rs : List Request) (p : Peers) (r : Request) (h : r ∈ rs) (ha : r.active = true)
     (hs : r.strength = .required) : admitted rs p = true := by
   simp [admitted, requested_of_mem rs r h ha hs]
 
-/-- Spec R2: a requested review must end in a verdict; a silent hold fails the run. -/
+/-- Spec RQ2: a requested review must end in a verdict; a silent hold fails the run. -/
 theorem required_needs_verdict (rs : List Request) (r : Request) (h : r ∈ rs) (ha : r.active = true)
     (hs : r.strength = .required) : silentHoldOk rs = false := by
   simp [silentHoldOk, requested_of_mem rs r h ha hs]
 
-/-- Spec R3 (extensibility): the source is only a name; renaming it changes neither the verdict duty nor the scope. -/
+/-- Spec RQ3 (extensibility): the source is only a name; renaming it changes neither the verdict duty nor the scope. -/
 theorem source_irrelevant (f : String → String) (rs : List Request) :
     requested (rename f rs) = requested rs ∧ scopeOf (rename f rs) = scopeOf rs := by
   induction rs with
@@ -77,7 +80,7 @@ theorem source_irrelevant (f : String → String) (rs : List Request) :
     simp only [rename, List.map_cons] at ih ⊢
     exact ⟨by simp [requested, ih.1], by simp [scopeOf, ih.2]⟩
 
-/-- Spec R4: withdrawn requests and optional pickups never require a verdict. -/
+/-- Spec RQ4: withdrawn requests and optional pickups never require a verdict. -/
 theorem inactive_or_optional_not_requested (rs : List Request)
     (h : ∀ r ∈ rs, r.active = false ∨ r.strength = .optional) : requested rs = false := by
   induction rs with
@@ -87,17 +90,328 @@ theorem inactive_or_optional_not_requested (rs : List Request)
     have hrs := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
     rcases hr with hr | hr <;> simp [requested, hr, hrs, isRequired]
 
-/-- Spec R5: a bot-authored PR is never owned by a peer (it needs a second approval). -/
+/-- Spec RQ5: a bot-authored PR is never owned by a peer (it needs a second approval). -/
 theorem bot_author_not_taken (p : Peers) (h : p.botAuthor = true) : takenByOther p = false := by
   simp [takenByOther, h]
 
-/-- Spec R6: a PR GitHub still marks REVIEW_REQUIRED after a peer approval is not owned by that peer. -/
+/-- Spec RQ6: a PR GitHub still marks REVIEW_REQUIRED after a peer approval is not owned by that peer. -/
 theorem review_required_not_taken (p : Peers) (h1 : p.reviewRequired = true) (h2 : p.approved = true) :
     takenByOther p = false := by
   simp [takenByOther, h1, h2]
 
-/-- Spec R7: with no peer review, every PR in scope stays admitted. -/
+/-- Spec RQ7: with no peer review, every PR in scope stays admitted. -/
 theorem unreviewed_admitted (rs : List Request) (p : Peers) (h : p.reviewed = false) : admitted rs p = true := by
   simp [admitted, takenByOther, h]
+
+/-! ## Full characterizations: each function is equal to its spec, not only bounded by it. -/
+
+theorem requested_append (a b : List Request) : requested (a ++ b) = (requested a || requested b) := by
+  induction a with
+  | nil => simp [requested]
+  | cons x xs ih => simp [requested, ih, Bool.or_assoc]
+
+/-- Spec RQ8: `requested` is exactly "some request is active and required". -/
+theorem requested_iff (rs : List Request) :
+    requested rs = true ↔ ∃ r ∈ rs, r.active = true ∧ r.strength = .required := by
+  induction rs with
+  | nil => simp [requested]
+  | cons x xs ih => cases hs : x.strength <;> simp [requested, isRequired, ih, hs]
+
+/-- Spec RQ9: the scope is direct exactly when no active request carries a scope. -/
+theorem scopeOf_none_iff (rs : List Request) :
+    scopeOf rs = none ↔ ∀ r ∈ rs, r.active = true → r.scope = none := by
+  induction rs with
+  | nil => simp [scopeOf]
+  | cons x xs ih =>
+    by_cases h : x.active = true ∧ x.scope.isSome = true
+    · obtain ⟨ha, hs⟩ := h
+      simp only [scopeOf, ha, hs, Bool.and_self, if_true]
+      constructor
+      · intro hn; simp [hn] at hs
+      · intro hall; exact hall x (List.mem_cons_self ..) ha
+    · have hx : (x.active && x.scope.isSome) = false := by
+        cases ha : x.active <;> cases hs : x.scope.isSome <;> simp_all
+      simp only [scopeOf, hx, Bool.false_eq_true, if_false, ih, List.mem_cons, forall_eq_or_imp]
+      constructor
+      · intro hall; refine ⟨fun ha => ?_, hall⟩
+        cases hs : x.scope with
+        | none => rfl
+        | some _ => simp_all
+      · exact fun h => h.2
+
+/-- Spec RQ10: a non-direct scope always comes from an active request carrying it. -/
+theorem scopeOf_some_mem (rs : List Request) (s : String) (h : scopeOf rs = some s) :
+    ∃ r ∈ rs, r.active = true ∧ r.scope = some s := by
+  induction rs with
+  | nil => simp [scopeOf] at h
+  | cons x xs ih =>
+    by_cases hx : (x.active && x.scope.isSome) = true
+    · simp only [scopeOf, hx, if_true] at h
+      exact ⟨x, List.mem_cons_self .., (Bool.and_eq_true _ _ ▸ hx).1, h⟩
+    · simp only [scopeOf, hx, Bool.false_eq_true, if_false] at h
+      obtain ⟨r, hr, hra⟩ := ih h
+      exact ⟨r, List.mem_cons_of_mem _ hr, hra⟩
+
+/-- Spec RQ11: a PR leaves my queue exactly when nobody asked me, a peer reviewed it, it is not bot-authored, and
+GitHub does not still want a second approval. -/
+theorem admitted_false_iff (rs : List Request) (p : Peers) :
+    admitted rs p = false ↔ requested rs = false ∧ p.reviewed = true ∧ p.botAuthor = false ∧
+      ¬(p.reviewRequired = true ∧ p.approved = true) := by
+  obtain ⟨a, b, c, d⟩ := p
+  cases h : requested rs <;> cases a <;> cases b <;> cases c <;> cases d <;> simp [admitted, takenByOther, *]
+
+/-! ## Peers from GitHub reviews (`peers` in core). -/
+
+/-- Who left a review, as `peers` classifies the login. -/
+inductive Who | unknown | author | self | bot | human
+  deriving DecidableEq, Repr
+inductive State | approved | changesRequested | commented | dismissed | pending
+  deriving DecidableEq, Repr
+
+def counts : Who × State → Bool
+  | (.human, .approved) | (.human, .changesRequested) | (.human, .commented) => true
+  | _ => false
+
+def approves : Who × State → Bool
+  | (.human, .approved) => true
+  | _ => false
+
+def peersOf (botAuthor reviewRequired : Bool) (reviews : List (Who × State)) : Peers :=
+  { reviewed := reviews.any counts, approved := reviews.any approves, botAuthor, reviewRequired }
+
+/-- Spec RQ12: only another human's approval, change request or comment makes a PR reviewed by a peer; the author,
+me, bots, dismissed and pending reviews never do. -/
+theorem peers_reviewed_iff (b q : Bool) (rv : List (Who × State)) :
+    (peersOf b q rv).reviewed = true ↔
+      ∃ s, (Who.human, s) ∈ rv ∧ (s = .approved ∨ s = .changesRequested ∨ s = .commented) := by
+  simp only [peersOf, List.any_eq_true]
+  constructor
+  · rintro ⟨⟨w, s⟩, hm, hc⟩
+    cases w <;> cases s <;> simp [counts] at hc <;> exact ⟨_, hm, by simp⟩
+  · rintro ⟨s, hm, hs⟩
+    exact ⟨_, hm, by rcases hs with rfl | rfl | rfl <;> rfl⟩
+
+/-- Spec RQ13: an approval only by the author, me or a bot never counts as a peer owning the PR. -/
+theorem non_human_reviews_never_take (b q : Bool) (rv : List (Who × State)) (h : ∀ x ∈ rv, x.1 ≠ .human) :
+    takenByOther (peersOf b q rv) = false := by
+  have : rv.any counts = false := by
+    simp only [List.any_eq_false]
+    intro ⟨w, s⟩ hm; have := h _ hm; cases w <;> simp_all [counts]
+  simp [takenByOther, peersOf, this]
+
+/-! ## Legacy row fields (`reviewRequests` in core) and the silent-hold settle rule (`holdSettles`). -/
+
+inductive Intake | poller (scope : Option String) | legacyTeam | other
+  deriving DecidableEq, Repr, Inhabited
+
+structure Row where
+  intake : Intake
+  /-- `review_request.active`; `none` = no field. -/
+  gh : Option Bool
+  /-- `ask` present. -/
+  ask : Bool
+  /-- generic `review_requests`. -/
+  extra : List Request
+  deriving DecidableEq, Repr
+
+def intakeReqs : Intake → List Request
+  | .poller (some s) => [{ source := "review-poller", scope := some s, strength := .optional, active := true }]
+  | .poller none => []
+  | .legacyTeam => [{ source := "review-poller", scope := some "ai-driven-dev", strength := .optional, active := true }]
+  | .other => []
+
+def requestsOf (r : Row) : List Request :=
+  intakeReqs r.intake ++
+  (match r.gh with
+   | some a => [{ source := "github", scope := none, strength := .required, active := a }]
+   | none => []) ++
+  (if r.ask then [{ source := "task", scope := none, strength := .required, active := true }] else []) ++
+  r.extra
+
+/-- Spec RQ14: a row requires a verdict exactly when GitHub's request is active, a task asked, or another tool's
+active required request is listed; a poller pickup never does. -/
+theorem row_requested_iff (r : Row) :
+    requested (requestsOf r) = (r.gh == some true || r.ask || requested r.extra) := by
+  obtain ⟨i, g, a, e⟩ := r
+  have hi : requested (intakeReqs i) = false := by
+    cases i with
+    | poller s => cases s <;> rfl
+    | legacyTeam => rfl
+    | other => rfl
+  simp only [requestsOf, requested_append, hi, Bool.false_or]
+  cases g with
+  | none => cases a <;> simp [requested, isRequired]
+  | some x => cases x <;> cases a <;> simp [requested, isRequired]
+
+/-- A finished run settles (is done) only when it exited cleanly and owes no verdict. -/
+def holdSettles (owesVerdict clean : Bool) : Bool := clean && !owesVerdict
+
+/-- Spec RQ15: a run on a PR I owe a verdict never settles as done while the PR is still queued; it is retried. -/
+theorem owed_never_settles (clean : Bool) : holdSettles true clean = false := by
+  cases clean <;> rfl
+
+/-! ## Login classification (`isBotLogin`, `whoOf` in core). -/
+
+def REVIEW_BOTS : List String :=
+  ["coderabbitai", "claude", "copilot-pull-request-reviewer", "github-actions", "devin-ai-integration"]
+
+/-- `REVIEW_BOTS.has(lower) || /\[bot\]$|^app\//i`. -/
+def isBotLogin (l : String) : Bool :=
+  let x := Formal.lower l
+  REVIEW_BOTS.contains x || x.endsWith "[bot]" || x.startsWith "app/"
+
+/-- `selves` holds case-folded logins (config `exclude_authors`). -/
+def whoOf (login author : String) (selves : List String) : Who :=
+  if login = "" then .unknown
+  else if login = author then .author
+  else if selves.contains (Formal.lower login) then .self
+  else if isBotLogin login then .bot
+  else .human
+
+/-- Spec RQ16: a review counts as another human's exactly when its login is non-empty, not the author's, not one of
+mine (case-folded), and not a bot's. -/
+theorem whoOf_human_iff (l a : String) (S : List String) :
+    whoOf l a S = .human ↔ l ≠ "" ∧ l ≠ a ∧ S.contains (Formal.lower l) = false ∧ isBotLogin l = false := by
+  unfold whoOf
+  by_cases h1 : l = "" <;> by_cases h2 : l = a <;> cases h3 : S.contains (Formal.lower l) <;>
+    cases h4 : isBotLogin l <;> simp [h1, h2, h3, h4] <;> split <;> simp
+
+def peersOfLogins (author : String) (selves : List String) (reviewRequired : Bool)
+    (rv : List (String × State)) : Peers :=
+  peersOf (isBotLogin author) reviewRequired (rv.map fun x => (whoOf x.1 author selves, x.2))
+
+/-- Spec RQ17: my own reviews (any case of a login in `exclude_authors`), the author's, and bots' never make a peer
+own the PR. -/
+theorem non_human_logins_never_take (a : String) (S : List String) (q : Bool) (rv : List (String × State))
+    (h : ∀ x ∈ rv, x.1 = "" ∨ x.1 = a ∨ S.contains (Formal.lower x.1) = true ∨ isBotLogin x.1 = true) :
+    takenByOther (peersOfLogins a S q rv) = false := by
+  apply non_human_reviews_never_take
+  intro y hy
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
+  intro hh
+  have := (whoOf_human_iff _ _ _).mp hh
+  rcases h x hx with e | e | e | e <;> simp_all
+
+/-! ## Repository globs (`repoExcluder`): `*` matches inside one path segment, ASCII case-insensitive. -/
+
+def globC (p s : List Char) : Bool :=
+  match p, s with
+  | [], [] => true
+  | [], _ :: _ => false
+  | '*' :: p', s => globC p' s || (match s with
+      | c :: s' => c != '/' && globC ('*' :: p') s'
+      | [] => false)
+  | c :: p', d :: s' => c.toLower == d.toLower && globC p' s'
+  | _ :: _, [] => false
+termination_by (p.length, s.length)
+
+def glob (p repo : String) : Bool := globC p.data repo.data
+
+/-- Spec SC1: a star never crosses a path separator: `*` matches exactly the strings without `/`. -/
+theorem star_iff (s : List Char) : globC ['*'] s = true ↔ '/' ∉ s := by
+  induction s with
+  | nil => simp [globC]
+  | cons c s ih =>
+    simp only [globC, Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, ih, List.mem_cons, not_or]
+    cases s <;> simp [globC, eq_comm]
+
+/-! ## Scope exclusion (`scopeExcluded`). -/
+
+structure ScopeFacts where
+  known : Bool
+  direct : Bool
+  anyScopes : Bool
+  repoExcluded : Bool
+  restricted : Bool
+  allowed : Bool
+  tooOld : Bool
+  deriving DecidableEq, Repr
+
+def scopeExcluded (f : ScopeFacts) : Bool :=
+  if !f.known then !f.direct && f.anyScopes else f.repoExcluded || (f.restricted && !f.allowed) || f.tooOld
+
+/-- Spec SC2: a direct row (asked by any tool) is never dropped by scope config. -/
+theorem direct_kept (f : ScopeFacts) (hk : f.known = false) (hd : f.direct = true) : scopeExcluded f = false := by
+  simp [scopeExcluded, hk, hd]
+
+/-- Spec SC3: a scope removed from config drops its rows exactly when any scope is still configured. -/
+theorem removed_scope (f : ScopeFacts) (hk : f.known = false) (hd : f.direct = false) :
+    scopeExcluded f = f.anyScopes := by
+  simp [scopeExcluded, hk, hd]
+
+/-- Spec SC4: a configured scope drops a row exactly for an excluded repo, a repo outside its list, or age. -/
+theorem known_scope_iff (f : ScopeFacts) (hk : f.known = true) :
+    scopeExcluded f = true ↔ f.repoExcluded = true ∨ (f.restricted = true ∧ f.allowed = false) ∨ f.tooOld = true := by
+  obtain ⟨k, d, a, r, re, al, t⟩ := f; subst hk
+  cases r <;> cases re <;> cases al <;> cases t <;> simp [scopeExcluded]
+
+/-! ## Review targets (`targetKind`). -/
+
+inductive Status | queued | approvalPending | other
+  deriving DecidableEq, Repr, Inhabited
+inductive Verification | none | pending | rejected | unknown | landed
+  deriving DecidableEq, Repr, Inhabited
+
+structure TargetFacts where
+  status : Status
+  excluded : Bool
+  draft : Bool
+  admitted : Bool
+  approvedSame : Bool
+  evidence : Bool
+  verification : Verification
+  deriving DecidableEq, Repr
+
+inductive Kind | review | verify
+  deriving DecidableEq, Repr
+
+def landed : Verification → Bool
+  | .rejected | .unknown => false
+  | _ => true
+
+/-- The current head is already approved with evidence that landed and is not awaiting verification. -/
+def settled (f : TargetFacts) : Bool :=
+  f.approvedSame && landed f.verification && f.evidence && f.verification != .pending
+
+def targetKind (f : TargetFacts) : Option Kind :=
+  if f.excluded || f.draft then none
+  else match f.status with
+    | .queued => if !f.admitted then none else if settled f then none else some .review
+    | .approvalPending => if f.verification = .pending then some .verify else none
+    | .other => none
+
+/-- Spec T1: a draft is never reviewed nor verified; it re-enters with the same decision once marked ready. -/
+theorem draft_never_target (f : TargetFacts) (h : f.draft = true) : targetKind f = none := by
+  simp [targetKind, h]
+
+theorem ready_same_as_nondraft (f : TargetFacts) :
+    targetKind { f with draft := false } = (if f.excluded then none else targetKind { f with draft := false, excluded := false }) := by
+  cases h : f.excluded <;> simp [targetKind, h]
+
+/-- Spec T2: review happens exactly for a queued, in-scope, ready, admitted PR whose head is not already settled. -/
+theorem review_iff (f : TargetFacts) :
+    targetKind f = some .review ↔ f.status = .queued ∧ f.excluded = false ∧ f.draft = false ∧
+      f.admitted = true ∧ settled f = false := by
+  obtain ⟨st, e, d, a, ap, ev, v⟩ := f
+  cases st <;> cases e <;> cases d <;> cases a <;> simp [targetKind] <;> split <;> simp_all
+
+/-- Spec T3: verification happens exactly for an in-scope, ready row whose approval is pending verification. -/
+theorem verify_iff (f : TargetFacts) :
+    targetKind f = some .verify ↔ f.status = .approvalPending ∧ f.excluded = false ∧ f.draft = false ∧
+      f.verification = .pending := by
+  obtain ⟨st, e, d, a, ap, ev, v⟩ := f
+  cases st <;> cases e <;> cases d <;> cases a <;> simp [targetKind] <;> (try split) <;> simp_all
+
+/-- Spec T4: an approval write that was rejected or whose outcome is unknown never suppresses the review. -/
+theorem unlanded_reviewed (f : TargetFacts) (hv : f.verification = .rejected ∨ f.verification = .unknown) :
+    settled f = false := by
+  rcases hv with h | h <;> simp [settled, h, landed]
+
+/-- Spec T5: a queued, in-scope, ready PR that any tool asked me to review is reviewed unless its head is settled,
+whatever peers did (RQ1 at the queue). -/
+theorem requested_reviewed (rs : List Request) (p : Peers) (f : TargetFacts) (hq : f.status = .queued)
+    (he : f.excluded = false) (hd : f.draft = false) (ha : f.admitted = admitted rs p) (hr : requested rs = true)
+    (hs : settled f = false) : targetKind f = some .review := by
+  rw [review_iff]; exact ⟨hq, he, hd, by simp [ha, admitted, hr], hs⟩
 
 end Formal.Review

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PAUSE_MS, pausedUntil, queuePath, readQueue, recordExit } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
+import { normalizeChecks } from "./reviewctl/core.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
 const dead = () => false;
@@ -260,6 +261,18 @@ describe("queue CI key", () => {
     expect(ciKey([{ name: "a", state: "success" }, { name: "b", state: "pending" }])).toBe(two);
     expect(ciKey([{ name: "a", state: "success" }, { name: "require-approval", state: "failure" }])).toBe("ci:green");
     expect(ciKey(undefined)).toBe("ci:unknown");
+  });
+  it("drops a review agent that is rate-limited, failed or stuck pending past its timeout", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const cr = (state: string, since: string) => [{ name: "build", state: "success" }, { name: "CodeRabbit", state, since }];
+    expect(ciKey(cr("pending", "2026-12-04T11:30:00Z"), now, ["CodeRabbit"])).toBe("ci:pending");
+    expect(ciKey(cr("pending", "2026-12-04T10:00:00Z"), now, ["CodeRabbit"])).toBe("ci:green");
+    expect(ciKey(cr("failure", "2026-12-04T11:59:00Z"), now, ["CodeRabbit"])).toBe("ci:green");
+    expect(ciKey([{ name: "build", state: "pending", since: "2026-01-01T00:00:00Z" }], now, ["CodeRabbit"])).toBe("ci:pending");
+    // A status with no time of its own is dated by the PR's updatedAt, so a review agent that never starts times out too.
+    const unstarted = normalizeChecks([{ __typename: "StatusContext", context: "CodeRabbit", state: "PENDING" }], "2026-12-04T10:00:00Z");
+    expect(ciKey(unstarted, now, ["CodeRabbit"])).toBe("ci:green");
+    expect(ciKey(unstarted, Date.parse("2026-12-04T10:30:00Z"), ["CodeRabbit"])).toBe("ci:pending");
   });
 });
 

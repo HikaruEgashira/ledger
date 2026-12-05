@@ -1,5 +1,7 @@
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
-import { org } from "../lib/org.ts";
+import { localConfig, org } from "../lib/org.ts";
+import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
+import { reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
 import * as store from "../lib/store.ts";
 import {
   existsSync,
@@ -242,10 +244,17 @@ type CheckState = "success" | "pending" | "failure";
 export interface Check {
   name: string;
   state: CheckState;
+  /** When the check entered its state; lets an advisory review agent's stuck pending time out. */
+  since?: string;
 }
 
+/** Check names of review agents (advisory gates): config `review_agents`, else CodeRabbit. */
+export const reviewAgents = (cfg: Record<string, any> = localConfig()): string[] =>
+  Array.isArray(cfg.review_agents) ? cfg.review_agents.map(String) : DEFAULT_REVIEW_AGENTS;
 
-export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
+
+/** `fallbackSince` (the PR's updatedAt) dates a check GitHub gives no time for, so an advisory one that never starts still times out. */
+export function normalizeChecks(items: Obj[] | null | undefined, fallbackSince = ""): Check[] {
   const latest = new Map<string, [string, number, Obj]>();
   (items ?? []).forEach((item, index) => {
     const name = String(item.name || item.context || "unknown");
@@ -273,7 +282,8 @@ export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
         state = "pending";
       else state = "failure";
     }
-    checks.push({ name, state });
+    const since = String(item.completedAt || item.startedAt || item.createdAt || fallbackSince || "");
+    checks.push(since ? { name, state, since } : { name, state });
   }
   return checks.sort((a, b) => compareStrings(a.name, b.name));
 }
@@ -351,7 +361,7 @@ export function ghView(url: string, timeoutSec = 60): Obj {
     // gh exits 0 with truncated output under GitHub load; transient, so one bad PR never aborts a sync.
     throw new GhTimeout("gh pr view returned truncated JSON");
   }
-  payload.checks = normalizeChecks(payload.statusCheckRollup ?? []);
+  payload.checks = normalizeChecks(payload.statusCheckRollup ?? [], payload.updatedAt ?? "");
   delete payload.statusCheckRollup;
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
   delete payload.reviews;
@@ -874,12 +884,12 @@ export function evaluate(
   const confirmedApproval = hasConfirmedApproval(row, live);
   // Confirmed evidence stays valid while refs, CI and review state are unchanged; it never expires by age.
   const ignored = currentApproval ? new Set<string>() : PRE_APPROVAL_REVIEW_CHECKS;
-  const failed = checks
-    .filter((c) => c.state === "failure" && !ignored.has(c.name))
-    .map((c) => c.name);
-  const pending = checks
-    .filter((c) => c.state === "pending" && !ignored.has(c.name))
-    .map((c) => c.name);
+  // A review agent (CodeRabbit, ...) is advisory: rate-limited, failed or timed-out, it never holds the verdict.
+  const { failed, pending } = blockingChecks(
+    checks.filter((c) => !ignored.has(c.name)),
+    current / 1000,
+    reviewAgents(),
+  );
   let failedReason: string | null = null;
   const pendingReason = pending.length ? "pending checks: " + pending.join(", ") : null;
   if (failed.length) {
@@ -888,87 +898,71 @@ export function evaluate(
   }
   if (changeRequestActive(row, live)) reasons.push("an active review requests changes");
   const artifact = loadArtifact(row, root);
-  if (artifact === null) return ["review", [...reasons, "review evidence is missing"]];
   const integrity: string[] = [];
-  if (!sameValue(artifact.base_sha, live.baseRefOid)) integrity.push("base SHA changed after review");
-  if (!sameValue(artifact.head_sha, live.headRefOid)) integrity.push("head SHA changed after review");
-  const ageLimit = (opts.maxAgeMinutes ?? 5) * MINUTE;
-  const futureLimit = current + MINUTE;
-  const reviewedAt = parseTime(artifact.reviewed_at);
-  if (reviewedAt > futureLimit) integrity.push("review evidence timestamp is in the future");
-  else if (
-    !confirmedApproval &&
-    artifact.verdict !== "changes_requested" &&
-    !failed.length &&
-    !pending.length &&
-    current - reviewedAt > ageLimit
-  )
-    integrity.push("review evidence is stale");
-  if (integrity.length) return ["review", [...reasons, ...integrity]];
-  if (artifact.verdict === "changes_requested")
-    return ["changes_requested", reasons.length ? reasons : ["review evidence requests changes"]];
-
-  const threads = artifact.review_threads;
   const threadReasons: string[] = [];
-  if (threads.method !== "unavailable") {
-    const verifiedAt = parseTime(threads.verified_at);
-    if (verifiedAt > futureLimit)
-      threadReasons.push("review-thread verification timestamp is in the future");
-    else if (
-      !confirmedApproval &&
-      !failed.length &&
-      !pending.length &&
-      current - verifiedAt > MINUTE
-    )
-      threadReasons.push("review-thread verification is stale");
-    if (!sameValue(threads.pr_updated_at, live.updatedAt))
-      threadReasons.push("PR activity changed after review-thread verification");
-    if (!isBlank(threads.unresolved))
-      threadReasons.push(`${threads.unresolved} unresolved review thread(s)`);
+  let blocking: unknown[] = [];
+  let incomplete: string[] = [];
+  if (artifact !== null) {
+    if (!sameValue(artifact.base_sha, live.baseRefOid)) integrity.push("base SHA changed after review");
+    if (!sameValue(artifact.head_sha, live.headRefOid)) integrity.push("head SHA changed after review");
+    const ageLimit = (opts.maxAgeMinutes ?? 5) * MINUTE;
+    const reviewedAt = parseTime(artifact.reviewed_at);
+    if (reviewedAt > current + MINUTE) integrity.push("review evidence timestamp is in the future");
+    else if (!confirmedApproval && artifact.verdict !== "changes_requested" && !failed.length && !pending.length && current - reviewedAt > ageLimit)
+      integrity.push("review evidence is stale");
   }
-
-  const blocking = blockingFindings(artifact);
+  const proceeds = artifact !== null && !integrity.length && artifact.verdict !== "changes_requested";
+  if (proceeds) {
+    const threads = artifact.review_threads;
+    if (threads.method !== "unavailable") {
+      const verifiedAt = parseTime(threads.verified_at);
+      if (verifiedAt > current + MINUTE) threadReasons.push("review-thread verification timestamp is in the future");
+      else if (!confirmedApproval && !failed.length && !pending.length && current - verifiedAt > MINUTE)
+        threadReasons.push("review-thread verification is stale");
+      if (!sameValue(threads.pr_updated_at, live.updatedAt)) threadReasons.push("PR activity changed after review-thread verification");
+      if (!isBlank(threads.unresolved)) threadReasons.push(`${threads.unresolved} unresolved review thread(s)`);
+    }
+    blocking = blockingFindings(artifact);
+    if (artifact.verdict === "human_required" && !["unavailable-evidence", "ambiguous-intent"].includes(artifact.human_dispatch.reason_code))
+      incomplete = ["diff", "security", "tests"].filter((f) => artifact.coverage[f] === "incomplete");
+  }
   // GitHub computes mergeability lazily; UNKNOWN resolves on a later sync without a new review.
   const lazy = new Set(["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"]);
-  const onlyCi = (list: string[]) => list.every((r) => r === failedReason || r === pendingReason || lazy.has(r));
-  if (artifact.verdict === "human_required") {
-    const dispatch = artifact.human_dispatch;
-    const reasonCode = dispatch.reason_code;
-    if (reasonCode === "incident-coordination")
-      return ["human_required", [reasonCode, dispatch.detail]];
-    if (changeRequestActive(row, live) || blocking.length) {
-      const blockers = [...reasons, ...threadReasons];
-      if (blocking.length) blockers.push(`${blocking.length} unresolved blocking finding(s)`);
-      return ["changes_requested", blockers];
-    }
-    if (failed.length) {
-      const blockers = [...reasons, ...threadReasons];
-      if (pendingReason) blockers.push(pendingReason);
-      return [onlyCi(blockers) ? "wait_ci" : "review", blockers];
-    }
-    if (pending.length) return ["wait_ci", [pendingReason!]];
-    const incomplete = ["diff", "security", "tests"].filter(
-      (f) => artifact.coverage[f] === "incomplete",
-    );
-    if (incomplete.length && !["unavailable-evidence", "ambiguous-intent"].includes(reasonCode))
-      threadReasons.push("agent review is incomplete: " + incomplete.join(", "));
-    if (reasons.length || threadReasons.length) {
-      const blockers = [...reasons, ...threadReasons];
-      return [onlyCi(blockers) ? "wait_ci" : "review", blockers];
-    }
-    return ["human_required", [reasonCode, dispatch.detail]];
-  }
-
-  reasons.push(...threadReasons);
-  if (blocking.length) reasons.push(`${blocking.length} unresolved blocking finding(s)`);
-  if (changeRequestActive(row, live) || blocking.length) return ["changes_requested", reasons];
-  if (failed.length) {
-    if (pendingReason) reasons.push(pendingReason);
-    return [onlyCi(reasons) ? "wait_ci" : "review", reasons];
-  }
-  if (pending.length) reasons.push(pendingReason!);
-  if (reasons.length) return [onlyCi(reasons) ? "wait_ci" : "review", reasons];
-  return ["approve", []];
+  const mergeReasons = reasons.filter((r) => r.startsWith("pull request merge"));
+  const changeActive = changeRequestActive(row, live);
+  const { action, path } = reviewAction({
+    artifact: artifact !== null,
+    integrity: integrity.length > 0,
+    verdict: artifact?.verdict ?? "approve",
+    draft: !isBlank(live.isDraft),
+    mergeHard: mergeReasons.some((r) => !lazy.has(r)),
+    mergeLazy: mergeReasons.some((r) => lazy.has(r)),
+    failed: failed.length > 0,
+    pending: pending.length > 0,
+    changeActive,
+    threads: threadReasons.length > 0,
+    blocking: blocking.length > 0,
+    incident: artifact?.verdict === "human_required" && artifact.human_dispatch.reason_code === "incident-coordination",
+    incomplete: incomplete.length > 0,
+  });
+  const blockingReason = blocking.length ? [`${blocking.length} unresolved blocking finding(s)`] : [];
+  const dispatch = artifact?.human_dispatch;
+  const why: Record<ActionPath, () => string[]> = {
+    missing: () => [...reasons, "review evidence is missing"],
+    integrity: () => [...reasons, ...integrity],
+    verdict_changes: () => (reasons.length ? reasons : ["review evidence requests changes"]),
+    incident: () => [dispatch.reason_code, dispatch.detail],
+    human_changes: () => [...reasons, ...threadReasons, ...blockingReason],
+    human_failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
+    human_pending: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : []), pendingReason!],
+    human_blockers: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : [])],
+    human: () => [dispatch.reason_code, dispatch.detail],
+    changes: () => [...reasons, ...threadReasons, ...blockingReason],
+    failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
+    blockers: () => [...reasons, ...threadReasons, ...(pending.length ? [pendingReason!] : [])],
+    approve: () => [],
+  };
+  return [action, why[path]()];
 }
 
 export const STATUS_FOR_ACTION: Record<string, string> = {

@@ -54,8 +54,135 @@ def reviewTable : List String := (List.range (2 ^ REQUESTS.length)).map fun m =>
 
 /-- Row m: peers bits reviewed, approved, botAuthor, reviewRequired = bits 0..3 of m. -/
 def takenTable : String := String.join <| (List.range 16).map fun m =>
-  b (Review.takenByOther { reviewed := m % 2 == 1, approved := (m / 2) % 2 == 1,
-                           botAuthor := (m / 4) % 2 == 1, reviewRequired := (m / 8) % 2 == 1 })
+  b (Review.takenByOther { reviewed := (m % 2 == 1), approved := ((m / 2) % 2 == 1),
+                           botAuthor := ((m / 4) % 2 == 1), reviewRequired := ((m / 8) % 2 == 1) })
+
+/-- Legacy rows: intake (4) × gh (3) × ask (2) × extra mask over EXTRA (4). Row index in that order, intake fastest. -/
+def INTAKES : List Review.Intake := [.poller (some "s"), .poller none, .legacyTeam, .other]
+def GHS : List (Option Bool) := [none, some false, some true]
+def EXTRA : List Review.Request :=
+  [{ source := "gitlab-poller", scope := some "u", strength := .optional, active := true },
+   { source := "jira", scope := none, strength := .required, active := true }]
+
+def rowTable : List String := Id.run do
+  let mut out := []
+  for k in [0:4 * 3 * 2 * 4] do
+    let extra := (EXTRA.zipIdx.filter fun (_, i) => ((k / 24) >>> i) % 2 == 1).map (·.1)
+    let r : Review.Row := { intake := INTAKES[k % 4]!, gh := GHS[(k / 4) % 3]!, ask := (k / 12) % 2 == 1, extra := extra }
+    let rs := Review.requestsOf r
+    out := out ++ [b (Review.requested rs) ++ (Review.scopeOf rs).getD "-"]
+  return out
+
+/-- Peers: every review list of length ≤ 2 over Who × State, × botAuthor × reviewRequired; two bits reviewed, approved. -/
+def WHOS : List Review.Who := [.author, .self, .bot, .human]
+def STATES5 : List Review.State := [.approved, .changesRequested, .commented, .dismissed, .pending]
+def PAIRS : List (Review.Who × Review.State) := WHOS.flatMap fun w => STATES5.map fun s => (w, s)
+def REVIEW_LISTS : List (List (Review.Who × Review.State)) :=
+  [[]] ++ PAIRS.map (fun x => [x]) ++ PAIRS.flatMap fun x => PAIRS.map fun y => [x, y]
+
+def peersTable : String := String.join <| REVIEW_LISTS.flatMap fun rv =>
+  [false, true].flatMap fun bot => [false, true].map fun req =>
+    let p := Review.peersOf bot req rv
+    b p.reviewed ++ b p.approved ++ b (Review.takenByOther p)
+
+def holdTable : String := String.join <| [false, true].flatMap fun o => [false, true].map fun c => b (Review.holdSettles o c)
+
+/-! Gates, stacks, logins, globs, scopes, targets. Every enumeration below is mirrored in conformance/check-core.mjs. -/
+
+def GSTATES : List Gate.State := [.pass, .pending, .fail, .unavailable]
+def AGES : List Nat := [0, Gate.ADVISORY_TIMEOUT_MIN, Gate.ADVISORY_TIMEOUT_MIN + 1]
+def GATES : List Gate.Gate :=
+  [false, true].flatMap fun r => GSTATES.flatMap fun st => AGES.map fun a => { source := "g", required := r, state := st, age := a }
+def upTo2 {α} (xs : List α) : List (List α) := [[]] ++ xs.map (fun x => [x]) ++ xs.flatMap fun x => xs.map fun y => [x, y]
+def dchar : Gate.Decision → String
+  | .go => "g" | .wait => "w" | .blocked => "b"
+def gateTable : String := String.join <| (upTo2 GATES).map fun gs => dchar (Gate.decide Gate.ADVISORY_TIMEOUT_MIN gs)
+def DECISIONS3 : List Gate.Decision := [.go, .wait, .blocked]
+def upTo3 {α} (xs : List α) : List (List α) := upTo2 xs ++ xs.flatMap fun x => xs.flatMap fun y => xs.map fun z => [x, y, z]
+def composeTable : String := String.join <| (upTo3 DECISIONS3).map fun ds => dchar (Gate.compose ds)
+def schar : Gate.StackPlan → String
+  | .single => "1" | .stack => "s" | .skip => "k"
+def stackTable : String := String.join <| (List.range 32).flatMap fun m => (upTo2 DECISIONS3).map fun ms =>
+  schar (Gate.stackDecision (Gate.StackFacts.mk (m % 2 == 1) ((m / 2) % 2 == 1) ((m / 4) % 2 == 1)
+    ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) ms))
+
+def LOGINS : List String := ["", "dev", "Dev", "me", "ME", "coderabbitai", "CodeRabbitAI", "x[bot]", "X[BOT]",
+  "app/renovate", "APP/Foo", "peer", "github-actions", "app", "bot", "Émile", "ÉMILE[BOT]", "İme", "ME\u0301"]
+def AUTHORS : List String := ["dev", "app/dependabot"]
+def wchar : Review.Who → String
+  | .unknown => "u" | .author => "a" | .self => "s" | .bot => "b" | .human => "h"
+def whoTable : String := String.join <| AUTHORS.flatMap fun a => LOGINS.map fun l => wchar (Review.whoOf l a ["me"])
+def botTable : String := String.join <| LOGINS.map fun l => b (Review.isBotLogin l)
+
+def PATTERNS : List String := ["org/infra-*", "org/*", "*/core", "Org/Core", "org/a*b", "org/**", "*", "org/ünï*", "ORG/Ü*"]
+def REPOS : List String := ["org/infra-x", "org/infra-", "org/core", "ORG/core", "org/ab", "org/axyb", "org/a-b-c",
+  "other/core", "org/infrax", "org/Ünïcode", "ORG/ÜNÏCODE", "org/ünïcode"]
+def globTable : String := String.join <| PATTERNS.flatMap fun p => REPOS.map fun r => b (Review.glob p r)
+
+def scopeTable : String := String.join <| (List.range 128).map fun m =>
+  b (Review.scopeExcluded (Review.ScopeFacts.mk (m % 2 == 1) ((m / 2) % 2 == 1) ((m / 4) % 2 == 1)
+    ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) ((m / 32) % 2 == 1) ((m / 64) % 2 == 1)))
+
+def TSTATUS : List Review.Status := [.queued, .approvalPending, .other]
+def TVERIF : List Review.Verification := [.none, .pending, .rejected, .unknown, .landed]
+def kchar : Option Review.Kind → String
+  | none => "-" | some .review => "r" | some .verify => "v"
+/-- Row k: status = k % 3, verification = (k / 3) % 5, then bits excluded, draft, admitted, approvedSame, evidence. -/
+def targetTable : String := String.join <| (List.range (3 * 5 * 32)).map fun k =>
+  let m := k / 15
+  kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 3]! (m % 2 == 1) ((m / 2) % 2 == 1)
+    ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 3) % 5]!))
+
+/-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
+def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]
+def KINDS : List Reconcile.Kind := [.review, .authored, .task]
+def bits (n k : Nat) : Bool := (n >>> k) % 2 == 1
+def JOBS : List Reconcile.Job := (List.range (4 * 3 * 2 * 128)).map fun k =>
+  let m := k / 24
+  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 12) 0 then 3 else 0) (if bits m 0 then 1 else 0)
+    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 3]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
+def jchar : Reconcile.JState → String
+  | .waiting => "w" | .running => "r" | .done => "d" | .exhausted => "x"
+def jout : Option Reconcile.Job → String
+  | none => "-----"
+  | some j => jchar j.state ++ toString j.attempts ++ toString j.head ++ toString j.act ++ toString j.ci
+/-- Row: job index (or none first), then target none / owes false / owes true; the target shows head 0, act 0, ci 0. -/
+def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap fun oj =>
+  let kd := match oj with | some j => j.kind | none => .review
+  [none, some (Reconcile.Target.mk 0 0 0 kd false), some (Reconcile.Target.mk 0 0 0 kd true)].map fun ot =>
+    jout (Reconcile.step oj ot))
+
+/-! Authored PRs and stacks; mirrored in check-core.mjs. -/
+def AMERGE : List Authored.Mergeable := [.mergeable, .conflicting, .unknown]
+def ASTATE : List Authored.MergeState := [.clean, .hasHooks, .dirty, .blocked, .other]
+def ACHECKS : List Authored.Checks := [.none, .success, .failure, .error, .pending, .expected]
+def RESP : List Authored.Responded := [⟨true, true⟩, ⟨true, false⟩, ⟨false, true⟩, ⟨false, false⟩]
+def rchar : Authored.Reason → String
+  | .mergeable => "m" | .draft => "d" | .conflicting => "c" | .ciFailed => "f" | .reRequest => "r"
+  | .needsReviewer => "n" | .waitingCi => "w" | .reviewRequested => "q" | .blocked => "b"
+def classifyTable : String := String.join <| [false, true].flatMap fun d => AMERGE.flatMap fun m => ASTATE.flatMap fun st =>
+  ACHECKS.flatMap fun c => (upTo2 RESP).flatMap fun rs => [0, 1].map fun p =>
+    rchar (Authored.classify (Authored.PrFacts.mk d m st c rs p))
+def REFS_B : List String := ["main", "a", "b"]
+def REFS_H : List (Option String) := [none, some "a", some "b"]
+def NODES : List (Option String × Option String) := REFS_B.flatMap fun b => REFS_H.map fun h => (some b, h)
+def graphs : List (List Authored.Node) :=
+  let mk (xs : List (Option String × Option String)) : List Authored.Node :=
+    xs.zipIdx.map fun ((b, h), i) => Authored.Node.mk i b h
+  (NODES.map fun x => mk [x]) ++ (NODES.flatMap fun x => NODES.map fun y => mk [x, y]) ++
+    (NODES.flatMap fun x => NODES.flatMap fun y => NODES.map fun z => mk [x, y, z])
+def stackOfTable : List String := graphs.flatMap fun g => g.map fun row =>
+  String.join ((Authored.stackOf row g).map fun n => toString n.id)
+
+/-! Review action over every fact combination; mirrored in check-core.mjs. -/
+def VERDICTS : List Action.Verdict := [.approve, .changesRequested, .humanRequired]
+def achar : Action.Act → String
+  | .review => "r" | .changesRequested => "c" | .humanRequired => "h" | .waitCi => "w" | .approve => "a"
+/-- Row k: verdict = k % 3, then bits of k / 3 in Facts field order (artifact … incomplete). -/
+def actionTable : String := String.join <| (List.range (3 * 4096)).map fun k =>
+  let m := k / 3
+  achar (Action.reviewAction (Action.Facts.mk (bits m 0) (bits m 1) VERDICTS[k % 3]! (bits m 2) (bits m 3) (bits m 4)
+    (bits m 5) (bits m 6) (bits m 7) (bits m 8) (bits m 9) (bits m 10) (bits m 11)))
 
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
@@ -86,6 +213,27 @@ def main : IO Unit := do
       q (if r.strength = .required then "required" else "optional") ++ ", \"active\": " ++ (if r.active then "true" else "false") ++ "}") ++ "]",
     "  \"review_table\": " ++ arr reviewTable,
     "  \"taken_table\": " ++ q takenTable,
+    "  \"row_table\": " ++ arr rowTable,
+    "  \"peers_table\": " ++ q peersTable,
+    "  \"hold_table\": " ++ q holdTable,
+    "  \"advisory_timeout_min\": " ++ toString Gate.ADVISORY_TIMEOUT_MIN,
+    "  \"gate_table\": " ++ q gateTable,
+    "  \"compose_table\": " ++ q composeTable,
+    "  \"stack_table\": " ++ q stackTable,
+    "  \"logins\": " ++ arr LOGINS,
+    "  \"authors\": " ++ arr AUTHORS,
+    "  \"who_table\": " ++ q whoTable,
+    "  \"bot_table\": " ++ q botTable,
+    "  \"patterns\": " ++ arr PATTERNS,
+    "  \"repos\": " ++ arr REPOS,
+    "  \"glob_table\": " ++ q globTable,
+    "  \"scope_table\": " ++ q scopeTable,
+    "  \"target_table\": " ++ q targetTable,
+    "  \"max_attempts\": " ++ toString Reconcile.MAX_ATTEMPTS,
+    "  \"reconcile_table\": " ++ q reconcileTable,
+    "  \"classify_table\": " ++ q classifyTable,
+    "  \"stackof_table\": " ++ arr stackOfTable,
+    "  \"action_table\": " ++ q actionTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"

@@ -18,10 +18,11 @@
 /config/*
 !/config/*.example.*
 
+# No trailing slash: worktree tools put symlinks here, and a dir-only pattern lets git add -A commit them.
 app/node_modules
-app/dist/
-app/.claude/
+app/dist
+app/.claude
 .DS_Store
 packages/*/node_modules
-packages/*/dist/
+packages/*/dist
 formal/.lake/

@@ -32,20 +32,8 @@ query($owner: String!, $repo: String!, $n: Int!) {
 }`;
 
 // Fine-grained reason; the board groups it into GitHub-style review states.
-export type Reason =
-  | "mergeable"
-  | "draft"
-  | "conflicting"
-  | "ci_failed"
-  | "re_request"
-  | "needs_reviewer"
-  | "waiting_ci"
-  | "review_requested"
-  | "blocked";
-export type AuthoredStatus = "mine_ready_to_merge" | "mine_changes_requested" | "mine_review_requested";
-const AUTHOR_ACTION = new Set<Reason>(["draft", "conflicting", "ci_failed", "re_request", "needs_reviewer"]);
-export const ball = (r: Reason): AuthoredStatus =>
-  r === "mergeable" ? "mine_ready_to_merge" : AUTHOR_ACTION.has(r) ? "mine_changes_requested" : "mine_review_requested";
+export { ball, classify, type AuthoredStatus, type Reason, type Review, type Reviewers } from "../../packages/core/src/authored.ts";
+import { ball, classify, type AuthoredStatus, type Reason, type Review, type Reviewers } from "../../packages/core/src/authored.ts";
 export interface AuthoredRow {
   url: string;
   repository: string;
@@ -71,16 +59,6 @@ export interface AuthoredRow {
   synced_at: string;
 }
 
-export interface Review {
-  login: string;
-  state: string;
-  canPush: boolean;
-}
-export interface Reviewers {
-  pending: string[];
-  responded: Review[];
-}
-
 // Pending (yellow) = currently requested; responded = latest human review whose author is not re-requested.
 export function reviewers(n: any): Reviewers {
   const pending = (n.reviewRequests?.nodes ?? [])
@@ -92,21 +70,6 @@ export function reviewers(n: any): Reviewers {
     .filter((r: any) => r?.author && r.author.__typename !== "Bot" && r.author.login !== self && !pending.includes(r.author.login))
     .map((r: any) => ({ login: r.author.login, state: r.state, canPush: !!r.authorCanPushToRepository }));
   return { pending, responded };
-}
-
-// CLEAN/HAS_HOOKS means GitHub already evaluated branch protection as satisfied.
-export function classify(n: { isDraft: boolean; mergeable: string; mergeStateStatus: string; checks: string | null }, rv: Reviewers): Reason {
-  if (n.isDraft) return "draft";
-  if (n.mergeable === "CONFLICTING" || n.mergeStateStatus === "DIRTY") return "conflicting";
-  if (n.mergeable === "MERGEABLE" && ["CLEAN", "HAS_HOOKS"].includes(n.mergeStateStatus)) return "mergeable";
-  if (n.checks === "FAILURE" || n.checks === "ERROR") return "ci_failed";
-  // A counted approval needs no follow-up; any other non-yellow review needs a response and re-request.
-  const counted = rv.responded.filter((r) => r.state === "APPROVED" && r.canPush);
-  if (rv.responded.some((r) => r.state !== "APPROVED")) return "re_request";
-  if (!rv.pending.length && !counted.length) return "needs_reviewer";
-  if (n.checks === "PENDING" || n.checks === "EXPECTED") return "waiting_ci";
-  if (rv.pending.length) return "review_requested";
-  return "blocked";
 }
 
 // Heads whose failing checks the human accepted as unfixable from the PR; a new push re-arms ci_failed.
@@ -539,37 +502,30 @@ export function land(url: string, head: string, method: string, now: boolean, ru
   }
 }
 
-// Own PRs chained by base->head in one repo, bottom first; a lone PR on the default branch is a stack of one.
-export function stackOf(row: AuthoredRow, all: AuthoredRow[]): AuthoredRow[] {
-  const same = all.filter((r) => r.repository === row.repository && r.head_ref);
-  const chain = [row];
-  for (let cur = row; ; ) {
-    const below = same.find((r) => r.head_ref === cur.base_ref);
-    if (!below || chain.includes(below)) break;
-    chain.unshift((cur = below));
-  }
-  for (let cur = row; ; ) {
-    const above = same.filter((r) => r.base_ref === cur.head_ref);
-    if (above.length !== 1 || chain.includes(above[0]!)) break;
-    chain.push((cur = above[0]!));
-  }
-  return chain;
-}
-
+import { stackDecision, stackOf } from "../../packages/core/src/review-gate.ts";
+export { stackOf } from "../../packages/core/src/review-gate.ts";
 export type StackPlan = { kind: "single" } | { kind: "stack"; top: AuthoredRow; members: AuthoredRow[] } | { kind: "skip"; reason: string };
 // Stacked PRs land only together: act on the top member once every member is ready, never one by one.
 export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   if (!row.base_ref || !row.default_branch) return { kind: "skip", reason: "base ref unknown (run sync)" };
   const chain = stackOf(row, all);
-  if (chain.length === 1 && row.base_ref === row.default_branch) return { kind: "single" };
   const top = chain[chain.length - 1]!;
-  if (all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r)))
-    return { kind: "skip", reason: "stack branches (not linear)" };
+  const branching = all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r));
+  const kind = stackDecision({
+    baseKnown: true,
+    single: chain.length === 1 && row.base_ref === row.default_branch,
+    branching,
+    rootOnDefault: chain[0]!.base_ref === row.default_branch,
+    isTop: row === top,
+    members: chain.map((r) => (r.reason === "mergeable" ? "go" : "wait")),
+  });
+  if (kind === "single") return { kind };
+  if (kind === "stack") return { kind, top, members: chain };
+  if (branching) return { kind: "skip", reason: "stack branches (not linear)" };
   if (chain[0]!.base_ref !== row.default_branch) return { kind: "skip", reason: `stack root targets ${chain[0]!.base_ref}, not ${row.default_branch}` };
   if (row !== top) return { kind: "skip", reason: `stacked: merged together with ${top.url}` };
   const notReady = chain.filter((r) => r.reason !== "mergeable");
-  if (notReady.length) return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
-  return { kind: "stack", top, members: chain };
+  return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
 }
 
 // Heads whose enable attempt failed (e.g. auto-merge disallowed); retried only after a new push.
