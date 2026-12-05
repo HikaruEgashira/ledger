@@ -15,7 +15,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { reviewAgents } from "./reviewctl/core.ts";
-import { admitted, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { admitted, DIRECT, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {

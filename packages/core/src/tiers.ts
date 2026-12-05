@@ -10,6 +10,8 @@ export interface TierPolicy {
   promote: { min: number; rate: number };
   demote: { min: number; rate: number };
   cooldown_days: number;
+  /** Judge only the latest N runs of a scope's current tier, so a fixed past incident ages out. Default: all. */
+  window?: number;
   scopes: Record<string, { model: string; gated?: boolean; effort?: string }>;
   /** Default reasoning effort (ledger passes it to the worker; a host omits it). */
   effort?: string;
@@ -76,7 +78,7 @@ export function evolve(
     const last = learned[scope];
     const since = last?.at ?? "";
     const current = tierFor(scope, learned, policy).model;
-    const runs = all.filter((o) => o.at > since && (!o.model || o.model === current));
+    const runs = all.filter((o) => o.at > since && (!o.model || o.model === current)).slice(-(policy.window ?? Infinity));
     if (!runs.length) continue;
     const ok = runs.filter((r) => r.ok).length;
     const rate = ok / runs.length;

@@ -23,6 +23,8 @@ export const SCOPE_MODEL: Record<string, Tier> = {
 export const GATED_KINDS = new Set(["authored", "task"]);
 export const PROMOTE = { min: 10, rate: 0.9 };
 export const DEMOTE = { min: 5, rate: 0.7 };
+// Latest runs judged per scope: enough for PROMOTE.min/DEMOTE.min, short enough that a fixed infra burst ages out.
+export const WINDOW = 50;
 export const COOLDOWN_MS = 14 * 86_400_000;
 
 export interface Outcome {
@@ -63,6 +65,7 @@ const policy = (): TierPolicy => ({
   promote: PROMOTE,
   demote: DEMOTE,
   cooldown_days: COOLDOWN_MS / 86_400_000,
+  window: WINDOW,
   scopes: Object.fromEntries(Object.entries(SCOPE_MODEL).map(([k, t]) => [k, { model: t.model }])),
 });
 

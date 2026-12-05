@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { COOLDOWN_MS, evolve, HAIKU, tierFor, type Outcome } from "./tiers.ts";
+import { COOLDOWN_MS, evolve, WINDOW, HAIKU, tierFor, type Outcome } from "./tiers.ts";
 
 const o = (scope: string, model: string, ok: boolean, i: number, kind = "authored"): Outcome => ({ scope, kind, model, ok, at: new Date(1000 + i).toISOString() });
 const many = (scope: string, model: string, okN: number, failN: number, kind?: string) =>
@@ -25,4 +25,11 @@ test("reviews never move because their exit code is not a verdict", () => {
 
 test("needs enough runs before changing", () => {
   expect(evolve(many("authored-re_request", "default", 9, 0), {}).changes).toEqual([]);
+});
+
+test("an old failure burst ages out of the window", () => {
+  const burst = [...Array(100)].map((_, i) => o("review", "default", false, i, "task"));
+  const recent = [...Array(WINDOW)].map((_, i) => o("review", "default", true, 100 + i, "task"));
+  expect(evolve([...burst, ...recent], {}, 10_000).learned["review"]!.tier).toEqual(HAIKU);
+  expect(evolve([...recent, ...burst.slice(0, 10)], {}, 10_000).changes).toEqual([]);
 });
