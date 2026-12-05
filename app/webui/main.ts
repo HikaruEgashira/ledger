@@ -1,13 +1,6 @@
 import { dashboardPanels } from "./plugins.ts";
-import {
-  aggregate,
-  niceMax,
-  SERIES,
-  STAGES,
-  type Card,
-  type Point,
-  type Unit,
-} from "./dashboard.ts";
+import type {Card} from "./dashboard.ts";
+import {graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
 import { plan, reports } from "./timeline.ts";
 import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
 
@@ -41,7 +34,7 @@ function route() {
   if (hash !== view && !hash.startsWith("host-health-")) history.replaceState(null, "", "#" + view);
   return view;
 }
-const state = { view: route(), unit: "day" as Unit, q: "" };
+const state = { view: route(), q: "" };
 let last: Card[] = [];
 let rowsLoaded = false;
 let logs: LogEntry[] = [];
@@ -49,11 +42,6 @@ const el = (tag: string, cls?: string | null, text?: string | number | null): HT
   const n = document.createElement(tag);
   if (cls) n.className = cls;
   if (text != null) n.textContent = String(text);
-  return n;
-};
-const svgEl = (tag: string, attrs: Record<string, string | number>): SVGElement => {
-  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const k in attrs) n.setAttribute(k, String(attrs[k]));
   return n;
 };
 const avatar = (login: string) => {
@@ -64,26 +52,6 @@ const avatar = (login: string) => {
   i.loading = "lazy";
   return i;
 };
-const tip = document.getElementById("tip")!;
-function showTip(e: MouseEvent, title: string, rows: [string, string, number][]) {
-  tip.replaceChildren(
-    el("div", null, title),
-    ...rows.map(([name, color, v]) => {
-      const d = el("div");
-      const sw = el("span", "sw");
-      sw.style.background = `var(${color})`;
-      d.append(sw, el("span", null, name), el("b", null, v));
-      return d;
-    }),
-  );
-  tip.style.display = "block";
-  tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + "px";
-  tip.style.top = e.clientY + 12 + "px";
-}
-const hideTip = () => {
-  tip.style.display = "none";
-};
-
 const column = (r: Card) => (r.queue?.state === "running" ? "in_progress" : r.status);
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
 function queueTag(r: Card): HTMLElement | null {
@@ -256,134 +224,37 @@ function renderBoard(rows: Card[]) {
   );
 }
 
-function frame(data: Point[], max: number, H: number) {
-  const W = 960,
-    L = 32,
-    B = 20,
-    svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
-  const y = (v: number) => H - B - (v / max) * (H - B - 8);
-  for (let i = 0; i <= 4; i++) {
-    const v = (max / 4) * i;
-    svg.append(svgEl("line", { class: "grid", x1: L, x2: W, y1: y(v), y2: y(v) }));
-    const t = svgEl("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" });
-    t.textContent = String(Math.round(v));
-    svg.append(t);
-  }
-  const step = (W - L) / data.length,
-    cx = (i: number) => L + step * (i + 0.5);
-  const every = Math.ceil(data.length / 12);
-  data.forEach((d, i) => {
-    if (i % every) return;
-    const t = svgEl("text", { x: cx(i), y: H - 4, "text-anchor": "middle" });
-    t.textContent = d.label;
-    svg.append(t);
+const issueUnit = document.querySelector<HTMLSelectElement>("#issue-unit")!;
+const issueDate = document.querySelector<HTMLSelectElement>("#issue-date")!;
+const retry = document.getElementById("issue-retry")!;
+let snapshot: unknown, failed = false, fetching = false, checked = -Infinity;
+function renderDash(cards: Card[]) {
+  const graphs = graphLayout(["ledger","issues"]).filter(graph => enabled.has(graph.id)).map(graph => {
+    const panel = el("section", "panel " + graph.width);
+    panel.dataset.graphId = graph.id;
+    return {...graph, panel};
   });
-  return { svg, y, step, cx, L, W, H, B };
+  document.getElementById("dash-charts")!.replaceChildren(...graphs.map(graph => graph.panel));
+  renderDashboard({graphs, cards, loaded:rowsLoaded, data:snapshot, failed, issueDate, issueUnit,
+    tableArea:document.getElementById("issue-table")!, status:document.getElementById("issue-status")!, retry});
 }
-function flow(data: Point[]) {
-  const total = (d: Point) => STAGES.reduce((a, [k]) => a + d.stage[k], 0);
-  const f = frame(data, niceMax(Math.max(1, ...data.map(total))), 260);
-  const tops = data.map((d) => {
-    let acc = 0;
-    return STAGES.map(([k]) => (acc += d.stage[k]));
-  });
-  STAGES.forEach(([, c], j) => {
-    const upper = data.map((d, i) => `${f.cx(i)},${f.y(tops[i][j])}`);
-    const lower = data.map((d, i) => `${f.cx(i)},${f.y(j ? tops[i][j - 1] : 0)}`).reverse();
-    f.svg.append(
-      svgEl("polygon", {
-        points: [...upper, ...lower].join(" "),
-        fill: `var(${c})`,
-        "fill-opacity": 0.85,
-      }),
-    );
-  });
-  f.svg.append(
-    svgEl("polyline", {
-      points: data.map((d, i) => `${f.cx(i)},${f.y(d.open)}`).join(" "),
-      fill: "none",
-      stroke: "var(--text)",
-      "stroke-width": 2,
-      "stroke-dasharray": "4 3",
-    }),
-  );
-  const cross = svgEl("line", {
-    x1: 0,
-    x2: 0,
-    y1: 8,
-    y2: f.H - f.B,
-    stroke: "var(--faint)",
-    "stroke-width": 1,
-    visibility: "hidden",
-  });
-  f.svg.append(cross);
-  data.forEach((d, i) => {
-    const hit = svgEl("rect", {
-      x: f.cx(i) - f.step / 2,
-      y: 0,
-      width: f.step,
-      height: f.H - f.B,
-      fill: "transparent",
-    });
-    hit.onmousemove = (e) => {
-      cross.setAttribute("x1", String(f.cx(i)));
-      cross.setAttribute("x2", String(f.cx(i)));
-      cross.setAttribute("visibility", "visible");
-      showTip(e, d.label, [
-        ["open", "--text", d.open],
-        ...[...STAGES].reverse().map(([k, c]): [string, string, number] => [label(k), c, d.stage[k]]),
-      ]);
-    };
-    hit.onmouseleave = () => {
-      cross.setAttribute("visibility", "hidden");
-      hideTip();
-    };
-    f.svg.append(hit);
-  });
-  return f.svg;
+async function refreshSnapshot() {
+  if (state.view !== "dash" || document.hidden || fetching || Date.now()-checked < 300000 || !enabled.has("issue-counts")) return;
+  checked = Date.now();
+  fetching = true;
+  try {
+    const response = await fetch("/api/issue-metrics");
+    if (!response.ok) throw new Error();
+    snapshot = await response.json();
+    failed = false;
+  } catch { failed = true; }
+  finally { fetching = false; }
+  if (state.view === "dash") renderDash(last);
 }
-// Display names cover PRs, Jira issues and Slack threads alike; keys stay as stored.
-const LABEL: Record<string, string> = {
-  added: "intake",
-  approved: "agreed",
-  merged: "delivered",
-  done: "done",
-  responded: "their turn",
-  need_respond: "my turn",
-  open: "open",
-};
-const label = (k: string) => LABEL[k] ?? k;
-function legend(series: [string, string][]) {
-  const l = el("span", "legend");
-  for (const [k, c] of series) {
-    const s = el("span");
-    const sw = el("span", "sw");
-    sw.style.background = `var(${c})`;
-    s.append(sw, label(k));
-    l.append(s);
-  }
-  return l;
-}
-function renderDash(rows: Card[]) {
-  const data = aggregate(rows, state.unit);
-  const p1 = el("div", "panel");
-  const h1 = el("h2", null, "cumulative flow");
-  h1.append(legend([...[...STAGES].reverse(), ["open", "--text"]]));
-  p1.append(h1, flow(data));
-  const p3 = el("div", "panel");
-  const table = el("table");
-  const hr = el("tr");
-  for (const k of ["", "open", ...SERIES.map((s) => s[0])]) hr.append(el("th", null, label(k)));
-  table.append(hr);
-  for (const d of [...data].reverse()) {
-    const tr = el("tr");
-    for (const k of ["label", "open", ...SERIES.map((s) => s[0])] as const)
-      tr.append(el("td", null, d[k]));
-    table.append(tr);
-  }
-  p3.append(table);
-  document.getElementById("dash-charts")!.replaceChildren(...(enabled.has("ledger-flow") ? [p1, p3] : [p3]));
-}
+issueUnit.onchange = issueDate.onchange = () => renderDash(last);
+retry.onclick = () => { checked = -Infinity; void refreshSnapshot(); };
+document.addEventListener("visibilitychange", refreshSnapshot);
+setInterval(refreshSnapshot, 300000);
 
 const JST = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Tokyo",
@@ -519,21 +390,19 @@ function render() {
   const dbadge = document.getElementById("decidecount")!;
   dbadge.hidden = open === 0;
   dbadge.textContent = String(open);
-  for (const id of ["view", "unit"] as const)
+  for (const id of ["view"] as const)
     for (const b of document.getElementById(id)!.children as HTMLCollectionOf<HTMLElement>)
       b.classList.toggle("on", b.dataset.v === state[id]);
-  if (state.view === "dash" && rowsLoaded) renderDash(last);
-  else if (state.view === "dash") document.getElementById("dash-charts")!.textContent = "台帳を読み込み中";
+  if (state.view === "dash") { renderDash(last); void refreshSnapshot(); }
   else if (state.view === "decide") renderDecide();
   else renderBoard(last.filter(row => [row.repository + "#" + row.pr_number, row.title, row.url, "#" + row.pr_number, row.author, row.status, row.action].join(" ").toLowerCase().includes(state.q.trim().toLowerCase())));
   renderSide();
 }
-for (const id of ["view", "unit"] as const)
+for (const id of ["view"] as const)
   document.getElementById(id)!.onclick = (e) => {
     const v = (e.target as HTMLElement).closest<HTMLElement>("[data-v]")?.dataset.v;
     if (!v) return;
-    if (id === "unit") state.unit = v as Unit;
-    else if (state.view !== v) {
+    if (state.view !== v) {
       location.hash = v;
       return;
     }

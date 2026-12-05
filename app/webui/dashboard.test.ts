@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { aggregate, stageAt, type Card, type Stage } from "./dashboard.ts";
+import type {Card} from "./dashboard.ts";
+import {ledgerMetrics, stageAt} from "../../packages/core/dashboard.js";
 
 const card = (over: Partial<Card>): Card => ({
   url: "https://github.com/example-org/x/pull/1",
@@ -33,7 +34,7 @@ describe("stageAt", () => {
     ["2026-10-02T12:00:00Z", "approved"],
     ["2026-10-03T12:00:00Z", "merged"],
     ["2026-10-04T12:00:00Z", "done"],
-  ] as [string, Stage | null][])("at %s is %s", (t, want) => expect(stageAt(r, new Date(t))).toBe(want));
+  ] as [string, string | null][])("at %s is %s", (t, want) => expect(stageAt(r, new Date(t))).toBe(want));
 
   it("treats closed rows as done at updated_at", () => {
     const c = card({
@@ -52,7 +53,7 @@ describe("aggregate", () => {
       card({ url: "u2", added_at: "2026-10-10T00:00:00Z", merged_at: "2026-10-11T00:00:00Z" }),
       card({ url: "u3", added_at: "2026-10-10T00:00:00Z", completed_at: "2026-10-12T00:00:00Z" }),
     ];
-    for (const d of aggregate(rows, "day", new Date("2026-10-20T12:00:00Z")))
+    for (const d of ledgerMetrics(rows, [{start:new Date("2026-10-19T15:00:00Z"),end:new Date("2026-10-20T15:00:00Z"),label:"10/20"}]))
       expect(d.open).toBe(d.stage.added + d.stage.approved + d.stage.merged);
   });
 });
