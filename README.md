@@ -102,3 +102,5 @@ cd app && bun run start
 - [判断の GitHub 通知](app/src/decide-gh.ts)
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [agent runner の設定](docs/agent-runner.md)
+
+Dashboard の「表示設定」で「ホスト監査」を選ぶと、観測時刻・メモリ圧力・ディスク空きが表示される。初期状態はオフで、選択はブラウザごとに保存される。監査の収集と障害チケットの更新は表示設定にかかわらず継続する。
