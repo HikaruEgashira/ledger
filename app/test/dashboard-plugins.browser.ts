@@ -25,6 +25,13 @@ try {
   page.on("pageerror",e => errors.push(String(e)));
   page.on("request",r => requests.push(new URL(r.url()).pathname));
   const base = process.env.LEDGER_URL ?? server.url.href;
+  if (!process.env.LEDGER_URL) await page.evaluateOnNewDocument(() => {
+    const interval = window.setInterval.bind(window);
+    window.setInterval = ((callback: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms===60000) (window as any).refreshHost = callback;
+      return interval(callback,ms,...args);
+    }) as typeof window.setInterval;
+  });
   await page.goto(base);
   await page.waitForSelector(".metric svg");
   assert.equal(await page.evaluate(() => location.hash),"#dash");
@@ -42,14 +49,32 @@ try {
   await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Issue 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
   for (const title of ["cumulative flow","ディスク空き率","メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
-  const plot = await page.$(".metric svg");
-  await plot!.evaluate(node => (node as SVGSVGElement).focus());
+  const plot = await page.$(".metric");
+  await plot!.evaluate(node => (node as HTMLElement).focus());
   await page.keyboard.press("Home");
   const first = await page.$eval(".metric output",n=>n.textContent);
   await page.keyboard.press("End");
   assert.notEqual(await page.$eval(".metric output",n=>n.textContent),first);
-  if (!process.env.LEDGER_URL) assert.equal(await page.$eval(".metric path",p=>p.getAttribute("d")!.split(" M").length-1),2);
-  await Promise.all([page.waitForResponse(r=>r.url().includes("host-history?hours=6")),page.select('#dash-plugins select',"6")]);
+  assert.equal(await page.$('[aria-labelledby="performance-monitoring"] path'),null);
+  if (!process.env.LEDGER_URL) {
+    const firstChart = await page.$(".metric");
+    const before = await firstChart!.$$eval("circle",els=>els.length);
+    samples.push({time:Date.now()-1000,pressure:"normal",disk:42},{time:Date.now()-86400001,pressure:"normal",disk:1});
+    await page.evaluate(()=>(window as any).refreshHost());
+    await page.waitForFunction((n)=>document.querySelector(".metric")?.querySelectorAll("circle").length===n+1,{},before);
+    const ticks = await page.$$eval(".metric:first-child svg text[y='160']",els=>els.slice(0,5).map(el=>el.textContent));
+    assert.equal(ticks.length,5);
+    assert.equal(ticks[0],ticks[4]?.replace(" JST",""));
+    for (const width of [1280,390]) {
+      await page.setViewport({width,height:800});
+      const bounds = await page.evaluate(()=>{
+        const rect = (s:string)=>document.querySelector(s)!.getBoundingClientRect();
+        const issue=rect('[data-graph-id="issue-counts"]'), perf=rect('[aria-labelledby="performance-monitoring"]'), table=rect("#issue-table"), plugins=rect("#dash-plugins");
+        return {below:issue.bottom<=perf.top,wide:Math.abs(plugins.width-perf.width)<1,tableLast:plugins.bottom<=table.top};
+      });
+      assert.deepEqual(bounds,{below:true,wide:true,tableLast:true});
+    }
+  }
   await page.click('[data-v="ledger"]');
   await page.waitForSelector("body.ledger");
   await page.type("#q","impossible-query-for-regression-test");

@@ -50,7 +50,9 @@ export async function issueSnapshot() {
   db.exec("CREATE TABLE IF NOT EXISTS issue_snapshots (owner TEXT PRIMARY KEY, observed INTEGER NOT NULL, snapshot TEXT NOT NULL)");
   const read = () => db.query("SELECT observed,snapshot FROM issue_snapshots WHERE owner=?").get(owner) as {observed:number,snapshot:string}|null;
   let cached = read();
-  if (!pending && now >= next && (!cached || now - cached.observed >= HOUR)) {
+  const cachedSnapshot = cached && JSON.parse(cached.snapshot);
+  const legacyAges = cachedSnapshot?.daily?.some((row: {ageDays?: {q1?:number|null}}) => row.ageDays?.q1 === undefined);
+  if (!pending && now >= next && (!cached || legacyAges || now - cached.observed >= HOUR)) {
     next = now + 5 * 60000;
     pending = observe(owner, now).then(snapshot => {
       db.query(`INSERT INTO issue_snapshots(owner, observed, snapshot) VALUES (?,?,?)

@@ -359,7 +359,7 @@ for (let logged = false; ; ) {
   logged = true;
   await Bun.sleep(60_000);
 }
-const enabledPlugins = new Set<string>(["ledger-flow", "issue-counts", ...(localConfig().dashboard_plugins ?? [])]);
+const enabledPlugins = new Set<string>(["ledger-flow", "issue-counts", "issue-age", ...(localConfig().dashboard_plugins ?? [])]);
 // Refresh observations while the service is running, including when no browser is open.
 if (configuredOrg()) {
   const refreshIssues = () => { void issueSnapshot().catch(() => {}); };

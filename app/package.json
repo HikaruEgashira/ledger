@@ -15,6 +15,6 @@
   },
   "dependencies": {
     "puppeteer-core": "24.43.1",
-    "@hikae/ledger-core": "0.4.3"
+    "@hikae/ledger-core": "0.4.4"
   }
 }

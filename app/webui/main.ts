@@ -230,12 +230,15 @@ const issueDate = document.querySelector<HTMLSelectElement>("#issue-date")!;
 const retry = document.getElementById("issue-retry")!;
 let snapshot: unknown, failed = false, fetching = false, checked = -Infinity;
 function renderDash(cards: Card[]) {
+  const grid = document.getElementById("dash-charts")!;
   const graphs = graphLayout(["ledger","issues"]).filter(graph => enabled.has(graph.id)).map(graph => {
-    const panel = el("section", "panel " + graph.width);
+    const panel = grid.querySelector<HTMLElement>(`[data-graph-id="${graph.id}"]`) ?? el("section", "panel " + graph.width);
     panel.dataset.graphId = graph.id;
     return {...graph, panel};
   });
-  document.getElementById("dash-charts")!.replaceChildren(...graphs.map(graph => graph.panel));
+  if (grid.children.length !== graphs.length || graphs.some(({panel},index)=>grid.children[index] !== panel)) {
+    grid.replaceChildren(...graphs.map(graph => graph.panel));
+  }
   renderDashboard({graphs, cards, loaded:rowsLoaded, data:snapshot, failed, issueDate, issueUnit,
     tableArea:document.getElementById("issue-table")!, status:document.getElementById("issue-status")!, retry});
 }
