@@ -28,9 +28,11 @@ try {
   await page.goto(base);
   await page.waitForSelector(".metric svg");
   assert.equal(await page.evaluate(() => location.hash),"#dash");
-  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["ledger","dash","decide"]);
-  await page.focus('#view [data-v="ledger"]');
-  for (const next of ["dash", "decide"]) {
+  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["dash","ledger","decide"]);
+  const positions = await page.$$eval("#view button", nodes => nodes.map(n => n.getBoundingClientRect().left));
+  assert.ok(positions[0] < positions[1] && positions[1] < positions[2]);
+  await page.focus('#view [data-v="dash"]');
+  for (const next of ["ledger", "decide"]) {
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.v), next);
   }
