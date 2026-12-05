@@ -1,9 +1,10 @@
 import { dashboardPanels } from "./plugins.ts";
 import type {Card} from "./dashboard.ts";
-import {graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
+import {mountDashboardNavigation, graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
 import { plan, reports } from "./timeline.ts";
 import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
 
+mountDashboardNavigation(document.getElementById('view')!);
 const COLUMNS = [
   ["queued", "--gray"],
   ["in_progress", "--blue"],

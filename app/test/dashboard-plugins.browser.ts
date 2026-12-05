@@ -9,6 +9,10 @@ const server = Bun.serve({
   fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/api/dashboard-plugins") return Response.json(ids);
+    if (path === "/api/issue-metrics") {
+      const start = Date.now()-86400000;
+      return Response.json({complete:true,daily:[{start,created:1,reopened:0,closed:0}],hourly:[]});
+    }
     if (path === "/api/host-history") return Response.json(samples);
     if (path.startsWith("/api/")) return Response.json([]);
     return new Response(Bun.file(import.meta.dir+"/../dist"+(path==="/" ? "/index.html" : path)));
@@ -33,7 +37,7 @@ try {
   assert.equal(await page.$("#plugin-settings, #kind, #log"),null);
   assert.equal(await page.$eval("#performance-monitoring", h => h.textContent), "Performance Monitoring");
   assert.ok(await page.$('::-p-aria(Performance Monitoring[role="region"])'));
-  await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-plugins")?.textContent?.includes("Issue 件数"));
+  await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Issue 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
   for (const title of ["cumulative flow","ディスク空き率","メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
   const plot = await page.$(".metric svg");

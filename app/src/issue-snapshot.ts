@@ -9,6 +9,7 @@ async function readGitHub(args: string[], body?: object) {
   const config = localConfig();
   if (!config.ghtkn_read_app) throw new Error("Issue reader is not configured");
   const proc = Bun.spawn([config.gh_path ?? "gh", "api", ...args], {
+    timeout:60000,
     env: {...process.env, GHTKN_APP:config.ghtkn_read_app},
     stdin: body ? new Blob([JSON.stringify(body)]) : "ignore", stdout:"pipe", stderr:"ignore",
   });
@@ -52,7 +53,9 @@ export async function issueSnapshot() {
   if (!pending && now >= next && (!cached || now - cached.observed >= HOUR)) {
     next = now + 5 * 60000;
     pending = observe(owner, now).then(snapshot => {
-      db.query("INSERT OR REPLACE INTO issue_snapshots VALUES (?,?,?)").run(owner, now, JSON.stringify(snapshot));
+      db.query(`INSERT INTO issue_snapshots(owner, observed, snapshot) VALUES (?,?,?)
+        ON CONFLICT(owner) DO UPDATE SET observed=excluded.observed, snapshot=excluded.snapshot
+        WHERE excluded.observed > issue_snapshots.observed`).run(owner, now, JSON.stringify(snapshot));
       failed = false;
     }).catch(() => { failed = true; }).finally(() => { pending = undefined; });
   }

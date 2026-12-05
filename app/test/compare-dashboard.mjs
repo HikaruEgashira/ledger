@@ -11,6 +11,8 @@ const start = Date.UTC(2026, 11, 3, 15);
 const row = (start, width) => ({start,end:start+width,created:2,reopened:1,closed:2,net:1,completed:null,
   open:3,ageDays:{median:1,p90:3},first:1,firstHours:{median:2,p90:2}});
 const snapshot = {complete:false,covered:1,repositories:2,daily:[row(start,day)],hourly:[row(start,hour)]};
+const cards = [{url:"https://github.com/example-org/example/pull/1",kind:"review",repository:"example-org/example",
+  pr_number:1,status:"queued",title:"Dashboard fixture",added_at:new Date(start).toISOString()}];
 const browser = await puppeteer.launch({executablePath:process.env.CHROME_BIN, headless:true, args:["--no-sandbox"]});
 async function inspect(remote) {
   const page = await browser.newPage();
@@ -25,7 +27,7 @@ async function inspect(remote) {
     const path = new URL(request.url()).pathname;
     const respond = (contentType, body) => request.respond({status:200,contentType,body});
     if (path.startsWith("/api/")) {
-      const fixture = path === "/api/issue-metrics" ? snapshot : path === "/api/dashboard-plugins" ? ["ledger-flow","issue-counts"] : [];
+      const fixture = path === "/api/rows" ? cards : path === "/api/issue-metrics" ? snapshot : path === "/api/dashboard-plugins" ? ["ledger-flow","issue-counts"] : [];
       return respond("application/json",JSON.stringify(fixture));
     }
     const entries = remote ? {
@@ -45,6 +47,7 @@ async function inspect(remote) {
       await page.select("#issue-unit",unit);
       if (unit === "hourly") await page.select("#issue-date","2026-12-04");
       states.push(await page.evaluate(() => ({
+        navigation:[...document.querySelectorAll("#view button")].map(button=>[button.dataset.v,button.textContent]),
         table:document.querySelector("#issue-table").innerHTML,
         charts:[...document.querySelectorAll('[data-graph-id="ledger-flow"],[data-graph-id="issue-counts"]')].map(el=>el.innerHTML),
         status:document.querySelector("#issue-status").textContent,
