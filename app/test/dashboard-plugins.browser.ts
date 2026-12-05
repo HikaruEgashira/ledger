@@ -24,7 +24,12 @@ try {
   await page.goto(base);
   await page.waitForSelector(".metric svg");
   assert.equal(await page.evaluate(() => location.hash),"#dash");
-  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["ledger","decide","dash"]);
+  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["ledger","dash","decide"]);
+  await page.focus('#view [data-v="ledger"]');
+  for (const next of ["dash", "decide"]) {
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.v), next);
+  }
   assert.equal(await page.$("#plugin-settings, #kind, #log"),null);
   assert.equal(await page.$eval("#performance-monitoring", h => h.textContent), "Performance Monitoring");
   assert.ok(await page.$('::-p-aria(Performance Monitoring[role="region"])'));
@@ -47,6 +52,12 @@ try {
   await page.waitForSelector("body.decide");
   await page.goBack();
   await page.waitForSelector("body.ledger");
+  for (const view of ["ledger", "dash", "decide"]) {
+    await page.goto(base+"#"+view);
+    await page.reload();
+    await page.waitForSelector("body."+view);
+    assert.equal(await page.evaluate(() => location.hash), "#"+view);
+  }
   for (const alias of ["log","board"]) {
     await page.goto(base+"#"+alias);
     await page.waitForFunction(()=>location.hash==="#ledger");
