@@ -76,16 +76,9 @@ export function dashboardPanels(enabled: Set<string>) {
   const timers: number[] = [];
   function panel(ids: string[], path: () => string, draw: (rows: Row[],now: number) => HTMLElement[], performance = false) {
     if (!ids.some(id => enabled.has(id))) return;
-    const group = element("div"), content = element("div");
-    if (performance) {
-      const heading = element("h2", "Performance Monitoring");
-      heading.id = "performance-monitoring";
-      group.setAttribute("role", "region");
-      group.setAttribute("aria-labelledby", heading.id);
-      group.append(heading);
-    }
-    group.append(content);
-    root.append(group);
+    const content = element("div");
+    content.className = "dashboard-grid";
+    root.append(content);
     let sequence = 0;
     async function refresh() {
       const n = ++sequence;
@@ -102,8 +95,8 @@ export function dashboardPanels(enabled: Set<string>) {
   }
   panel(["host-health"],()=>"/api/host-history?hours=24",(rows,now) => {
     const start = now-DAY;
-    return [chart("ホスト監査 · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
-      chart("ホスト監査 · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")];
+    return [chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
+      chart("Performance Monitoring · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")];
   },true);
   panel(["quota-7d","quota-5h"],()=>"/api/quota-history",(rows,now) => [["quota-7d","weekly","Quota Weekly"],["quota-5h","short","アカウント残量（5時間枠）"]].filter(([id]) => enabled.has(id)).map(([,key,title]) => chart(title,rows,[metric(key,"Codex 残量","blue")],now-30*DAY,now,20*60000,"percent")));
   return () => { controller.abort(); timers.forEach(clearInterval); root.replaceChildren(); };
