@@ -352,7 +352,7 @@ export function renderDashboard({graphs, cards, loaded, data, failed, issueDate,
 export {inspectChart, G as stageAt, ledgerMetrics};
 
 export function mountDashboardNavigation(container) {
-  const buttons = [['ledger','ledger'],['dash','dashboard'],['decide','decide']].map(([view,label]) => {
+  const buttons = [['dash','dashboard'],['ledger','ledger'],['decide','decide']].map(([view,label]) => {
     const button = a('button', null, label);
     button.dataset.v = view;
     if (view === 'decide') {
