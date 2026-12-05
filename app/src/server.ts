@@ -360,6 +360,12 @@ for (let logged = false; ; ) {
   await Bun.sleep(60_000);
 }
 const enabledPlugins = new Set<string>(["ledger-flow", "issue-counts", ...(localConfig().dashboard_plugins ?? [])]);
+// Refresh observations while the service is running, including when no browser is open.
+if (configuredOrg()) {
+  const refreshIssues = () => { void issueSnapshot().catch(() => {}); };
+  refreshIssues();
+  setInterval(refreshIssues, 300000).unref();
+}
 function pluginRoute(req: Request, ids: string[], load: () => unknown) {
   if (!HOSTS.includes(new URL(req.url).hostname) || req.headers.get("sec-fetch-site") === "cross-site" ||
       !ids.some(id => enabledPlugins.has(id))) return new Response(null, {status: 403});

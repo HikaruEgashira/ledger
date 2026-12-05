@@ -1,11 +1,11 @@
-// Run after bun run build. Pass the hikaevi checkout so both normal browser entry points run.
+// Run after bun run build. Pass the remote dashboard checkout so both normal browser entry points run.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {resolve, join} from "node:path";
 import puppeteer from "puppeteer-core";
 
 const checkout = process.argv[2];
-if (!checkout) throw Error("Expected a hikaevi checkout path");
+if (!checkout) throw Error("Expected a remote dashboard checkout path");
 const now = Date.UTC(2026, 11, 5, 8), day = 86400000, hour = 3600000;
 const start = Date.UTC(2026, 11, 3, 15);
 const row = (start, width) => ({start,end:start+width,created:2,reopened:1,closed:2,net:1,completed:null,
