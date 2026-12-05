@@ -20,3 +20,4 @@ export function renderDashboard(options: {
 
 export function stageAt(card: object, at: Date): string | null;
 export function ledgerMetrics(cards: readonly object[], periods: {start:Date,end:Date,label:string}[]): {open:number,stage:Record<string,number>}[];
+export function mountDashboardNavigation(container: HTMLElement): void;

@@ -350,3 +350,18 @@ export function renderDashboard({graphs, cards, loaded, data, failed, issueDate,
 }
 
 export {inspectChart, G as stageAt, ledgerMetrics};
+
+export function mountDashboardNavigation(container) {
+  const buttons = [['ledger','ledger'],['dash','dashboard'],['decide','decide']].map(([view,label]) => {
+    const button = a('button', null, label);
+    button.dataset.v = view;
+    if (view === 'decide') {
+      const badge = a('span', 'badge');
+      badge.id = 'decidecount';
+      badge.hidden = true;
+      button.append(badge);
+    }
+    return button;
+  });
+  container.replaceChildren(...buttons);
+}
