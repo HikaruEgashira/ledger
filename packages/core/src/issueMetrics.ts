@@ -28,14 +28,15 @@ export function issueTransitions(id: string, created: number, events: IssueEvent
   return {id, created, changes};
 }
 
-function distribution(values: number[]) {
+function distribution(values: number[], box = false) {
   values.sort((a, b) => a - b);
   function quantile(p: number) {
     if (!values.length) return null;
     const i = (values.length - 1) * p, lo = values[Math.floor(i)]!, hi = values[Math.ceil(i)]!;
     return Number((lo + (hi - lo) * (i % 1)).toFixed(4));
   }
-  return {median: quantile(0.5), p90: quantile(0.9)};
+  return {median: quantile(0.5), p90: quantile(0.9),
+    ...(box && {min: quantile(0), q1: quantile(0.25), q3: quantile(0.75), max: quantile(1)})};
 }
 
 // Replay each transition once per series. Age always starts at creation, including after a reopen.
@@ -63,7 +64,7 @@ export function issueBuckets(issues: Issue[], start: number, until: number, widt
       if (event.firstHours !== undefined) hours.push(event.firstHours);
     }
     rows.push({start: at, end, ...counts, completed: missingReason ? null : completed, net: counts.created + counts.reopened - counts.closed,
-      open: open.size, ageDays: distribution(Array.from(open.values(), created => (end - created) / DAY)),
+      open: open.size, ageDays: distribution(Array.from(open.values(), created => (end - created) / DAY), true),
       first: hours.length, firstHours: distribution(hours)});
   }
   return rows;

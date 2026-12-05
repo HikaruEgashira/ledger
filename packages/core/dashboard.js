@@ -9,6 +9,7 @@ export const bundledPlugins = [
       {label: '実close', color: '--green', average: true, value: row => row.closed},
     ],
   }]},
+  {scope: 'issues', graphs: [{id: 'issue-age', title: 'Issue年齢', renderer: 'boxplot'}]},
   ...['5h', '7d'].map(window => ({scope: 'quota', graphs: [{
     id: 'quota-' + window, optional: window === '5h', window, title: window === '5h' ? 'アカウント残量（5時間枠）' : 'Quota Weekly',
   }]})),
@@ -181,37 +182,101 @@ function re(e) {
   return t.svg;
 }
 
+let activeReading;
+function installDashboardStyle() {
+  if (document.getElementById('dashboard-interaction-style')) return;
+  const style = a('style');
+  style.id = 'dashboard-interaction-style';
+  style.textContent = `
+    #dash .dashboard-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+    .dashboard-grid > .full { grid-column:1/-1 }
+    .dashboard-grid > * { min-width:0 }
+    #dash-plugins:empty { display:none }
+    @media(max-width:700px) { #dash .dashboard-grid { grid-template-columns:minmax(0,1fr) } }
+    .dashboard-periods { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin-bottom:.75rem }
+    .dashboard-periods button[aria-pressed=true] { font-weight:bold; outline:2px solid currentColor; outline-offset:-2px }
+    .dashboard-tooltip { position:absolute; inset:auto; z-index:4; pointer-events:none; box-sizing:border-box;
+      width:max-content; max-width:min(19rem,100%); padding:.35rem .55rem; border:1px solid currentColor;
+      border-radius:.35rem; color:var(--text); background:var(--panel,Canvas); font-size:.8rem; line-height:1.4 }
+  `;
+  document.head.append(style);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') activeReading?.(); });
+  document.addEventListener('pointerdown', event => {
+    if (!event.target.closest('[data-graph-id] svg')) activeReading?.();
+  });
+}
+
+function updatePeriods(select, date) {
+  installDashboardStyle();
+  let controls = select.closest('.dashboard-periods');
+  if (!controls) {
+    controls = a('div', 'dashboard-periods');
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', '集計単位');
+    const grid = document.querySelector('#dash-charts, #graphs');
+    grid.classList.add('dashboard-grid');
+    grid.before(controls);
+    for (const [value, label] of [['daily','day'], ['weekly','week'], ['hourly','hour']]) {
+      const button = a('button', null, label);
+      button.type = 'button';
+      button.value = value;
+      button.onclick = () => {
+        select.value = value;
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+      };
+      controls.append(button);
+    }
+    select.hidden = true;
+    controls.append(select, date);
+  }
+  for (const button of controls.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.value === select.value));
+}
+
 // The panel remains mounted when its SVG is redrawn, preserving keyboard focus.
-function inspectChart(panel, dates, series, unit, left, right) {
+function inspectChart(panel, dates, series, unit, left, right, positions) {
   const svg = panel.querySelector('svg');
-  const output = a('output', 'chart-reading');
+  installDashboardStyle();
+  const output = a('output', 'dashboard-tooltip');
+  panel.style.position = 'relative';
   output.hidden = true;
   panel.append(output);
   panel.tabIndex = 0;
   let selected = -1;
   function clear() {
     selected = -1;
+    if (activeReading === clear) activeReading = undefined;
     output.hidden = true;
     output.textContent = '';
   }
-  function show(index) {
+  function show(index, event) {
+    if (activeReading !== clear) activeReading?.();
+    activeReading = clear;
     selected = Math.max(0, Math.min(index, dates.length - 1));
-    output.textContent = [dates[selected], ...series.map(([name, , values]) => {
+    output.textContent = [dates[selected], ...series.map(([name, , values, , suffix = unit]) => {
       const value = values[selected];
-      return name + ' ' + (Number.isFinite(value) ? Number(value.toFixed(2)) + unit : '未計測');
+      return name + ' ' + (Number.isFinite(value) ? Number(value.toFixed(2)) + suffix : typeof value === 'string' ? value : '未計測');
     })].join(' · ');
     output.hidden = false;
+    const frame = panel.getBoundingClientRect();
+    const plot = svg.getBoundingClientRect();
+    const fraction = positions?.[selected] ?? (dates.length < 2 ? .5 : left + (right-left) * selected / (dates.length-1));
+    const x = (event?.clientX ?? plot.left + fraction * plot.width) - frame.left;
+    const y = (event?.clientY ?? plot.top + plot.height/2) - frame.top;
+    const width = output.offsetWidth, height = output.offsetHeight;
+    output.style.left = Math.max(0, Math.min(x + 10, panel.clientWidth - width)) + 'px';
+    output.style.top = Math.max(0, y > height + 8 ? y - height - 8 : y + 8) + 'px';
   }
   function indexAt(event) {
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
     const width = svg.viewBox.baseVal.width || svg.clientWidth;
+    if (positions) return positions.reduce((best, x, i) => Math.abs(x-point.x/width) < Math.abs(positions[best]-point.x/width) ? i : best, 0);
     if (dates.length === 1) return 0;
     return Math.round((point.x / width - left) / (right - left) * (dates.length - 1));
   }
-  svg.onpointermove = event => { if (event.pointerType !== 'touch') show(indexAt(event)); };
+  svg.onpointermove = event => { if (event.pointerType !== 'touch') show(indexAt(event), event); };
   svg.onpointerleave = event => { if (event.pointerType !== 'touch') clear(); };
-  svg.onclick = event => show(indexAt(event));
-  output.onclick = clear;
+  svg.onclick = event => show(indexAt(event), event);
+
   panel.onblur = clear;
   panel.onkeydown = event => {
     if (event.key === 'Escape') clear();
@@ -286,7 +351,27 @@ function drawGraphs(graphs, scope, rows, label, history = rows, hourly = false) 
   for (const graph of graphs.filter(item => item.scope === scope)) {
     const area = graph.panel;
     area.replaceChildren();
-    if (graph.renderer === 'cumulative') {
+    if (graph.renderer === 'boxplot') {
+      if (!rows.length) continue;
+      const keys = [['min','最小'],['q1','Q1'],['median','中央値'],['q3','Q3'],['max','最大']];
+      const plot = ne(rows.map(row => ({label:label(row)})), R(Math.max(1, ...rows.map(row => row.ageDays?.max ?? 0))), 180);
+      plot.svg.setAttribute('role','img');
+      plot.svg.setAttribute('aria-label','期末未完了 Issue の年齢（日）。箱は第1〜第3四分位数、ひげは最小〜最大。');
+      rows.forEach((row, i) => {
+        const age = row.ageDays;
+        if (!keys.every(([key]) => Number.isFinite(age?.[key]))) return;
+        const x = plot.cx(i), w = Math.min(18, plot.step / 2);
+        const line = (x1,y1,x2,y2) => plot.svg.append(v('line',{x1,y1,x2,y2,stroke:'currentColor'}));
+        line(x,plot.y(age.min),x,plot.y(age.max));
+        for (const value of [age.min, age.max]) line(x-w/2,plot.y(value),x+w/2,plot.y(value));
+        plot.svg.append(v('rect',{x:x-w/2,y:plot.y(age.q3),width:w,height:plot.y(age.q1)-plot.y(age.q3),fill:'var(--blue)',stroke:'currentColor'}));
+        line(x-w/2,plot.y(age.median),x+w/2,plot.y(age.median));
+      });
+      area.append(a('h2',null,graph.title + '（日）'),plot.svg);
+      const series = keys.map(([key,name]) => [name,null,rows.map(row=>row.ageDays?.[key])]);
+      series.unshift(['未完了',null,rows.map(row=>row.open),false,'件']);
+      inspectChart(area,rows.map(row=>jstStamp(row.end ?? row.start) + ' JST'),series,'日',plot.cx(0)/960,plot.cx(rows.length-1)/960);
+    } else if (graph.renderer === 'cumulative') {
       const heading = a('h2', null, graph.title);
       heading.append(oe([...[...y].reverse(), ['open', '--text']]));
       area.append(heading, re(rows));
@@ -300,6 +385,7 @@ function drawGraphs(graphs, scope, rows, label, history = rows, hourly = false) 
 
 const metricValue = value => value == null ? '—' : value.toLocaleString('ja-JP', {maximumFractionDigits: 2});
 export function renderDashboard({graphs, cards, loaded, data, failed, issueDate, issueUnit, tableArea, status, retry}) {
+  updatePeriods(issueUnit, issueDate);
   tableArea.replaceChildren();
   for (const graph of graphs.filter(item => item.scope === 'issues')) graph.panel.replaceChildren();
   const hourly = issueUnit.value === 'hourly', weekly = issueUnit.value === 'weekly';
