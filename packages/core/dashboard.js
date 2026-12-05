@@ -193,8 +193,6 @@ function installDashboardStyle() {
     .dashboard-grid > * { min-width:0 }
     #dash-plugins:empty { display:none }
     @media(max-width:700px) { #dash .dashboard-grid { grid-template-columns:minmax(0,1fr) } }
-    .dashboard-periods { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin-bottom:.75rem }
-    .dashboard-periods button[aria-pressed=true] { font-weight:bold; outline:2px solid currentColor; outline-offset:-2px }
     .dashboard-tooltip { position:absolute; inset:auto; z-index:4; pointer-events:none; box-sizing:border-box;
       width:max-content; max-width:min(19rem,100%); padding:.35rem .55rem; border:1px solid currentColor;
       border-radius:.35rem; color:var(--text); background:var(--panel,Canvas); font-size:.8rem; line-height:1.4 }
@@ -210,13 +208,13 @@ function updatePeriods(select, date) {
   installDashboardStyle();
   let controls = select.closest('.dashboard-periods');
   if (!controls) {
-    controls = a('div', 'dashboard-periods');
+    controls = a('div', 'seg dash-only dashboard-periods');
     controls.setAttribute('role', 'group');
     controls.setAttribute('aria-label', '集計単位');
     const grid = document.querySelector('#dash-charts, #graphs');
     grid.classList.add('dashboard-grid');
-    grid.before(controls);
-    for (const [value, label] of [['daily','day'], ['weekly','week'], ['hourly','hour']]) {
+    document.getElementById('view').after(controls);
+    for (const [value, label] of [['daily','day'], ['weekly','week']]) {
       const button = a('button', null, label);
       button.type = 'button';
       button.value = value;
@@ -229,7 +227,11 @@ function updatePeriods(select, date) {
     select.hidden = true;
     controls.append(select, date);
   }
-  for (const button of controls.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.value === select.value));
+  for (const button of controls.querySelectorAll('button')) {
+    const active = button.value === select.value;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
 }
 
 // The panel remains mounted when its SVG is redrawn, preserving keyboard focus.
