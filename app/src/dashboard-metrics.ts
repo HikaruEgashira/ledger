@@ -1,37 +1,9 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { Event } from "./security-escalations.ts";
 import { storeDb } from "./lib/store.ts";
 
 const DAY = 86400000;
-export function issueDays(events: Event[], now = Date.now()) {
-  const day = (time: number) => Math.floor((time + 9 * 3600000) / DAY) * DAY - 9 * 3600000;
-  const relevant = events.filter(e => ["opened", "closed", "reopened"].includes(e.event))
-    .sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
-  if (!relevant.length) return [];
-  const start = Math.max(day(now) - 29 * DAY, day(Date.parse(relevant[0].at)));
-  const days = Array.from({length: 1 + Math.floor((day(now) - start) / DAY)}, (_, i) => ({
-    time: start + i * DAY, incoming: 0, closed: 0, first: [] as number[],
-  }));
-  const opened = new Map<string, number>(), closed = new Set<string>();
-  for (const e of relevant) {
-    const at = Date.parse(e.at);
-    const row = days[(day(at) - start) / DAY];
-    if (e.event === "opened") opened.set(e.url, at);
-    if (e.event === "closed") {
-      if (row) {
-        row.closed++;
-        if (opened.has(e.url) && !closed.has(e.url)) row.first.push((at - opened.get(e.url)!) / 3600000);
-      }
-      closed.add(e.url);
-    } else if (row) row.incoming++;
-  }
-  return days.map(({time, incoming, closed, first}) => ({
-    time, incoming, closed, p90: first.sort((a,b) => a-b)[Math.ceil(first.length * .9) - 1] ?? null,
-  }));
-}
-
 type Window = {windowDurationMins?: number; usedPercent?: number};
 type Limits = {accountId?: string; rateLimits?: {primary?: Window; secondary?: Window}};
 function readLimits(): Promise<Limits | null> {

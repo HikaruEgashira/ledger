@@ -124,30 +124,6 @@ export function dashboardPanels(enabled: Set<string>) {
     return [chart("ホスト監査 · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
       chart("ホスト監査 · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")];
   },range);
-  panel(["issue-counts","issue-first-p90"],()=>"/api/issue-metrics",rows => {
-    const panels: HTMLElement[] = [];
-    const series = [metric("incoming","流入（新規・再open）","blue"),metric("closed","実close","green")];
-    for (const key of ["incoming","closed"]) {
-      rows.forEach((r,i) => {
-        const window = rows.slice(Math.max(0,i-6),i+1);
-        r[key+"Avg"] = window.length === 7 && window.every((v,j) => v.time === r.time-(6-j)*DAY && typeof v[key] === "number")
-          ? Math.round(window.reduce((sum,v) => sum+Number(v[key]),0)/7*100)/100 : null;
-      });
-      series.push(metric(key+"Avg",key === "incoming" ? "流入7日平均" : "実close7日平均",key === "incoming" ? "accent" : "yellow"));
-    }
-    if (enabled.has("issue-counts")) panels.push(chart("Issue 件数 · ローカル追跡エスカレーション",rows,series,rows[0]?.time ?? 0,(rows.at(-1)?.time ?? 0)+DAY,DAY,"count"));
-    const table = element("table"), header = table.createTHead().insertRow();
-    const columns = [["time","日付（JST）"],["incoming","流入"],["closed","実close"]];
-    if (enabled.has("issue-first-p90")) columns.push(["p90","初回close P90（時間）"]);
-    for (const [,label] of columns) header.append(element("th",label));
-    const body = table.createTBody();
-    for (const row of [...rows].reverse()) {
-      const tr = body.insertRow();
-      for (const [key] of columns) tr.insertCell().textContent = key === "time" ? stamp(row.time).split(" ")[0] : typeof row[key] === "number" ? row[key].toLocaleString("ja-JP",{maximumFractionDigits:2}) : "—";
-    }
-    panels.push(table);
-    return panels;
-  });
   panel(["quota-7d","quota-5h"],()=>"/api/quota-history",(rows,now) => [["quota-7d","weekly","Quota Weekly"],["quota-5h","short","アカウント残量（5時間枠）"]].filter(([id]) => enabled.has(id)).map(([,key,title]) => chart(title,rows,[metric(key,"Codex 残量","blue")],now-30*DAY,now,20*60000,"percent")));
   return () => { controller.abort(); timers.forEach(clearInterval); root.replaceChildren(); };
 }
