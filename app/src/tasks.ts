@@ -391,14 +391,14 @@ function groupLatest(rows: TaskRow[]): (id: string) => number {
 export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
   if (!days) return [];
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.ball === "theirs" && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
 const inScope = (rows: TaskRow[], now = Date.now()) => {
   const cp = ignoredCounterparts(), days = staleDays();
   // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
   const latest = groupLatest(rows);
-  return rows.filter((r) => !ignoreReason(r, cp, excludedScope, days, now, latest(r.id)));
+  return rows.filter((r) => r.source === "host-resource" || !ignoreReason(r, cp, excludedScope, days, now, latest(r.id)));
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
