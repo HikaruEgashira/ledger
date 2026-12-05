@@ -28,6 +28,7 @@ try {
   assert.equal(await page.$("#plugin-settings, #kind, #log"),null);
   assert.equal(await page.$eval("#performance-monitoring", h => h.textContent), "Performance Monitoring");
   assert.ok(await page.$('::-p-aria(Performance Monitoring[role="region"])'));
+  await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-plugins")?.textContent?.includes("Issue 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
   for (const title of ["cumulative flow","ディスク空き率","メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
   const plot = await page.$(".metric svg");
