@@ -1,4 +1,8 @@
 import { describe, expect, it, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CONFIG_PAUSE_MS, pausedUntil, queuePath, readQueue, recordExit } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
@@ -312,6 +316,20 @@ describe("usage limit", () => {
     expect(s.start).toEqual([]);
     expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0, next_at: new Date(5000).toISOString() });
     expect(plan(s.queue, [T(1)], 5000, dead).start.length).toBe(1);
+  });
+  it("pauses on a misconfigured runner (exit 78) without spending the job's attempt", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-78-"));
+    const r = plan({}, [T(1)], 0, dead);
+    const job = r.queue[T(1).url];
+    job.pid = 9;
+    mkdirSync(join(root, "logs"), { recursive: true });
+    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    const before = Date.now();
+    recordExit(root, T(1).url, 9, 78);
+    const until = pausedUntil(root);
+    expect(until).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
+    const s = plan(readQueue(root), [T(1)], before + 1, dead);
+    expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0 });
   });
   it("starts nothing while paused", () => {
     expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);
