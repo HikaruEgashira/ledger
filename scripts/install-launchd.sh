@@ -5,7 +5,7 @@
 set -eu
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 dest="$HOME/Library/LaunchAgents"
-mkdir -p "$dest" "$repo_root/logs"
+mkdir -p "$dest" "$repo_root/logs/review-poller"
 need() { p=$(command -v "$1" 2>/dev/null) || { echo "install-launchd: $1 not found on PATH" >&2; exit 1; }; echo "$p"; }
 bun=${LEDGER_BUN:-$(need bun)}
 claude=${LEDGER_CLAUDE:-$(need claude)}

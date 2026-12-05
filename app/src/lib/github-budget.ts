@@ -28,23 +28,26 @@ export function budget(l: Limits, reserve = DEFAULT_RESERVE, perWorker = PER_WOR
   return starts > 0 ? { starts } : { starts: 0, reason, until };
 }
 
-let cached: { at: number; limits: Limits | null } | null = null;
+let cached: { gh: string; at: number; limits: Limits | null } | null = null;
 
-export function fetchLimits(now = Date.now()): Limits | null {
-  if (cached && now - cached.at < TTL_MS) return cached.limits;
-  const gh = localConfig().gh_path ?? "gh";
-  const r = exec([gh, "api", "rate_limit", "--jq", "{core: .resources.core, graphql: .resources.graphql}"], { timeoutMs: 20_000 });
+export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path ?? "gh"): Limits | null {
+  if (cached?.gh === gh && now - cached.at < TTL_MS) return cached.limits;
   let limits: Limits | null = null;
   try {
-    if (r.code === 0) limits = JSON.parse(r.stdout);
+    const r = exec([gh, "api", "rate_limit", "--jq", "{core: .resources.core, graphql: .resources.graphql}"], { timeoutMs: 20_000 });
+    if (r.code === 0) {
+      const data = JSON.parse(r.stdout);
+      if ([data?.core, data?.graphql].every((b) => Number.isFinite(b?.remaining) && Number.isFinite(b?.limit) && Number.isFinite(b?.reset)))
+        limits = { core: data.core, graphql: data.graphql };
+    }
   } catch {}
-  cached = { at: now, limits };
+  cached = { gh, at: now, limits };
   return limits;
 }
 
 /** Unknown limits (gh failed) do not block: the workers' own gh calls would fail the same way and back off. */
 export function githubBudget(running: number, now = Date.now(), cfg: Record<string, any> = localConfig()): Budget {
-  const l = fetchLimits(now);
+  const l = fetchLimits(now, cfg.gh_path ?? "gh");
   if (!l) return { starts: Infinity };
   const reserve = Number.isInteger(cfg.github_reserve) && cfg.github_reserve >= 0 ? cfg.github_reserve : DEFAULT_RESERVE;
   return budget(l, reserve, PER_WORKER, running);
