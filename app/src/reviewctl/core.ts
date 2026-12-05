@@ -253,7 +253,8 @@ export const reviewAgents = (cfg: Record<string, any> = localConfig()): string[]
   Array.isArray(cfg.review_agents) ? cfg.review_agents.map(String) : DEFAULT_REVIEW_AGENTS;
 
 
-export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
+/** `fallbackSince` (the PR's updatedAt) dates a check GitHub gives no time for, so an advisory one that never starts still times out. */
+export function normalizeChecks(items: Obj[] | null | undefined, fallbackSince = ""): Check[] {
   const latest = new Map<string, [string, number, Obj]>();
   (items ?? []).forEach((item, index) => {
     const name = String(item.name || item.context || "unknown");
@@ -281,7 +282,7 @@ export function normalizeChecks(items: Obj[] | null | undefined): Check[] {
         state = "pending";
       else state = "failure";
     }
-    const since = String(item.completedAt || item.startedAt || item.createdAt || "");
+    const since = String(item.completedAt || item.startedAt || item.createdAt || fallbackSince || "");
     checks.push(since ? { name, state, since } : { name, state });
   }
   return checks.sort((a, b) => compareStrings(a.name, b.name));
@@ -360,7 +361,7 @@ export function ghView(url: string, timeoutSec = 60): Obj {
     // gh exits 0 with truncated output under GitHub load; transient, so one bad PR never aborts a sync.
     throw new GhTimeout("gh pr view returned truncated JSON");
   }
-  payload.checks = normalizeChecks(payload.statusCheckRollup ?? []);
+  payload.checks = normalizeChecks(payload.statusCheckRollup ?? [], payload.updatedAt ?? "");
   delete payload.statusCheckRollup;
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
   delete payload.reviews;
