@@ -92,7 +92,13 @@ export function dashboardPanels(enabled: Set<string>) {
   function panel(ids: string[], path: () => string, draw: (rows: Row[],now: number) => HTMLElement[], hours?: HTMLSelectElement) {
     if (!ids.some(id => enabled.has(id))) return;
     const group = element("div"), content = element("div");
-    if (hours) group.append(hours);
+    if (hours) {
+      const heading = element("h2", "Performance Monitoring");
+      heading.id = "performance-monitoring";
+      group.setAttribute("role", "region");
+      group.setAttribute("aria-labelledby", heading.id);
+      group.append(heading, hours);
+    }
     group.append(content);
     root.append(group);
     let sequence = 0;
