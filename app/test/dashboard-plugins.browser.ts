@@ -44,18 +44,17 @@ try {
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.v), next);
   }
   assert.equal(await page.$("#plugin-settings, #kind, #log"),null);
-  assert.equal(await page.$eval("#performance-monitoring", h => h.textContent), "Performance Monitoring");
-  assert.ok(await page.$('::-p-aria(Performance Monitoring[role="region"])'));
+  assert.equal(await page.$("#performance-monitoring"), null);
   await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Issue 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
-  for (const title of ["cumulative flow","ディスク空き率","メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
+  for (const title of ["cumulative flow","Performance Monitoring · ディスク空き率","Performance Monitoring · メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
   const plot = await page.$(".metric");
   await plot!.evaluate(node => (node as HTMLElement).focus());
   await page.keyboard.press("Home");
   const first = await page.$eval(".metric output",n=>n.textContent);
   await page.keyboard.press("End");
   assert.notEqual(await page.$eval(".metric output",n=>n.textContent),first);
-  assert.equal(await page.$('[aria-labelledby="performance-monitoring"] path'),null);
+  assert.equal(await page.$('#dash-plugins > :first-child path'),null);
   if (!process.env.LEDGER_URL) {
     const firstChart = await page.$(".metric");
     const before = await firstChart!.$$eval("circle",els=>els.length);
@@ -69,8 +68,8 @@ try {
       await page.setViewport({width,height:800});
       const bounds = await page.evaluate(()=>{
         const rect = (s:string)=>document.querySelector(s)!.getBoundingClientRect();
-        const issue=rect('[data-graph-id="issue-counts"]'), perf=rect('[aria-labelledby="performance-monitoring"]'), table=rect("#issue-table"), plugins=rect("#dash-plugins");
-        return {below:issue.bottom<=perf.top,wide:Math.abs(plugins.width-perf.width)<1,tableLast:plugins.bottom<=table.top};
+        const issue=rect('[data-graph-id="issue-counts"]'), perf=rect(".metric"), table=rect("#issue-table"), plugins=rect("#dash-plugins");
+        return {below:issue.bottom<=perf.top,wide:Math.abs(issue.width-perf.width)<1,tableLast:plugins.bottom<=table.top};
       });
       assert.deepEqual(bounds,{below:true,wide:true,tableLast:true});
     }
