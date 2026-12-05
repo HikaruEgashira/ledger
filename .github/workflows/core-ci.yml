@@ -2,9 +2,6 @@ name: core CI
 on:
   pull_request:
     paths: ["packages/core/**", ".github/workflows/core-*.yml"]
-  push:
-    branches: [main]
-    paths: ["packages/core/**"]
 permissions:
   contents: read
 jobs:

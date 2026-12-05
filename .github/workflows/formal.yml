@@ -2,9 +2,6 @@ name: formal
 on:
   pull_request:
     paths: [formal/**, packages/core/src/**, .github/workflows/formal.yml]
-  push:
-    branches: [main]
-    paths: [formal/**, packages/core/src/**, .github/workflows/formal.yml]
 permissions: {contents: read}
 jobs:
   prove:
