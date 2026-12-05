@@ -370,6 +370,11 @@ export function pausedUntil(root: string): number {
 // 126/127: the runner itself could not be executed (config or PATH broken), so no session ran.
 export const launchFailed = (code: number | null) => code === 126 || code === 127;
 
+// EX_CONFIG (sysexits 78): the runner itself is misconfigured (e.g. a missing login token), so every job dies the same way.
+// Like a 429 it says nothing about the PR: pause the queue instead of spending each job's attempts.
+export const CONFIG_PAUSE_MS = 15 * 60_000;
+export const configFailed = (code: number | null) => code === 78;
+
 function readFrom(path: string, offset: number): string {
   try {
     const buf = readFileSync(path);
@@ -379,14 +384,14 @@ function readFrom(path: string, offset: number): string {
   }
 }
 
-function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
+export function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
   const q = readQueue(root);
   const job = q[url];
   if (!job || job.pid !== pid) return;
   job.exit_code = code;
   if (code !== 0) {
     // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
-    const until = rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
+    const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
       if (until > pausedUntil(root)) {
