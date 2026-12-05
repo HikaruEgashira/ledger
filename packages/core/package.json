@@ -1,6 +1,6 @@
 {
   "name": "@hikae/ledger-core",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Pure core shared by the local ledger agent and a host: model tier policy, issue stage machine, port interfaces.",
   "type": "module",
   "license": "MIT",
@@ -37,6 +37,14 @@
     "./review-request": {
       "types": "./dist/review-request.d.ts",
       "default": "./dist/review-request.js"
+    },
+    "./issueMetrics": {
+      "types": "./dist/issueMetrics.d.ts",
+      "default": "./dist/issueMetrics.js"
+    },
+    "./issueObservation": {
+      "types": "./dist/issueObservation.d.ts",
+      "default": "./dist/issueObservation.js"
     }
   },
   "files": [
