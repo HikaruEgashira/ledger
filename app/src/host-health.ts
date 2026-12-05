@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withLedgerLock } from "./lib/util.ts";
@@ -16,10 +16,28 @@ export function hostSample(line: string, now = Date.now()) {
   return { time, freshness, pressure, disk };
 }
 
-export function readHost() {
+function auditTail() {
   const path = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "resource-audit/history.jsonl");
-  try { return hostSample(readFileSync(path, "utf8").trimEnd().split("\n").at(-1) ?? ""); }
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, 1024 * 1024);
+    const buffer = Buffer.alloc(length);
+    const count = readSync(fd, buffer, 0, length, size - length);
+    return buffer.toString("utf8", 0, count).trimEnd().split("\n").slice(size > length ? 1 : 0);
+  } finally { closeSync(fd); }
+}
+export function readHost() {
+  try { return hostSample(auditTail().at(-1) ?? ""); }
   catch { return hostSample(""); }
+}
+export function hostHistory(hours: number, now = Date.now()) {
+  const start = now - Math.min(168, Math.max(1, hours)) * 3600000;
+  try {
+    return auditTail().slice(-2048).map(line => hostSample(line, now))
+      .filter(row => row.time !== null && row.time >= start && row.time <= now)
+      .map(({time, disk, pressure}) => ({time, disk, pressure})).sort((a,b) => a.time! - b.time!);
+  } catch { return []; }
 }
 
 export function hostTickets(rows: TaskRow[], sample: ReturnType<typeof hostSample>, now: string) {

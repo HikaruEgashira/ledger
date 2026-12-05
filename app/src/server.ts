@@ -1,4 +1,5 @@
-import { readHost, syncHost } from "./host-health.ts";
+import { issueDays, quotaHistory } from "./dashboard-metrics.ts";
+import { hostHistory, readHost, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -261,7 +262,21 @@ function rows(): Response {
   // A task tied to a PR card (Slack thread asking for a review) folds into that card.
   const taskRows = readTasks();
   const tasks: Card[] = foldTaskCards([...review, ...authored], taskCards(taskRows), taskRows).map(({ id, ...c }) => ({ ...c, queue: tag(id) }));
-  return json([...review, ...authored, ...tasks]);
+  const cards = [...review, ...authored, ...tasks];
+  const known = new Set(cards.map(c => c.url));
+  for (const issue of foldSecurity(readSecurity())) {
+    if (known.has(issue.url)) continue;
+    const ref = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(issue.url);
+    if (!ref) continue;
+    cards.push({
+      kind: "issue", url: issue.url, repository: ref[1], pr_number: Number(ref[2]),
+      title: issue.title, status: issue.status, added_at: issue.opened_at,
+      updated_at: issue.closed_at ?? issue.opened_at, completed_at: issue.closed_at ?? null,
+      author: null, priority: null, action: null, last_error: null, approved_at: null,
+      changes_requested_at: null, merged_at: null, queue: tag(issue.url),
+    });
+  }
+  return json(cards);
 }
 
 // Mutations accept only same-origin JSON posts from this dashboard.
@@ -343,11 +358,27 @@ for (let logged = false; ; ) {
   logged = true;
   await Bun.sleep(60_000);
 }
+const enabledPlugins = new Set<string>(localConfig().dashboard_plugins ?? ["ledger-flow"]);
+function pluginRoute(req: Request, ids: string[], load: () => unknown) {
+  if (!HOSTS.includes(new URL(req.url).hostname) || req.headers.get("sec-fetch-site") === "cross-site" ||
+      !ids.some(id => enabledPlugins.has(id))) return new Response(null, {status: 403});
+  return Promise.resolve(load()).then(json).catch(fail);
+}
 Bun.serve({
   hostname: args.host,
   port: Number(args.port),
   idleTimeout: 0,
   routes: {
+    "/api/dashboard-plugins": () => json([...enabledPlugins]),
+    "/api/issue-metrics": req => pluginRoute(req, ["issue-counts", "issue-first-p90"], () => issueDays(readSecurity())),
+    "/api/quota-history": req => pluginRoute(req, ["quota-7d", "quota-5h"], async () => (await quotaHistory()).map(row => {
+      const { time, weekly, short } = row as {time: number; weekly: number|null; short: number|null};
+      return { time, weekly: enabledPlugins.has("quota-7d") ? weekly : null, short: enabledPlugins.has("quota-5h") ? short : null };
+    })),
+    "/api/host-history": req => pluginRoute(req, ["host-health"], () => {
+      const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
+      return process.platform === "darwin" && [1,6,24,168].includes(hours) ? hostHistory(hours) : [];
+    }),
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
     "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/thread": (req) => json(readThread(db, new URL(req.url).searchParams.get("url") ?? "")),

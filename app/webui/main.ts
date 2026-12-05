@@ -1,4 +1,4 @@
-import { registerDashboardPlugins, mountHostAudit } from "./plugins.ts";
+import { dashboardPanels } from "./plugins.ts";
 import {
   aggregate,
   niceMax,
@@ -9,7 +9,7 @@ import {
   type Unit,
 } from "./dashboard.ts";
 import { plan, reports } from "./timeline.ts";
-import { countErrors, filterLogs, groupLogs, inRange, linkKey, linkLabel, normalizeEntry, setSources, type LevelFilter, type LogEntry, type Range } from "./logfilter.ts";
+import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
 
 const COLUMNS = [
   ["queued", "--gray"],
@@ -35,19 +35,15 @@ const COLUMNS = [
   ["mine_ready_to_merge", "--green"],
 ];
 const collapsed = new Set(["completed", "closed", "delivery_abandoned"]);
-const kinds = new Set<string>(JSON.parse(localStorage.getItem("kinds") ?? '["review","authored"]'));
-const state: { view: string; unit: Unit; author: string; level: LevelFilter; source: string; q: string; group: string; range: Range; link: string } = {
-  view: ["#dash", "#log", "#decide"].includes(location.hash) ? location.hash.slice(1) : "board",
-  unit: "day",
-  author: "",
-  level: "error",
-  group: "on",
-  range: "h",
-  source: "",
-  q: "",
-  link: "",
-};
+function route() {
+  const hash = location.hash.slice(1);
+  const view = !hash || hash === "dash" ? "dash" : hash === "decide" ? "decide" : "ledger";
+  if (hash !== view && !hash.startsWith("host-health-")) history.replaceState(null, "", "#" + view);
+  return view;
+}
+const state = { view: route(), unit: "day" as Unit, q: "" };
 let last: Card[] = [];
+let rowsLoaded = false;
 let logs: LogEntry[] = [];
 const el = (tag: string, cls?: string | null, text?: string | number | null): HTMLElement => {
   const n = document.createElement(tag);
@@ -99,17 +95,11 @@ function queueTag(r: Card): HTMLElement | null {
   if (q.attempts > 0 && q.next_at) return el("span", "tag warn", `retry ${q.attempts}/3 @ ${fmtJst(q.next_at).slice(11, 16)}`);
   return el("span", "tag", "waiting");
 }
-function showLogsFor(link: string) {
-  Object.assign(state, { view: "log", link, level: "all", range: "m", source: "", q: "" });
-  (document.getElementById("source") as HTMLSelectElement).value = "";
-  (document.getElementById("q") as HTMLInputElement).value = "";
-  history.replaceState(null, "", "#log");
-  render();
-}// Right sidebar: progress steps and timestamped reports for the selected card; the title opens the ticket.
-let side: string | null = null;
+const ticketLink = () => location.hash.startsWith("#host-health-") ? "/" + location.hash : null;
+let side: string | null = ticketLink();
 function openSide(url: string | null) {
   side = url;
-  if (url) void loadSummary(url), void loadTodos(url), void loadThread(url);
+  if (url) void refreshLogs(), void loadSummary(url), void loadTodos(url), void loadThread(url);
   render();
 }
 // Agentic summary written by the worker itself right after its session ended (session_summary).
@@ -184,8 +174,6 @@ function renderSide() {
     li.append(el("time", null, fmtJst(x.ts).slice(5, 16)), el("span", null, x.text));
     feed.append(li);
   }
-  const more = el("button", "side-more", "ログで開く");
-  more.onclick = () => showLogsFor(r.url);
   const sum = summaries.get(r.url);
   const summary = sum ? [el("h3", null, `サマリ · ${fmtJst(sum.at).slice(5, 16)}`), el("div", "side-summary", sum.text)] : [];
   const td = todos.get(r.url) ?? [];
@@ -200,7 +188,7 @@ function renderSide() {
     thList.append(li);
   }
   const thread = th ? [el("h3", null, `スレッド · 取得 ${fmtJst(th.fetched_at).slice(5, 16)}`), thList] : threads.has(r.url) && r.pr_number == null ? [el("h3", null, "スレッド"), el("div", "side-sub", "未取得")] : [];
-  root.replaceChildren(head, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"), more);
+  root.replaceChildren(head, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
@@ -394,16 +382,9 @@ function renderDash(rows: Card[]) {
     table.append(tr);
   }
   p3.append(table);
-  document.getElementById("dash-charts")!.replaceChildren(p1, p3);
+  document.getElementById("dash-charts")!.replaceChildren(...(enabled.has("ledger-flow") ? [p1, p3] : [p3]));
 }
 
-function syncAuthors(rows: Card[]) {
-  const sel = document.getElementById("author") as HTMLSelectElement;
-  const names = [...new Set(rows.map((r) => r.author).filter((a): a is string => !!a))].sort();
-  if (sel.options.length - 1 === names.length) return;
-  sel.replaceChildren(new Option("author", ""), ...names.map((n) => new Option(n, n)));
-  sel.value = state.author;
-}
 const JST = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Tokyo",
   year: "numeric",
@@ -414,51 +395,6 @@ const JST = new Intl.DateTimeFormat("sv-SE", {
   second: "2-digit",
 });
 const fmtJst = (ts: string | null) => (ts && !Number.isNaN(Date.parse(ts)) ? JST.format(new Date(ts)) : ts ?? "");
-function renderLog() {
-  const filtered = filterLogs(logs, state);
-  const rows = state.group === "on" ? groupLogs(filtered) : filtered.map((e) => ({ ...e, count: 1 }));
-  const table = el("table");
-  const hr = el("tr");
-  for (const k of ["level", "source", "count", "latest (JST)", "links", "message"]) hr.append(el("th", null, k));
-  table.append(hr);
-  for (const e of rows.slice(0, 500)) {
-    const tr = el("tr", e.level);
-    tr.append(el("td", "nowrap lv", e.level), el("td", "nowrap", e.source), el("td", "nowrap", e.count), el("td", "nowrap", fmtJst(e.ts)));
-    const pr = el("td", "nowrap");
-    for (const u of e.links.slice(0, 5)) {
-      const a = el("a", null, linkLabel(u)) as HTMLAnchorElement;
-      a.href = u;
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.style.color = "var(--blue)";
-      a.style.display = "block";
-      pr.append(a);
-    }
-    if (e.links.length > 5) pr.append(el("div", null, `+${e.links.length - 5}`));
-    tr.append(pr, el("td", "msg", e.msg.length > 1200 ? e.msg.slice(0, 1200) + "…" : e.msg));
-    table.append(tr);
-  }
-  const note = el("div", null, `${rows.length} rows (${filtered.length} / ${logs.length} entries)`);
-  note.style.color = "var(--faint)";
-  note.style.marginBottom = "8px";
-  if (state.link) {
-    const chip = el("button", null, `${linkLabel(state.link)} ×`);
-    chip.style.marginLeft = "8px";
-    chip.onclick = () => {
-      state.link = "";
-      render();
-    };
-    note.append(chip);
-  }
-  document.getElementById("log")!.replaceChildren(note, table);
-}
-function syncSources() {
-  const sel = document.getElementById("source") as HTMLSelectElement;
-  const names = [...new Set(logs.map((e) => e.source))].sort();
-  if (sel.options.length - 1 === names.length) return;
-  sel.replaceChildren(new Option("source", ""), ...names.map((n) => new Option(n, n)));
-  sel.value = state.source;
-}
 interface Pending {
   url: string;
   repository: string;
@@ -567,73 +503,58 @@ async function refreshDecisions() {
   }
   render();
 }
-const updatePlugins = registerDashboardPlugins([
-  { id: "host-health", label: "ホスト監査", mount: mountHostAudit },
-]);
+let enabled = new Set<string>();
+let stopPanels: (() => void) | undefined;
+void fetch("/api/dashboard-plugins").then(r => r.json()).then(ids => {
+  enabled = new Set(ids);
+  render();
+}).catch(() => {});
 function render() {
-  updatePlugins(state.view === "dash");
+  if (state.view === "dash" && enabled.size) stopPanels ??= dashboardPanels(enabled);
+  if (state.view !== "dash") { stopPanels?.(); stopPanels = undefined; }
   document.body.classList.toggle("dash", state.view === "dash");
-  document.body.classList.toggle("log", state.view === "log");
+  document.body.classList.toggle("ledger", state.view === "ledger");
   document.body.classList.toggle("decide", state.view === "decide");
   const open = pending.filter((p) => !p.held).length;
   const dbadge = document.getElementById("decidecount")!;
   dbadge.hidden = open === 0;
   dbadge.textContent = String(open);
-  const n = countErrors(logs.filter((e) => inRange(e, state.range)));
-  const badge = document.getElementById("errcount")!;
-  badge.hidden = n === 0;
-  badge.textContent = String(n);
-  for (const id of ["view", "unit", "level", "group", "range"] as const)
+  for (const id of ["view", "unit"] as const)
     for (const b of document.getElementById(id)!.children as HTMLCollectionOf<HTMLElement>)
       b.classList.toggle("on", b.dataset.v === state[id]);
-  for (const b of document.querySelectorAll<HTMLInputElement>("#kind input")) b.checked = kinds.has(b.value);
-  const rows = last.filter((r) => kinds.has(r.kind ?? "review") && (!state.author || r.author === state.author));
-  if (state.view === "dash") renderDash(rows);
-  else if (state.view === "log") renderLog();
+  if (state.view === "dash" && rowsLoaded) renderDash(last);
+  else if (state.view === "dash") document.getElementById("dash-charts")!.textContent = "台帳を読み込み中";
   else if (state.view === "decide") renderDecide();
-  else renderBoard(rows);
+  else renderBoard(last.filter(row => [row.repository + "#" + row.pr_number, row.title, row.url, "#" + row.pr_number, row.author, row.status, row.action].join(" ").toLowerCase().includes(state.q.trim().toLowerCase())));
   renderSide();
 }
-for (const id of ["view", "unit", "level", "group", "range"] as const)
+for (const id of ["view", "unit"] as const)
   document.getElementById(id)!.onclick = (e) => {
     const v = (e.target as HTMLElement).closest<HTMLElement>("[data-v]")?.dataset.v;
     if (!v) return;
     if (id === "unit") state.unit = v as Unit;
-    else if (id === "level") state.level = v as LevelFilter;
-    else if (id === "group") state.group = v;
-    else if (id === "range") state.range = v as Range;
-    else {
-      state.view = v;
-      state.link = "";
+    else if (state.view !== v) {
+      location.hash = v;
+      return;
     }
-    if (id === "view") history.replaceState(null, "", state.view === "board" ? "#" : `#${state.view}`);
     render();
   };
-document.getElementById("source")!.onchange = (e) => {
-  state.source = (e.target as HTMLSelectElement).value;
-  render();
-};
 document.getElementById("q")!.oninput = (e) => {
   state.q = (e.target as HTMLInputElement).value;
   render();
 };
-document.getElementById("kind")!.onchange = (e) => {
-  const b = e.target as HTMLInputElement;
-  if (b.checked) kinds.add(b.value);
-  else kinds.delete(b.value);
-  localStorage.setItem("kinds", JSON.stringify([...kinds]));
+window.addEventListener("hashchange", () => {
+  state.view = route();
+  side = ticketLink();
   render();
-};
-document.getElementById("author")!.onchange = (e) => {
-  state.author = (e.target as HTMLSelectElement).value;
-  render();
-};
+});
 async function refresh() {
   try {
     const res = await fetch("/api/rows", { cache: "no-store" });
     if (res.ok) {
       last = await res.json();
-      syncAuthors(last);
+      rowsLoaded = true;
+
       render();
     }
   } catch {}
@@ -643,7 +564,7 @@ async function refreshLogs() {
     const res = await fetch("/api/logs", { cache: "no-store" });
     if (res.ok) {
       logs = ((await res.json()) as Parameters<typeof normalizeEntry>[0][]).map(normalizeEntry);
-      syncSources();
+
       render();
     }
   } catch {}
@@ -672,10 +593,10 @@ events.addEventListener("worker", (e) => {
 events.onmessage = () => {
   if (side) void loadSummary(side);
   void refresh();
-  void refreshLogs();
+
   void refreshDecisions();
 };
-setInterval(refreshLogs, 30_000);
+void refresh();
 // Answers and dispatches live outside the ledgers the event stream watches, so poll as well as listen.
 void refreshDecisions();
 setInterval(refreshDecisions, 30_000);

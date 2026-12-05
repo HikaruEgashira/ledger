@@ -71,9 +71,8 @@ stateDiagram-v2
 |---|---|
 | ![dashboard](docs/images/dash.png) | ![decide](docs/images/decide.png) |
 
-- **board**: 台帳の各項目を状態ごとに並べます。
-- **dashboard**: 受け取り・合意・リリース・完了の累積フローです。
-- **log**: 各プロセスのログを時間範囲・レベル・項目で絞り込みます。
+- **ledger** は全カードを状態別に表示する。リポジトリ、タイトル、番号で検索できる。
+- **dashboard** は初期画面である。台帳の累積フローと、このホストで有効にした拡張を表示する。
 - **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。
 
 スクリーンショットはデモデータです（`bun app/src/demo.ts`）。
@@ -103,4 +102,4 @@ cd app && bun run start
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [agent runner の設定](docs/agent-runner.md)
 
-Dashboard の「表示設定」で「ホスト監査」を選ぶと、観測時刻・メモリ圧力・ディスク空きが表示される。初期状態はオフで、選択はブラウザごとに保存される。監査の収集と障害チケットの更新は表示設定にかかわらず継続する。
+拡張はホストごとに `config/config.toml` のトップレベルの `dashboard_plugins` で選ぶ。設定例は `config/config.example.toml` にある。既定は累積フローのみである。Issue 件数と初回 close 時間の P90 はローカルのエスカレーション履歴を集計する。Quota はこのホストの Codex アカウントが報告した枠の残量であり、ダッシュボード参照中に最大15分ごとに記録する。ホスト監査のグラフでは期間を選び、ポインターまたは左右キーで観測時刻と値を確認できる。
