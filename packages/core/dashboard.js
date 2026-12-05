@@ -349,4 +349,4 @@ export function renderDashboard({graphs, cards, loaded, data, failed, issueDate,
   tableArea.append(table);
 }
 
-export {inspectChart};
+export {inspectChart, G as stageAt, ledgerMetrics};

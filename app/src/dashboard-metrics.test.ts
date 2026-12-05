@@ -1,15 +1,12 @@
 import {expect, test} from "bun:test";
-import {issueDays} from "./dashboard-metrics.ts";
-import type {Event} from "./security-escalations.ts";
-
-test("Issue metrics count reopens and preserve the first closure latency across reporting windows", () => {
-  const opened: Event = {event:"opened",url:"issue",at:"2026-10-01T00:00:00Z",title:"",trusted:true,severity:"other"};
-  const closed: Event = {event:"closed",url:"issue",at:"2026-11-20T00:00:00Z",by:"actor",by_type:"User",reason:"completed"};
-  const again: Event = {event:"reopened",by:"actor",url:"issue",at:"2026-11-20T01:00:00Z"};
-  const now = Date.parse("2026-11-21T02:00:00Z");
-  const days = issueDays([again,closed,opened,{...closed,at:"2026-11-21T00:00:00Z"}],now);
-  expect(days).toHaveLength(30);
-  expect(days.at(-2)).toMatchObject({incoming:1,closed:1,p90:50*24});
-  expect(days.at(-1)).toMatchObject({incoming:0,closed:1,p90:null});
-  expect(issueDays([],now)).toEqual([]);
+import {DAY, HOUR, issueBuckets, issueTransitions} from "@hikae/ledger-core/issueMetrics";
+test("a reopened Issue retains its original first-close duration", () => {
+  const issue = issueTransitions("issue", 0, [
+    {id:"closed",at:50*DAY,state:"CLOSED"},
+    {id:"again",at:50*DAY+HOUR,state:"OPEN"},
+    {id:"final",at:51*DAY,state:"CLOSED"},
+  ]);
+  const days = issueBuckets([issue],50*DAY,52*DAY,DAY);
+  expect(days[0]).toMatchObject({reopened:1,closed:1,firstHours:{p90:50*24}});
+  expect(days[1]).toMatchObject({reopened:0,closed:1,firstHours:{p90:null}});
 });

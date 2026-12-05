@@ -672,9 +672,6 @@
       <div class="seg" id="view">
         <button data-v="ledger">ledger</button><button data-v="dash">dashboard</button><button data-v="decide">decide<span class="badge" id="decidecount" hidden></span></button>
       </div>
-      <div class="seg dash-only" id="unit">
-        <button data-v="day">day</button><button data-v="week">week</button>
-      </div>
       <input type="search" id="q" aria-label="台帳を検索" placeholder="リポジトリ・タイトル・番号で検索" />
       <button id="sync" title="next own-PR sync (click to sync now)"></button>
     </nav>
@@ -684,6 +681,13 @@
       <section id="dash">
 
         <div id="dash-charts"></div>
+        <div class="panel">
+          <button id="issue-retry" hidden>再読み込み</button>
+          <p id="issue-status" role="status"></p>
+          <select id="issue-unit" aria-label="集計単位"><option value="daily">日別</option><option value="hourly">時間別</option><option value="weekly">週別</option></select>
+          <select id="issue-date" aria-label="時間別に表示する日付（JST）" hidden></select>
+          <div id="issue-table"></div>
+        </div>
         <div id="dash-plugins"></div>
       </section>
 
