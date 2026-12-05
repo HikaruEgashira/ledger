@@ -1,8 +1,8 @@
 import { describe, expect, it, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, pausedUntil, queuePath, readQueue, recordExit } from "./queue.ts";
+import { CONFIG_PAUSE_MS, exitPath, pausedUntil, queuePath, readQueue, recordExit, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { normalizeChecks } from "./reviewctl/core.ts";
 
@@ -10,6 +10,40 @@ const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://g
 const dead = () => false;
 const none = () => false;
 const alive = () => true;
+
+describe("cold-start queue ticks", () => {
+  it("reconciles a stale job and stays idle without probing GitHub or opening worker logs", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-idle-"));
+    mkdirSync(join(root, "config"));
+    const gh = join(root, "gh");
+    writeFileSync(gh, '#!/bin/sh\necho called > "$0.called"\n', { mode: 0o755 });
+    writeFileSync(join(root, "config/config.toml"), `gh_path = ${JSON.stringify(gh)}`);
+    mkdirSync(join(root, "logs"));
+    writeFileSync(queuePath(root), JSON.stringify(plan({}, [T(1)], 0, dead).queue));
+    for (let i = 0; i < 6; i++) expect(tick(root, [], i * 15_000)).toEqual([]);
+    expect(readQueue(root)).toEqual({});
+    expect(existsSync(gh + ".called")).toBe(false);
+    expect(existsSync(join(root, "logs/review-poller"))).toBe(false);
+  });
+
+  it("runs the first worker with gh missing and reconciles its failed exit into backoff", async () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-dispatch-"));
+    mkdirSync(join(root, "config"));
+    writeFileSync(join(root, "config/config.toml"), [
+      `gh_path = ${JSON.stringify(join(root, "missing-gh"))}`,
+      'worker_command = ["/bin/sh", "-c", "echo local-worker; exit 1", "review"]',
+    ].join("\n"));
+    const url = T(1).url;
+    const rows = [{ url, status: "queued", intake: { scope: "s", head_sha: "h" } }];
+    expect(tick(root, rows, 0).map((j) => j.url)).toEqual([url]);
+    const deadline = Date.now() + 3000;
+    while (readQueue(root)[url]?.exit_code == null && Date.now() < deadline) await Bun.sleep(10);
+    expect(readFileSync(join(root, "logs/review-poller/worker.log"), "utf8")).toBe("local-worker\n");
+    expect(readFileSync(exitPath(root, url), "utf8")).toBe("1\n");
+    expect(tick(root, rows, 1)).toEqual([]);
+    expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
+  });
+});
 
 describe("queue plan", () => {
   it("caps concurrency and starts the rest later", () => {

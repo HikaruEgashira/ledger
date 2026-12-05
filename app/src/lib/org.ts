@@ -11,10 +11,15 @@ export function localConfig(path = CONFIG_TOML): Record<string, any> {
 let cached: string | undefined;
 
 // GitHub org this agent is restricted to: $REVIEW_ORG, else org in config.toml.
+export function configuredOrg(): string | undefined {
+  const value = process.env.REVIEW_ORG || localConfig().org;
+  return typeof value === "string" && /^[A-Za-z0-9-]+$/.test(value) ? value : undefined;
+}
+
 export function org(): string {
   if (cached) return cached;
-  const value = process.env.REVIEW_ORG || localConfig().org;
-  if (typeof value !== "string" || !/^[A-Za-z0-9-]+$/.test(value))
+  const value = configuredOrg();
+  if (!value)
     throw new Error(`GitHub org is not configured: set REVIEW_ORG or org in ${CONFIG_TOML}`);
   return (cached = value);
 }
