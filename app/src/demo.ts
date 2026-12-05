@@ -71,6 +71,7 @@ Bun.serve({
   hostname: "127.0.0.1",
   port: Number(args.port),
   routes: {
+    "/api/dashboard-plugins": () => json(["ledger-flow"]),
     "/api/rows": () => json(ROWS),
     "/api/queue": () => json({ limit: 50, jobs: [] }),
     "/api/logs": () => json(LOGS),

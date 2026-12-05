@@ -1,4 +1,4 @@
-export type Kind = "review" | "authored";
+export type Kind = "review" | "authored" | "issue";
 export interface Card {
   kind?: Kind;
   url: string;
