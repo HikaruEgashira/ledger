@@ -423,9 +423,26 @@ export function commandDue(args: Args): void {
     if (POST_MERGE_DISPATCH_STATUSES.has(row.status) && !givenUp(row)) printJson(dueLine(row));
 }
 
-function githubReleaseRuns(row: Obj, workflow: string): Obj[] {
+type ReleaseRunCache = Map<string, Obj[] | ReviewCtlError>;
+
+function githubReleaseRuns(repository: string, workflow: string, cache: ReleaseRunCache): Obj[] {
+  const key = JSON.stringify([repository, workflow]);
+  if (!cache.has(key)) {
+    try {
+      cache.set(key, listGithubReleaseRuns(repository, workflow));
+    } catch (e) {
+      if (!(e instanceof ReviewCtlError)) throw e;
+      cache.set(key, e);
+    }
+  }
+  const result = cache.get(key)!;
+  if (result instanceof ReviewCtlError) throw result;
+  return result;
+}
+
+function listGithubReleaseRuns(repository: string, workflow: string): Obj[] {
   const runs = ghJson(
-    ["run", "list", "--repo", row.repository, "--workflow", workflow, "--limit", "50", "--json",
+    ["run", "list", "--repo", repository, "--workflow", workflow, "--limit", "50", "--json",
       "attempt,conclusion,createdAt,databaseId,headSha,status,updatedAt,url"],
     "GitHub Actions run listing",
     (r) => "GitHub Actions run listing failed: " + r.stderr.trim(),
@@ -497,12 +514,12 @@ function writeAndRecord(ledger: string, row: Obj, receipt: Obj): void {
   commandRecord({ ledger, url: row.url, receipt: path } as Args);
 }
 
-function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>): boolean {
+function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, runCache: ReleaseRunCache): boolean {
   const [mergeSha, mergedAt] = mergeInfo(row);
   const entries: Obj[] = (row.delivery || {}).receipts || [];
   const started = entries.filter((e) => e.type === "release" && e.status === "started");
   if (entries.length > started.length || started.length > 1) return false;
-  const runs = githubReleaseRuns(row, p.release.identifier)
+  const runs = githubReleaseRuns(row.repository, p.release.identifier, runCache)
     .filter((r) => time(r.createdAt) >= mergedAt)
     .filter((r) => !started.length || String(r.databaseId) === started[0].release_id)
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
@@ -526,6 +543,8 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>): bo
 
 function commandDueAuto(args: Args): void {
   const fetched = new Set<string>();
+  // One lookup per repository and workflow per pass, including failures. The next pass retries.
+  const runCache: ReleaseRunCache = new Map();
   for (const row of readLedger(args.ledger)) {
     if (!POST_MERGE_DISPATCH_STATUSES.has(row.status)) continue;
     let mode: string | null = null;
@@ -551,7 +570,7 @@ function commandDueAuto(args: Args): void {
       if (
         mode === "github-actions" &&
         (row.status === "merged_waiting_release" || row.status === "release_in_progress") &&
-        autoRelease(args.ledger, row, p, fetched)
+        autoRelease(args.ledger, row, p, fetched, runCache)
       )
         continue;
     } catch (e) {

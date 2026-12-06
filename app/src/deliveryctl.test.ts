@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
@@ -101,6 +101,29 @@ describe("deliveryctl", () => {
     expect(run("due", "--auto")).toBe(0);
     expect(lastJson()).toEqual({ action: "completed", url: URL });
     expect(readLedger(ledger)[0].status).toBe("completed");
+  });
+
+  it("shares failed workflow lookups within a pass and retries next pass", () => {
+    seed("github-actions", A);
+    const [first] = readLedger(ledger);
+    const secondUrl = "https://github.com/example-org/x/pull/2";
+    writeLedger(ledger, [first, { ...first, url: secondUrl, pr_number: 2 }]);
+    const calls = join(root, "run-list.calls");
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+echo lookup >> "${calls}"
+echo 'could not find any workflows named deploy' >&2
+exit 1
+`);
+
+    expect(run("due", "--auto")).toBe(0);
+    expect(readFileSync(calls, "utf8")).toBe("lookup\n");
+    expect(out.map((line) => JSON.parse(line).url)).toEqual([URL, secondUrl]);
+    expect(readLedger(ledger).every((row) => row.last_error.includes("could not find any workflows"))).toBe(true);
+
+    out.length = 0;
+    expect(run("due", "--auto")).toBe(0);
+    expect(readFileSync(calls, "utf8")).toBe("lookup\nlookup\n");
+    expect(out).toEqual([]);
   });
 
   it("abandons deliveries merged more than 3 days ago", () => {
