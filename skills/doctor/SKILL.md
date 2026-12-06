@@ -11,7 +11,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 
 ## 1. Find stalled work
 
-`python3 -I skills/doctor/doctor.py scan [--grace-hours N]` lists the company's own work (C-FO PRs and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
+`bun skills/doctor/doctor.ts scan [--grace-hours N]` lists the company's own work (C-FO PRs and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
 
 - `github`: an open PR directly requesting the user's review (from GitHub, not the ledger).
 - `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification`.
@@ -37,7 +37,7 @@ Check `references/causes.md` for causes seen before. When the cause is new, appe
 
 ## 3. Recover
 
-- Queue job stuck (exhausted, dead pid): `python3 -I skills/doctor/doctor.py revive --execute URL ...`. The queue's source of truth is the `files` row `logs/queue.json` (`records` is a mirror) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
+- Queue job stuck (exhausted, dead pid): `bun skills/doctor/doctor.ts revive --execute URL ...`. The queue's source of truth is the `files` row `logs/queue.json` (`records` is a mirror) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
 - Service down: `launchctl kickstart -k gui/$(id -u)/<label>`.
 - `worker_failing`: fix the runner (worker_command) first, see `reason`; reviving before that only burns attempts.
 - Upstream gap (intake, targeting, verdict): fix the cause rather than forcing the item in.
