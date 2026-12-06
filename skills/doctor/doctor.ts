@@ -1,0 +1,107 @@
+#!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { holds } from "../../app/src/doctor-holds.ts";
+import { readAuthored } from "../../app/src/authored-prs.ts";
+import { readLedger } from "../../app/src/ledger.ts";
+import { org } from "../../app/src/lib/org.ts";
+import { readText, updateText } from "../../app/src/lib/store.ts";
+import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
+import { readTasks } from "../../app/src/tasks.ts";
+
+const root = resolve(import.meta.dir, "../..");
+const serve = "com.c-fo.reviewctl-serve";
+const services = [serve, ...["team-poller","request-sync","direct-sync","task-sync","mention-sync","decide-gh"].map(name => "com.c-fo.review-" + name)];
+const domain = () => `gui/${process.getuid!()}`;
+const run = (cmd: string, ...args: string[]) => spawnSync(cmd, args, { encoding: "utf8" });
+const emit = (fact: unknown) => console.log(JSON.stringify(fact));
+function serviceState(label: string) {
+  return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
+}
+interface Item { source: string; status: string; since: string | null; last_error?: string | null }
+function owed() {
+  const items = new Map<string,Item>();
+  const ledger = new Map(readLedger(join(root,"pull_requests.jsonl")).map(r => [r.url,r]));
+  for (const [url,r] of ledger) {
+    if (["queued","error","recovering","approval_pending_verification"].includes(r.status) && (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft)
+      items.set(url,{ source:"ledger", status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
+  }
+  const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");
+  if (search.status !== 0 || !search.stdout.trim())
+    items.set("github:review-requested",{ source:"github", status:"gh search failed", since:null });
+  else for (const p of JSON.parse(search.stdout)) {
+    if (!p.isDraft && !items.has(p.url)) items.set(p.url,{ source:"github", status:`requested; ledger=${ledger.get(p.url)?.status ?? "absent"}`, since:p.updatedAt });
+  }
+  for (const r of readAuthored()) if (["mine_changes_requested","mine_ready_to_merge"].includes(r.status))
+    items.set(r.url,{ source:"authored", status:r.status, since:r.updated_at ?? null });
+  for (const r of readTasks()) if (r.ball === "triage")
+    items.set(r.url || r.id,{ source:"task", status:r.ball, since:r.synced_at || r.intake_at || null });
+  return items;
+}
+export function stalled(job: Job | undefined, changed: string | null, now: number, grace: number) {
+  const since = Date.parse(changed ?? "");
+  if (job?.state === "running" && pidAlive(job.pid || 0)) return false;
+  const next = Date.parse(job?.next_at ?? "");
+  if (job?.state === "waiting" && (Number.isNaN(next) ? now : next) > now - grace) return false;
+  if (job?.state === "done" && Date.parse(job.finished_at ?? "") >= since) return false;
+  return !(now - since < grace);
+}
+function scan(hours: number) {
+  const now = Date.now(), held = holds(), facts: unknown[] = [];
+  for (const label of services) {
+    const state = serviceState(label);
+    if (!["running","not running"].includes(state)) facts.push({ kind:"service", label, state });
+  }
+  const health = JSON.parse(readText(join(root,"logs/worker-health.json")) || "{}");
+  if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
+  const queue = readQueue(root);
+  for (const [key,item] of owed()) {
+    if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
+    const job = queue[key];
+    if (Object.hasOwn(held,key) || !stalled(job,item.since,now,hours*3600000)) continue;
+    const fields = ["state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;
+    facts.push({ kind:"stalled", item:key, ...item, job:job ? Object.fromEntries(fields.map(k => [k,job[k] ?? null])) : null });
+  }
+  if (!facts.length) facts.push({ kind:"healthy", owed_checked:true });
+  facts.forEach(emit);
+}
+export function resetJobs(queue: Queue, urls: string[]) {
+  for (const url of urls) {
+    const job = queue[url];
+    if (!job) { emit({ skip:url, reason:"no queue job; the gap is upstream (intake, ledger status, targets)"}); continue; }
+    job.state = "waiting";
+    job.attempts = 0;
+    for (const key of ["peer_ok","next_at","pid","exit_code"] as const) delete job[key];
+  }
+}
+async function revive(urls: string[], execute: boolean) {
+  emit({ action: execute ? "revive" : "would_revive", urls });
+  if (!execute || !urls.length) return;
+  const dom = domain(), label = dom + "/" + serve;
+  const stopped = run("launchctl","bootout",label);
+  if (stopped.error) throw stopped.error;
+  for (let i = 0; i < 30 && run("launchctl","print",label).status === 0; i++) await Bun.sleep(1000);
+  if (run("launchctl","print",label).status === 0) throw new Error("reviewctl-serve is still running");
+  try {
+    updateText(join(root,"logs/queue.json"), body => {
+      if (!body) throw new Error("queue is missing");
+      const queue = JSON.parse(body);
+      resetJobs(queue,urls);
+      return JSON.stringify(queue,null,2);
+    });
+  } finally {
+    const boot = run("launchctl","bootstrap",dom,join(homedir(),"Library/LaunchAgents",serve + ".plist"));
+    emit({ server:serviceState(serve), bootstrap_error:boot.error?.message || boot.stderr?.trim() || null });
+    if (boot.status !== 0) process.exitCode = 1;
+  }
+}
+if (import.meta.main) {
+  const [cmd,...args] = process.argv.slice(2);
+  if (cmd === "scan") {
+    const i = args.indexOf("--grace-hours"), hours = i < 0 ? 1 : Number(args[i+1]);
+    if (!Number.isFinite(hours)) throw new Error("--grace-hours requires a number");
+    scan(hours);
+  } else if (cmd === "revive") await revive(args.filter(x => !x.startsWith("--")),args.includes("--execute"));
+  else { console.error("Usage: bun skills/doctor/doctor.ts scan [--grace-hours N] | revive [--execute] URL ..."); process.exitCode = 1; }
+}
