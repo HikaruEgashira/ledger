@@ -1063,7 +1063,7 @@ export function applyLive(
   row.live = live;
   row.last_synced_at = timestamp(opts.now);
   row.last_error = null;
-  // Merging is the author's call; a merge-ready PR counts as merged for flow (scripts/flow-efficiency.py).
+  // Merging is the author's call; a merge-ready PR counts as merged for flow (scripts/flow-efficiency.ts).
   if (live.state === "OPEN" && isMergeReady(live) && !row.mergeable_at) row.mergeable_at = timestamp(opts.now);
   if (live.state === "MERGED") {
     if (!("delivery" in row)) row.delivery = {};
