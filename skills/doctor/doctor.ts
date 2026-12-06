@@ -5,14 +5,19 @@ import { join, resolve } from "node:path";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
-import { org } from "../../app/src/lib/org.ts";
+import { localConfig, org } from "../../app/src/lib/org.ts";
 import { readText, updateText } from "../../app/src/lib/store.ts";
 import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { readTasks } from "../../app/src/tasks.ts";
 
 const root = resolve(import.meta.dir, "../..");
-const serve = "com.c-fo.reviewctl-serve";
-const services = [serve, ...["team-poller","request-sync","direct-sync","task-sync","mention-sync","decide-gh"].map(name => "com.c-fo.review-" + name)];
+const jobs = ["reviewctl-serve", "review-team-poller", "review-request-sync", "review-direct-sync", "review-task-sync", "review-mention-sync", "review-decide-gh"];
+function serviceLabels() {
+  const config = localConfig();
+  if (!config.launchd_label_prefix) throw new Error("Set launchd_label_prefix in config/config.toml");
+  return new Map(jobs.filter(job => !config.disabled_jobs?.includes(job))
+    .map(job => [job, config.launchd_label_prefix + "." + job]));
+}
 const domain = () => `gui/${process.getuid!()}`;
 const run = (cmd: string, ...args: string[]) => spawnSync(cmd, args, { encoding: "utf8" });
 const emit = (fact: unknown) => console.log(JSON.stringify(fact));
@@ -49,7 +54,7 @@ export function stalled(job: Job | undefined, changed: string | null, now: numbe
 }
 function scan(hours: number) {
   const now = Date.now(), held = holds(), facts: unknown[] = [];
-  for (const label of services) {
+  for (const label of serviceLabels().values()) {
     const state = serviceState(label);
     if (!["running","not running"].includes(state)) facts.push({ kind:"service", label, state });
   }
@@ -78,9 +83,12 @@ export function resetJobs(queue: Queue, urls: string[]) {
 async function revive(urls: string[], execute: boolean) {
   emit({ action: execute ? "revive" : "would_revive", urls });
   if (!execute || !urls.length) return;
+  const serve = serviceLabels().get("reviewctl-serve");
+  if (!serve) throw new Error("reviewctl-serve is disabled");
   const dom = domain(), label = dom + "/" + serve;
   const stopped = run("launchctl","bootout",label);
   if (stopped.error) throw stopped.error;
+  if (stopped.status !== 0) throw new Error("Could not stop " + label + ": " + stopped.stderr.trim());
   for (let i = 0; i < 30 && run("launchctl","print",label).status === 0; i++) await Bun.sleep(1000);
   if (run("launchctl","print",label).status === 0) throw new Error("reviewctl-serve is still running");
   try {
