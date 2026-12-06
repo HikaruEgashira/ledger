@@ -95,6 +95,18 @@ export const isBotLogin = (login: string): boolean => {
   return REVIEW_BOTS.has(l) || l.endsWith("[bot]") || l.startsWith("app/");
 };
 
+/** GitHub user identity on a timeline event, comment, or review. */
+export interface GitHubActor {
+  login?: string | null;
+  type?: string | null;
+}
+
+export const isBot = (actor?: GitHubActor | null): boolean =>
+  actor?.type === "Bot" || isBotLogin(actor?.login ?? "");
+
+/** An absent login is unknown and cannot count as a human intervention. */
+export const isHumanActor = (actor?: GitHubActor | null): boolean => Boolean(actor?.login) && !isBot(actor);
+
 /** Lean `Who`: how `peers` classifies a review's login. */
 export type Who = "unknown" | "author" | "self" | "bot" | "human";
 /** Lean `whoOf`: empty → unknown; exact author → author; case-folded `selves` → self; review bots → bot; else human. */
