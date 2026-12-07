@@ -11,8 +11,8 @@ export function renderDashboard(options: {
   loaded: boolean;
   data: unknown;
   failed: boolean;
-  issueDate: HTMLSelectElement;
-  issueUnit: HTMLSelectElement;
+  taskDate: HTMLSelectElement;
+  taskUnit: HTMLSelectElement;
   tableArea: HTMLElement;
   status: HTMLElement;
   retry: HTMLElement;
