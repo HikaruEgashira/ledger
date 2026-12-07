@@ -318,6 +318,14 @@ const metadata = (request: Obj, observedAt: string): Obj => ({
   pr_updated_at: request.pr_updated_at,
 });
 
+/** A PR reopened while I am still requested: sync follows only active rows, so a closed row never reaches its gates (deployments, merge) again. */
+export function requeueReopened(row: Obj): boolean {
+  if (row.status !== "closed") return false;
+  row.status = "queued";
+  row.decision = null;
+  return true;
+}
+
 export function compactRequest(row: Obj): Obj {
   const live = row.live || {};
   const request = row.review_request;
@@ -393,6 +401,7 @@ function syncDirectRequests(
         ledgerAction = "added";
         added++;
       }
+      if (requeueReopened(row)) events.push({ event: "REOPENED", ledger_action: "requeued", url });
       const previous = row.review_request;
       const meta = metadata(request, observedAt);
       let event: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { dismissedReview } from "./review-requests.ts";
+import { dismissedReview, requeueReopened } from "./review-requests.ts";
 
 const sha = "a".repeat(40);
 const pr = (reviews: object[], hasNextPage = false) => ({
@@ -26,5 +26,18 @@ describe("dismissedReview", () => {
 
   it("rejects incomplete latestReviews", () => {
     expect(() => dismissedReview(pr([], true), "me")).toThrow(/latestReviews is incomplete/);
+  });
+});
+
+describe("requeueReopened", () => {
+  it("requeues a closed row", () => {
+    const row: Record<string, unknown> = { status: "closed", decision: { action: "wait" } };
+    expect(requeueReopened(row)).toBe(true);
+    expect(row).toEqual({ status: "queued", decision: null });
+  });
+  it("leaves other statuses", () => {
+    const row = { status: "approved", decision: { action: "approved" } };
+    expect(requeueReopened(row)).toBe(false);
+    expect(row.status).toBe("approved");
   });
 });
