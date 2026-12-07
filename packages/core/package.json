@@ -12,34 +12,42 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "bun": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./tiers": {
       "types": "./dist/tiers.d.ts",
+      "bun": "./src/tiers.ts",
       "default": "./dist/tiers.js"
     },
     "./stage": {
       "types": "./dist/stage.d.ts",
+      "bun": "./src/stage.ts",
       "default": "./dist/stage.js"
     },
     "./ports": {
       "types": "./dist/ports.d.ts",
+      "bun": "./src/ports.ts",
       "default": "./dist/ports.js"
     },
     "./pr": {
       "types": "./dist/pr.d.ts",
+      "bun": "./src/pr.ts",
       "default": "./dist/pr.js"
     },
     "./holds": {
       "types": "./dist/holds.d.ts",
+      "bun": "./src/holds.ts",
       "default": "./dist/holds.js"
     },
     "./review-request": {
       "types": "./dist/review-request.d.ts",
+      "bun": "./src/review-request.ts",
       "default": "./dist/review-request.js"
     },
     "./taskMetrics": {
       "types": "./dist/taskMetrics.d.ts",
+      "bun": "./src/taskMetrics.ts",
       "default": "./dist/taskMetrics.js"
     },
     "./dashboard": {
@@ -49,6 +57,7 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE",
     "dashboard.js",
