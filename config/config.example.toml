@@ -60,6 +60,8 @@ launchd_label_prefix = "com.example"
 # task_jira_exclude_scopes = ["PROJ-*"]
 # Posters whose threads are notifications only (bots, app relays): never triaged, whatever the channel.
 # task_ignore_counterparts = ["Jira", "GitHub", "Some Bot"]
+# My own posting names per connector output: my replies do not count as new activity, so they never re-run the task.
+# task_self_authors = ["alice [bot]"]
 # Unanswered questions with no source activity for this many days leave the inbox until the next activity.
 # task_stale_days = 7
 # Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.

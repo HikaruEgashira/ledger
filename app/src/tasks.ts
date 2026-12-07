@@ -367,6 +367,17 @@ const ignoredCounterparts = () => {
   const v: unknown = localConfig().task_ignore_counterparts;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
 };
+/** My own posting names (config `task_self_authors`): my replies are not the counterpart moving. */
+const selfAuthors = () => {
+  const v: unknown = localConfig().task_self_authors;
+  return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
+};
+/** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
+export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
+  if (!thread?.length || !self.size) return activity;
+  const last = thread.findLast((m) => !self.has(m.author))?.at;
+  return last && activityMs(last) < activityMs(activity) ? last : activity;
+}
 /** Source activity as epoch ms: ISO (Jira) or epoch-seconds ts (Slack); NaN when unknown. */
 export function activityMs(a: string): number {
   const t = Date.parse(a);
@@ -590,7 +601,9 @@ if (import.meta.main) {
     const lines = (await Bun.stdin.text()).split("\n").filter((l) => l.trim());
     // `via` comes only from the run that spawned this upsert; whatever the model wrote is dropped.
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
-    const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)); // all-or-nothing
+    const self = selfAuthors();
+    const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
+      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, self) }));
     const db = store.dbFor(path);
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
