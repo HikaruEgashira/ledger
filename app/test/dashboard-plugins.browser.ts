@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
 
-const ids = ["ledger-flow","issue-counts","issue-first-p90","quota-7d","quota-5h","host-health"];
+const ids = ["ledger-flow","task-counts","task-first-p90","quota-7d","quota-5h","host-health"];
 const samples = [0,1,2,5].map((offset,i) => ({time: Date.now()-(5-offset)*900000, pressure:i===1?"warning":"normal", disk: 12+i}));
 const server = Bun.serve({
   port: 0, hostname: "127.0.0.1",
   fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/api/dashboard-plugins") return Response.json(ids);
-    if (path === "/api/issue-metrics") {
+    if (path === "/api/task-metrics") {
       const start = Date.now()-86400000;
       return Response.json({complete:true,daily:[{start,created:1,reopened:0,closed:0}],hourly:[]});
     }
@@ -45,9 +45,9 @@ try {
   }
   assert.equal(await page.$("#plugin-settings, #kind, #log"),null);
   assert.equal(await page.$("#performance-monitoring"), null);
-  await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Issue 件数"));
+  await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Task 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
-  for (const title of ["cumulative flow","Performance Monitoring · ディスク空き率","Performance Monitoring · メモリ圧力","Issue 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
+  for (const title of ["cumulative flow","Performance Monitoring · ディスク空き率","Performance Monitoring · メモリ圧力","Task 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
   const plot = await page.$(".metric");
   await plot!.evaluate(node => (node as HTMLElement).focus());
   await page.keyboard.press("Home");
@@ -68,7 +68,7 @@ try {
       await page.setViewport({width,height:800});
       const bounds = await page.evaluate(()=>{
         const rect = (s:string)=>document.querySelector(s)!.getBoundingClientRect();
-        const issue=rect('[data-graph-id="issue-counts"]'), perf=rect(".metric"), table=rect("#issue-table"), plugins=rect("#dash-plugins");
+        const issue=rect('[data-graph-id="task-counts"]'), perf=rect(".metric"), table=rect("#task-table"), plugins=rect("#dash-plugins");
         return {below:issue.bottom<=perf.top,wide:Math.abs(issue.width-perf.width)<1,tableLast:plugins.bottom<=table.top};
       });
       assert.deepEqual(bounds,{below:true,wide:true,tableLast:true});
