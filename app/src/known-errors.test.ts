@@ -5,6 +5,7 @@ const row = (last_error: string) => ({ status: "error", last_error });
 
 describe("known errors", () => {
   it.each([
+    ["GraphQL: API rate limit already exceeded for user ID 39324739.", "github-rate-limit"],
     ["HTTP 502 from api", "outage"],
     ["gh pr view timed out", "outage"],
     ['Post "https://api.github.com/graphql": dial tcp 20.27.177.116:443: connect: connection refused', "outage"],
