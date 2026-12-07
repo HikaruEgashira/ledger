@@ -575,6 +575,11 @@ function commandDueAuto(args: Args): void {
         continue;
     } catch (e) {
       if (e instanceof ReviewCtlError) {
+        // GitHub never lists runs for a workflow name the repository does not have; retrying cannot help.
+        if (mode === "github-actions" && /could not find any workflows named/.test(e.message)) {
+          abandon(args.ledger, row.url, MISSING_WORKFLOW);
+          continue;
+        }
         if (blockerUnchanged(args.ledger, row.url, e.message)) continue;
         printJson({ status: row.status, url: row.url, blocker: e.message });
         continue;
@@ -587,6 +592,8 @@ function commandDueAuto(args: Args): void {
     printJson(dueLine(current));
   }
 }
+
+const MISSING_WORKFLOW = "release workflow named in the delivery plan does not exist";
 
 function abandon(ledger: string, url: string, reason: string): void {
   withLedgerLock(ledger, () => {
