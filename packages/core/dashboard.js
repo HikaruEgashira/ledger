@@ -1,19 +1,19 @@
 // Graph IDs name trusted renderers. Layout data cannot supply code, URLs or permissions.
 export const bundledPlugins = [
   {scope: 'ledger', graphs: [{id: 'ledger-flow', title: 'cumulative flow', renderer: 'cumulative', width: 'full'}]},
-  {scope: 'issues', graphs: [{
-    id: 'issue-counts', title: 'Issue 件数',
+  {scope: 'tasks', graphs: [{
+    id: 'task-counts', title: 'Task 件数',
     series: [
       {label: '流入（新規・再open）', color: '--blue', average: true, value: row =>
         row.created == null || row.reopened == null ? null : row.created + row.reopened},
       {label: '実close', color: '--green', average: true, value: row => row.closed},
     ],
   }]},
-  {scope: 'issues', graphs: [{id: 'issue-age', title: 'Issue年齢', renderer: 'boxplot'}]},
+  {scope: 'tasks', graphs: [{id: 'task-age', title: 'Task年齢', renderer: 'boxplot'}]},
   ...['5h', '7d'].map(window => ({scope: 'quota', graphs: [{
     id: 'quota-' + window, optional: window === '5h', window, title: window === '5h' ? 'アカウント残量（5時間枠）' : 'Quota Weekly',
   }]})),
-  {scope: 'issues', columns: [{label: '初回P90（時間）', value: row => row.firstHours?.p90}]},
+  {scope: 'tasks', columns: [{label: '初回P90（時間）', value: row => row.firstHours?.p90}]},
 ];
 
 export function dashboardExtensions(scope, plugins = bundledPlugins) {
@@ -358,7 +358,7 @@ function drawGraphs(graphs, scope, rows, label, history = rows, hourly = false) 
       const keys = [['min','最小'],['q1','Q1'],['median','中央値'],['q3','Q3'],['max','最大']];
       const plot = ne(rows.map(row => ({label:label(row)})), R(Math.max(1, ...rows.map(row => row.ageDays?.max ?? 0))), 180);
       plot.svg.setAttribute('role','img');
-      plot.svg.setAttribute('aria-label','期末未完了 Issue の年齢（日）。箱は第1〜第3四分位数、ひげは最小〜最大。');
+      plot.svg.setAttribute('aria-label','期末未完了 Task の年齢（日）。箱は第1〜第3四分位数、ひげは最小〜最大。');
       rows.forEach((row, i) => {
         const age = row.ageDays;
         if (!keys.every(([key]) => Number.isFinite(age?.[key]))) return;
@@ -386,36 +386,36 @@ function drawGraphs(graphs, scope, rows, label, history = rows, hourly = false) 
 }
 
 const metricValue = value => value == null ? '—' : value.toLocaleString('ja-JP', {maximumFractionDigits: 2});
-export function renderDashboard({graphs, cards, loaded, data, failed, issueDate, issueUnit, tableArea, status, retry}) {
-  updatePeriods(issueUnit, issueDate);
+export function renderDashboard({graphs, cards, loaded, data, failed, taskDate, taskUnit, tableArea, status, retry}) {
+  updatePeriods(taskUnit, taskDate);
   tableArea.replaceChildren();
-  for (const graph of graphs.filter(item => item.scope === 'issues')) graph.panel.replaceChildren();
-  const hourly = issueUnit.value === 'hourly', weekly = issueUnit.value === 'weekly';
-  issueDate.hidden = !hourly;
-  status.textContent = failed ? 'Issue 集計を取得できません。再取得します。' : data?.refreshFailed ? '更新失敗。前回の集計を表示しています。' : data?.complete === false ? '部分取得（' + data.covered + '/' + data.repositories + ' リポジトリ）' : data?.daily ? '' : 'Issue 未計測';
+  for (const graph of graphs.filter(item => item.scope === 'tasks')) graph.panel.replaceChildren();
+  const hourly = taskUnit.value === 'hourly', weekly = taskUnit.value === 'weekly';
+  taskDate.hidden = !hourly;
+  status.textContent = failed ? 'Task 集計を取得できません。再取得します。' : !data?.daily ? 'Task 未計測' : data.tasks === 0 ? '遷移履歴のある Task がまだありません（記録開始前の Task は集計対象外）' : '';
   status.hidden = !status.textContent;
   retry.hidden = !failed;
   const day = row => jstStamp(row.start).slice(0, 10);
   const dates = new Set((data?.daily ?? []).map(day));
   if (loaded || !dates.size) for (const period of ledgerPeriods('daily')) dates.add(day(period));
-  const selected = issueDate.value;
-  issueDate.replaceChildren(...[...dates].sort().reverse().map(date => new Option(date, date)));
-  if (dates.has(selected)) issueDate.value = selected;
-  const rows = weekly ? [] : hourly ? (data?.hourly ?? []).filter(row => day(row) === issueDate.value) : data?.daily ?? [];
-  const ledger = loaded ? ledgerMetrics(cards, ledgerPeriods(issueUnit.value, issueDate.value).filter(period => +period.start <= Date.now())) : [];
+  const selected = taskDate.value;
+  taskDate.replaceChildren(...[...dates].sort().reverse().map(date => new Option(date, date)));
+  if (dates.has(selected)) taskDate.value = selected;
+  const rows = weekly ? [] : hourly ? (data?.hourly ?? []).filter(row => day(row) === taskDate.value) : data?.daily ?? [];
+  const ledger = loaded ? ledgerMetrics(cards, ledgerPeriods(taskUnit.value, taskDate.value).filter(period => +period.start <= Date.now())) : [];
   if (ledger.length) drawGraphs(graphs, 'ledger', ledger, row => row.label);
-  const extensions = dashboardExtensions('issues');
-  drawGraphs(graphs, 'issues', rows, row => hourly ? jstStamp(row.start).slice(11, 16) : day(row).slice(5), hourly ? data?.hourly : data?.daily, hourly);
+  const extensions = dashboardExtensions('tasks');
+  drawGraphs(graphs, 'tasks', rows, row => hourly ? jstStamp(row.start).slice(11, 16) : day(row).slice(5), hourly ? data?.hourly : data?.daily, hourly);
   const table = a('table'), head = a('tr');
   const ledgerColumns = ['open', ...S.map(([key]) => key)].map(key => ({label:key, value:row => row[key]}))
     .concat(dashboardExtensions('ledger').columns);
-  const issueLabels = ['新規','再open','実close','うち完了理由','純増減','期末未完了','年齢中央値（日）','年齢P90（日）',
+  const issueLabels = ['新規','再open','実close','純増減','期末未完了','年齢中央値（日）','年齢P90（日）',
     '初回close件数','初回中央値（時間）',...extensions.columns.map(column => column.label)];
   const groups = a('tr');
   const period = a('th', null, '期間（JST）');
   period.rowSpan = 2;
   groups.append(period);
-  for (const [name, labels] of [['台帳', ledgerColumns.map(column => column.label)], ...(weekly ? [] : [['全 Issue', issueLabels]])]) {
+  for (const [name, labels] of [['台帳', ledgerColumns.map(column => column.label)], ...(weekly ? [] : [['全 Task', issueLabels]])]) {
     const group = a('th', null, name);
     group.colSpan = labels.length;
     groups.append(group);
@@ -429,7 +429,7 @@ export function renderDashboard({graphs, cards, loaded, data, failed, issueDate,
     const card = cardRows.get(start), row = issues.get(start), line = a('tr');
     line.append(a('td', null, hourly ? jstStamp(start).slice(11,16) : jstStamp(start).slice(0,10)));
     const values = ledgerColumns.map(column => card && column.value(card));
-    if (!weekly) values.push(row?.created,row?.reopened,row?.closed,row?.completed,row?.net,row?.open,row?.ageDays?.median,row?.ageDays?.p90,
+    if (!weekly) values.push(row?.created,row?.reopened,row?.closed,row?.net,row?.open,row?.ageDays?.median,row?.ageDays?.p90,
       row?.first,row?.firstHours?.median,...extensions.columns.map(column => row && column.value(row)));
     for (const value of values) line.append(a('td', null, metricValue(value)));
     body.append(line);
