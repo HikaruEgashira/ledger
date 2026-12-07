@@ -25,4 +25,4 @@ app/.claude
 .DS_Store
 packages/*/node_modules
 packages/*/dist
-formal/.lake/
+formal/.lake
