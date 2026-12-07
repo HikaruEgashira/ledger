@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -278,5 +278,23 @@ describe("staleDone", () => {
   it("keeps a wait whose linked member moved", () => {
     const rows = [row("jira:AB-1", {}), row("slack:C1:1.1", { source: "slack", links: ["https://x.atlassian.net/browse/AB-1"], activity: String(Date.parse("2026-11-30T00:00:00Z") / 1000) })];
     expect(staleDone(rows, now, 30)).toEqual([]);
+  });
+});
+
+describe("counterpartActivity", () => {
+  const self = new Set(["me [bot]"]);
+  const thread = [
+    { author: "alice", at: "", text: "old" },
+    { author: "alice", at: "2026-12-07T08:20:44Z", text: "ask" },
+    { author: "me [bot]", at: "2026-12-07T08:21:26Z", text: "reply" },
+  ];
+  it("caps activity at the counterpart's newest message when I posted last", () => {
+    expect(counterpartActivity("2026-12-07T08:21:26Z", thread, self)).toBe("2026-12-07T08:20:44Z");
+  });
+  it("keeps activity when the counterpart posted last, or self is unset", () => {
+    const more = [...thread, { author: "alice", at: "2026-12-07T08:25:48Z", text: "again" }];
+    expect(counterpartActivity("2026-12-07T08:25:48Z", more, self)).toBe("2026-12-07T08:25:48Z");
+    expect(counterpartActivity("2026-12-07T08:21:26Z", thread, new Set())).toBe("2026-12-07T08:21:26Z");
+    expect(counterpartActivity("2026-12-07T08:21:26Z", undefined, self)).toBe("2026-12-07T08:21:26Z");
   });
 });
