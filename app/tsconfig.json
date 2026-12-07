@@ -3,6 +3,9 @@
     "target": "ESNext",
     "module": "preserve",
     "moduleResolution": "bundler",
+    "customConditions": [
+      "bun"
+    ],
     "lib": [
       "ESNext",
       "DOM",
