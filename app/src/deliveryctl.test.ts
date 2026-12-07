@@ -111,19 +111,31 @@ describe("deliveryctl", () => {
     const calls = join(root, "run-list.calls");
     writeFileSync(join(root, "gh"), `#!/bin/sh
 echo lookup >> "${calls}"
-echo 'could not find any workflows named deploy' >&2
+echo 'HTTP 502: Bad Gateway' >&2
 exit 1
 `);
 
     expect(run("due", "--auto")).toBe(0);
     expect(readFileSync(calls, "utf8")).toBe("lookup\n");
     expect(out.map((line) => JSON.parse(line).url)).toEqual([URL, secondUrl]);
-    expect(readLedger(ledger).every((row) => row.last_error.includes("could not find any workflows"))).toBe(true);
+    expect(readLedger(ledger).every((row) => row.last_error.includes("HTTP 502"))).toBe(true);
 
     out.length = 0;
     expect(run("due", "--auto")).toBe(0);
     expect(readFileSync(calls, "utf8")).toBe("lookup\nlookup\n");
     expect(out).toEqual([]);
+  });
+
+  it("abandons a delivery whose planned workflow does not exist", () => {
+    seed("github-actions", A);
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+echo 'could not find any workflows named deploy' >&2
+exit 1
+`);
+    expect(run("due", "--auto")).toBe(0);
+    const row = readLedger(ledger)[0];
+    expect(row.status).toBe("delivery_abandoned");
+    expect(row.delivery.abandoned.reason).toContain("does not exist");
   });
 
   it("abandons deliveries merged more than 3 days ago", () => {
