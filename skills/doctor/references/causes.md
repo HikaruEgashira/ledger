@@ -46,3 +46,10 @@
 - Confirm: loading the row from the main checkout succeeds (`loadArtifact(row)`); the error was written on 2026-11-30 when reviewctl ran from a `/private/tmp/...t3-worktrees...` copy whose `ROOT` resolved the artifact outside itself (the same run also wrote the ENOENT rows above).
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (the stuck PR went to `closed`).
 - Fix: sync retries these rows itself (`evidenceErrorRetryable`); `known-errors.ts` id `evidence-path-foreign-root`. An absolute or `..` path is not matched and still goes to triage.
+
+## Primary GitHub API rate limit marks rows `error`
+
+- Symptom: `last_error` "GraphQL: API rate limit already exceeded for user ID N." on a ledger row; triage job started for it.
+- Confirm: `gh api rate_limit` shows graphql/core remaining 0 around `updated_at`.
+- Recovery: none needed after the fix; sync retries the row once the limit resets (or `reviewctl sync --url URL`).
+- Fix: `UNAVAILABLE_RE` only matched "secondary rate limit"; it now also matches the primary limit, so sync halts the run without poisoning the row. Known error `github-rate-limit`.
