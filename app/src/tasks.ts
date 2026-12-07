@@ -72,7 +72,27 @@ export interface TaskRow {
 export function readTasks(path = TASK_LEDGER): TaskRow[] {
   return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
+/** Lifecycle log for Task metrics: created on first write, closed/reopened when ball enters/leaves done. */
+export const eventsPath = (ledger: string) => join(dirname(ledger), "logs", "task-events.jsonl");
+export type TaskLifecycleEvent = { id: string; at: string; kind: "created" | "closed" | "reopened" };
+export function lifecycleEvents(prev: TaskRow[], next: TaskRow[], at: string): TaskLifecycleEvent[] {
+  const before = new Map(prev.map((r) => [r.id, r]));
+  const out: TaskLifecycleEvent[] = [];
+  for (const r of next) {
+    const old = before.get(r.id);
+    if (!old) {
+      out.push({ id: r.id, at: r.intake_at || at, kind: "created" });
+      if (r.ball === "done") out.push({ id: r.id, at, kind: "closed" });
+    } else if ((old.ball === "done") !== (r.ball === "done")) out.push({ id: r.id, at, kind: r.ball === "done" ? "closed" : "reopened" });
+  }
+  return out;
+}
+export function readTaskEvents(path = TASK_LEDGER): TaskLifecycleEvent[] {
+  return (store.readText(eventsPath(path)) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+}
 export function writeTasks(path: string, rows: TaskRow[]): void {
+  const events = lifecycleEvents(readTasks(path), rows, new Date().toISOString());
+  if (events.length) store.appendText(eventsPath(path), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
   rows.sort((a, b) => a.id.localeCompare(b.id));
   store.writeText(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
 }

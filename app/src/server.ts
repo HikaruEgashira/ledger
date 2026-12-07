@@ -1,4 +1,4 @@
-import {issueSnapshot} from "./issue-snapshot.ts";
+import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
 import { hostHistory, readHost, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
@@ -359,13 +359,7 @@ for (let logged = false; ; ) {
   logged = true;
   await Bun.sleep(60_000);
 }
-const enabledPlugins = new Set<string>(["ledger-flow", "issue-counts", "issue-age", ...(localConfig().dashboard_plugins ?? [])]);
-// Refresh observations while the service is running, including when no browser is open.
-if (configuredOrg()) {
-  const refreshIssues = () => { void issueSnapshot().catch(() => {}); };
-  refreshIssues();
-  setInterval(refreshIssues, 300000).unref();
-}
+const enabledPlugins = new Set<string>(["ledger-flow", "task-counts", "task-age", ...(localConfig().dashboard_plugins ?? []).map((id: string) => id.replace(/^issue-/, "task-"))]);
 function pluginRoute(req: Request, ids: string[], load: () => unknown) {
   if (!HOSTS.includes(new URL(req.url).hostname) || req.headers.get("sec-fetch-site") === "cross-site" ||
       !ids.some(id => enabledPlugins.has(id))) return new Response(null, {status: 403});
@@ -377,7 +371,7 @@ Bun.serve({
   idleTimeout: 0,
   routes: {
     "/api/dashboard-plugins": () => json([...enabledPlugins]),
-    "/api/issue-metrics": req => pluginRoute(req, ["issue-counts", "issue-first-p90"], issueSnapshot),
+    "/api/task-metrics": req => pluginRoute(req, ["task-counts", "task-age", "task-first-p90"], () => taskSnapshot()),
     "/api/quota-history": req => pluginRoute(req, ["quota-7d", "quota-5h"], async () => (await quotaHistory()).map(row => {
       const { time, weekly, short } = row as {time: number; weekly: number|null; short: number|null};
       return { time, weekly: enabledPlugins.has("quota-7d") ? weekly : null, short: enabledPlugins.has("quota-5h") ? short : null };

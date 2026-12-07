@@ -28,7 +28,7 @@ async function inspect(remote, width) {
     const path = new URL(request.url()).pathname;
     const respond = (contentType, body) => request.respond({status:200,contentType,body});
     if (path.startsWith("/api/")) {
-      const fixture = path === "/api/rows" ? cards : path === "/api/issue-metrics" ? snapshot : path === "/api/dashboard-plugins" ? ["ledger-flow","issue-counts","issue-age"] : [];
+      const fixture = path === "/api/rows" ? cards : path === "/api/task-metrics" ? snapshot : path === "/api/dashboard-plugins" ? ["ledger-flow","task-counts","task-age"] : [];
       return respond("application/json",JSON.stringify(fixture));
     }
     const entries = remote ? {
@@ -42,17 +42,17 @@ async function inspect(remote, width) {
   });
   try {
     await page.goto("http://dashboard.test/");
-    await page.waitForSelector('[data-graph-id="issue-counts"] svg',{timeout:6000});
+    await page.waitForSelector('[data-graph-id="task-counts"] svg',{timeout:6000});
     const states = [];
-    const age = '[data-graph-id="issue-age"]';
+    const age = '[data-graph-id="task-age"]';
     await page.waitForSelector(age+' rect');
     const layout = await page.evaluate(()=>{
       const bounds = id => document.querySelector('[data-graph-id="'+id+'"]').getBoundingClientRect();
-      const issue = bounds('issue-counts'), age = bounds('issue-age'), flow = bounds('ledger-flow');
+      const issue = bounds('task-counts'), age = bounds('task-age'), flow = bounds('ledger-flow');
       return {sameRow:Math.abs(issue.y-age.y)<1, fullWidth:Math.abs(issue.width-flow.width)<1};
     });
     assert.deepEqual(layout,{sameRow:width>700,fullWidth:width<=700});
-    for (const graph of ['ledger-flow','issue-counts','issue-age']) {
+    for (const graph of ['ledger-flow','task-counts','task-age']) {
       const panel = await page.$('[data-graph-id="'+graph+'"]');
       const svg = await panel.$('svg');
       await svg.evaluate(el=>el.scrollIntoView({block:'center'}));
@@ -63,7 +63,7 @@ async function inspect(remote, width) {
       const tip = await tooltip.boundingBox();
       assert.ok(tip && tip.x<=x+12 && tip.x+tip.width>=x-12 && tip.y<=y+12 && tip.y+tip.height>=y-12);
       assert.equal((await panel.boundingBox()).height,before.height);
-      if (graph==='issue-age') assert.match(await tooltip.evaluate(el=>el.textContent),/3件.*Q1 0.5日/);
+      if (graph==='task-age') assert.match(await tooltip.evaluate(el=>el.textContent),/3件.*Q1 0.5日/);
       await page.keyboard.press('Escape');
       assert.equal(await tooltip.boundingBox(),null);
       await panel.focus();
@@ -74,13 +74,13 @@ async function inspect(remote, width) {
     }
     for (const unit of ["daily","weekly"]) {
       await page.click('.dashboard-periods button[value="'+unit+'"]');
-      assert.equal(await page.$eval("#issue-unit",el=>el.value),unit);
+      assert.equal(await page.$eval("#task-unit",el=>el.value),unit);
       assert.equal(await page.$$eval("#view + .seg button", buttons => buttons.map(b => b.textContent).join(",")), "day,week");
       states.push(await page.evaluate(() => ({
         navigation:[...document.querySelectorAll("#view button")].map(button=>[button.dataset.v,button.textContent]),
-        table:document.querySelector("#issue-table").innerHTML,
-        charts:[...document.querySelectorAll('[data-graph-id="ledger-flow"],[data-graph-id="issue-counts"]')].map(el=>el.innerHTML),
-        status:document.querySelector("#issue-status").textContent,
+        table:document.querySelector("#task-table").innerHTML,
+        charts:[...document.querySelectorAll('[data-graph-id="ledger-flow"],[data-graph-id="task-counts"]')].map(el=>el.innerHTML),
+        status:document.querySelector("#task-status").textContent,
       })));
     }
     assert.deepEqual(errors,[]);

@@ -225,13 +225,13 @@ function renderBoard(rows: Card[]) {
   );
 }
 
-const issueUnit = document.querySelector<HTMLSelectElement>("#issue-unit")!;
-const issueDate = document.querySelector<HTMLSelectElement>("#issue-date")!;
-const retry = document.getElementById("issue-retry")!;
+const taskUnit = document.querySelector<HTMLSelectElement>("#task-unit")!;
+const taskDate = document.querySelector<HTMLSelectElement>("#task-date")!;
+const retry = document.getElementById("task-retry")!;
 let snapshot: unknown, failed = false, fetching = false, checked = -Infinity;
 function renderDash(cards: Card[]) {
   const grid = document.getElementById("dash-charts")!;
-  const graphs = graphLayout(["ledger","issues"]).filter(graph => enabled.has(graph.id)).map(graph => {
+  const graphs = graphLayout(["ledger","tasks"]).filter(graph => enabled.has(graph.id)).map(graph => {
     const panel = grid.querySelector<HTMLElement>(`[data-graph-id="${graph.id}"]`) ?? el("section", "panel " + graph.width);
     panel.dataset.graphId = graph.id;
     return {...graph, panel};
@@ -239,15 +239,15 @@ function renderDash(cards: Card[]) {
   if (grid.children.length !== graphs.length || graphs.some(({panel},index)=>grid.children[index] !== panel)) {
     grid.replaceChildren(...graphs.map(graph => graph.panel));
   }
-  renderDashboard({graphs, cards, loaded:rowsLoaded, data:snapshot, failed, issueDate, issueUnit,
-    tableArea:document.getElementById("issue-table")!, status:document.getElementById("issue-status")!, retry});
+  renderDashboard({graphs, cards, loaded:rowsLoaded, data:snapshot, failed, taskDate, taskUnit,
+    tableArea:document.getElementById("task-table")!, status:document.getElementById("task-status")!, retry});
 }
 async function refreshSnapshot() {
-  if (state.view !== "dash" || document.hidden || fetching || Date.now()-checked < 300000 || !enabled.has("issue-counts")) return;
+  if (state.view !== "dash" || document.hidden || fetching || Date.now()-checked < 300000 || !enabled.has("task-counts")) return;
   checked = Date.now();
   fetching = true;
   try {
-    const response = await fetch("/api/issue-metrics");
+    const response = await fetch("/api/task-metrics");
     if (!response.ok) throw new Error();
     snapshot = await response.json();
     failed = false;
@@ -255,7 +255,7 @@ async function refreshSnapshot() {
   finally { fetching = false; }
   if (state.view === "dash") renderDash(last);
 }
-issueUnit.onchange = issueDate.onchange = () => renderDash(last);
+taskUnit.onchange = taskDate.onchange = () => renderDash(last);
 retry.onclick = () => { checked = -Infinity; void refreshSnapshot(); };
 document.addEventListener("visibilitychange", refreshSnapshot);
 setInterval(refreshSnapshot, 300000);

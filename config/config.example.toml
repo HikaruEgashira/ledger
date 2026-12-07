@@ -1,4 +1,4 @@
-# dashboard_plugins = ["ledger-flow", "issue-counts", "issue-first-p90", "quota-7d", "quota-5h", "host-health"]
+# dashboard_plugins = ["ledger-flow", "task-counts", "task-first-p90", "quota-7d", "quota-5h", "host-health"]
 # Copy to config/config.toml (gitignored) and fill in values for this machine / organization.
 org = "example-org"
 ghtkn_read_app = "example-org/read"
