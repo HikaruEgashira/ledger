@@ -52,6 +52,10 @@ Verify against the real artifact before you record: read the posted reply or the
 
 Read first: the full item (conversation or ticket and its comments), `logs/decision-memory.md` (generalized past human answers), and the task's `note` and `answer` (a human answer is the instruction for this run; see [references/human-decisions.md](references/human-decisions.md)).
 
+## Read the system's code
+
+This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner C-FO`, then `gh search code '<message text or identifier>' --owner C-FO` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
+
 ## Triage (ball `triage`)
 
 A `triage` task is an item with new activity that nobody has judged yet. Before acting:
