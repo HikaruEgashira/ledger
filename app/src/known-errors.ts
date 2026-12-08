@@ -1,6 +1,6 @@
 // Ledger errors whose cause is known: each is a pure predicate over the row, so the same row always gets the same verdict.
 // A triage that finds a new cause adds an entry here with a test in known-errors.test.ts.
-import { EVIDENCE_ESCAPE_RE, EVIDENCE_MISSING_RE, UNAVAILABLE_RE, evidencePathConfined } from "./reviewctl/core.ts";
+import { EVIDENCE_ESCAPE_RE, EVIDENCE_MISSING_RE, REPO_UNRESOLVED_RE, UNAVAILABLE_RE, evidencePathConfined } from "./reviewctl/core.ts";
 
 type Row = Record<string, any>;
 export interface KnownError {
@@ -42,6 +42,11 @@ export const KNOWN_ERRORS: KnownError[] = [
     id: "request-changes-write-rejected-422",
     handling: "Duplicate commit-bound request-changes write; the earlier identical review already stands on GitHub, and request-changes now settles on it instead of erroring.",
     match: (r) => /^commit-bound request-changes write was rejected \(HTTP 422\)/.test(err(r)),
+  },
+  {
+    id: "repo-unresolved-transient",
+    handling: "GitHub answers a token or auth glitch with 'Could not resolve to a Repository' for an existing repo; sync retries these rows itself (REPO_UNRESOLVED_RE) and they return to queued.",
+    match: (r) => REPO_UNRESOLVED_RE.test(err(r)),
   },
 ];
 
