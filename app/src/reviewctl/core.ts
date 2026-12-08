@@ -1116,6 +1116,8 @@ export const UNAVAILABLE_RE =
 
 // A frozen evidence file that was deleted: loadArtifact now reads it as no evidence, so sync resumes these rows without --url.
 export const EVIDENCE_MISSING_RE = /^cannot read evidence artifact .*: ENOENT\b/;
+// GitHub answers a token-scope or auth glitch with "Could not resolve to a Repository" for a repo that exists; the row is retried, the run is not halted.
+export const REPO_UNRESOLVED_RE = /^GraphQL: Could not resolve to a Repository with the name '[^']+'\. \(repository\)$/;
 export const EVIDENCE_ESCAPE_RE = /^evidence_path escapes the workspace$/;
 
 /** A relative evidence_path without `..`: it can only escape when resolved under a foreign ROOT (a reviewctl run from a temp checkout). */
@@ -1168,7 +1170,7 @@ export function syncRows(
   const events: Event[] = [];
   const targets = selectedUrl
     ? [findRow(rows, selectedUrl)]
-    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || UNAVAILABLE_RE.test(r.last_error ?? "") || evidenceErrorRetryable(r))); // PR-specific errors resume only via --url
+    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || UNAVAILABLE_RE.test(r.last_error ?? "") || evidenceErrorRetryable(r) || REPO_UNRESOLVED_RE.test(r.last_error ?? ""))); // PR-specific errors resume only via --url
   let stalled = 0;
   for (const [i, row] of targets.entries()) {
     if (stalled >= 2) {

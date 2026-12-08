@@ -18,6 +18,7 @@ describe("known errors", () => {
       "commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)",
       "request-changes-write-rejected-422",
     ],
+    ["GraphQL: Could not resolve to a Repository with the name 'C-FO/coderabbit'. (repository)", "repo-unresolved-transient"],
   ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));
   it("evidence escape with a confined path is a foreign-root run", () => {
     const r = { status: "error", last_error: "evidence_path escapes the workspace" };
