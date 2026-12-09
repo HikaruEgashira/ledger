@@ -7,7 +7,6 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/sh</string>
         <string>@BUN@</string>
         <string>@REPO_ROOT@/app/src/tasks.ts</string>
         <string>sync</string>

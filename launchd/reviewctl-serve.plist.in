@@ -29,7 +29,6 @@
 	<string>Background</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/sh</string>
 		<string>@BUN@</string>
 		<string>run</string>
 		<string>start</string>
