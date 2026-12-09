@@ -27,6 +27,8 @@ export interface RunPolicy {
   dailyUsd: number;
   /** A CI still pending may hold a review start at most this long after the key appeared. */
   pendingHoldMs: number;
+  /** Outside these hours only human events start runs; null means always on. */
+  activeHours: { start: number; end: number; tz: string } | null;
 }
 
 const DAY = 24 * 60 * 60_000;
@@ -38,6 +40,9 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
     dailyRunsPerUrl: num(cfg.run_daily_per_url, 6),
     dailyUsd: num(cfg.claude_daily_usd, 0),
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
+    activeHours: Number.isInteger(cfg.active_hours_start) && Number.isInteger(cfg.active_hours_end)
+      ? { start: cfg.active_hours_start, end: cfg.active_hours_end, tz: cfg.active_hours_tz || "UTC" }
+      : null,
   };
 }
 
@@ -80,6 +85,12 @@ export function runUsage(output: string, sessionId: string): { cost_usd?: number
   return out;
 }
 
+export function inActiveHours(h: RunPolicy["activeHours"], now: number): boolean {
+  if (!h) return true;
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: h.tz, hour: "numeric", hourCycle: "h23" }).format(now));
+  return hour >= h.start && hour < h.end;
+}
+
 export interface Gate {
   /** Why the job must not start now, or null. */
   (job: { url: string; head: string; updated: string; enqueued_at: string; kind?: string; requested?: boolean; nudge_session?: string; trigger?: string }): string | null;
@@ -102,7 +113,9 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     const mine = byUrl.get(job.url) ?? [];
     const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);
     // A human event since the last start (mention, new request, reply, answer) jumps every brake: someone is waiting.
-    if (job.trigger && latest && latest.trigger !== undefined && latest.trigger !== job.trigger) return null;
+    if (job.trigger && (latest ? latest.trigger !== undefined && latest.trigger !== job.trigger : true)) return null;
+    // Off hours the host stays up for human events only.
+    if (!inActiveHours(policy.activeHours, now)) return "off_hours";
     // Over the day's Claude budget only a review someone asked me for may start.
     if (overBudget && !(job.requested && !job.kind)) return "claude_budget";
     // A review waits for CI to settle: the outcome, not each pending step, is what it judges.

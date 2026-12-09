@@ -149,9 +149,10 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (kind === "verify") { out.push(base); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
-    const trigger = JSON.stringify(reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]));
+    const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
+    const trigger = asks.length ? JSON.stringify(asks) : undefined;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
-    out.push({ ...base, trigger, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
+    out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
   }
   return out;
 }
