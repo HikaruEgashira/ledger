@@ -234,7 +234,10 @@ function writeQueue(root: string, q: Queue) {
 
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
-function argv(root: string, job: Job): string[] {
+const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
+/** A slash command resolves only where the skill is installed; the repo path always does. */
+export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
+export function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
   const command: string[] = config.worker_command;
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
@@ -255,7 +258,7 @@ function argv(root: string, job: Job): string[] {
     : "";
   return [
     ...command.slice(0, -1),
-    command.at(-1) + focus + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + focus + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 
