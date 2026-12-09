@@ -136,15 +136,17 @@ const jobs = [null];
 for (let k = 0; k < 4 * 3 * 2 * 128; k++) {
   const m = Math.floor(k / 24), bit = (n, i) => !!((n >> i) & 1);
   jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 12), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
-    updated: `a${+bit(m, 1)}|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 3], pid: bit(m, 3) ? 1 : 2,
+    updated: `2026-12-04T10:00:0${+bit(m, 1)}Z|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 3], pid: bit(m, 3) ? 1 : 2,
     exit_code: bit(m, 4) ? 0 : 1, rate_limited_until: bit(m, 5) ? "2026-12-04T13:00:00Z" : undefined,
     nudge_session: bit(m, 6) ? "s" : undefined, enqueued_at: "", priority: 50, scope: "s" });
 }
-const out = (j) => (j ? JC[j.state] + j.attempts + j.head.slice(1) + j.updated[1] + j.updated.split("|")[1].slice(1) : "-----");
+const out = (j) => (j ? JC[j.state] + j.attempts + j.head.slice(1) + j.updated[18] + j.updated.split("|")[1].slice(1) : "-----");
 let rec = "";
-for (const j of jobs) for (const owes of [null, false, true]) {
-  const t = owes === null ? undefined : { url: "u", head: "h0", updated: "a0|c0", kind: j?.kind, requested: owes, scope: "s", priority: 50, evidence: null };
-  let r = j ? reconcileJob(structuredClone(j), t, NOWR, (pid) => pid === 1).job : null;
+for (const j of jobs) for (const [owes, own] of [[null], [false, false], [true, false], [false, true], [true, true]]) {
+  // ownAct: the target's activity (10:00:00) is no later than the job's last finish.
+  const jj = j && { ...j, finished_at: own ? "2026-12-04T11:00:00Z" : "2026-12-04T09:00:00Z" };
+  const t = owes === null ? undefined : { url: "u", head: "h0", updated: "2026-12-04T10:00:00Z|c0", kind: j?.kind, requested: owes, scope: "s", priority: 50, evidence: null };
+  let r = jj ? reconcileJob(structuredClone(jj), t, NOWR, (pid) => pid === 1).job : null;
   if (!r && t) r = freshJob(t, "");
   rec += out(r);
 }
