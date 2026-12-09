@@ -257,12 +257,14 @@ export interface AuthoredTarget {
   head: string;
   updated: string;
   priority: number;
+  /** Reviewer responses and my answers: a change jumps the run brakes. */
+  trigger: string;
 }
 /** Own PRs whose ball is with the author; drafts stay the author's choice. */
 export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}, p: Record<string, Park> = {}): AuthoredTarget[] {
   return rows
     .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d) && !isParked(r, p))
-    .map((r) => ({ url: r.url, scope: `authored-${r.reason}` as const, head: r.head_sha, updated: [activityKey(r), dec[r.url]?.at ?? ""].join("|"), priority: 60 }));
+    .map((r) => ({ url: r.url, scope: `authored-${r.reason}` as const, head: r.head_sha, updated: [activityKey(r), dec[r.url]?.at ?? ""].join("|"), priority: 60, trigger: [r.responded_reviewers.join(","), dec[r.url]?.at ?? ""].join("|") }));
 }
 
 // Human answers to dispatched questions; an answer at the current head re-queues the worker with it.
