@@ -146,10 +146,11 @@ def jchar : Reconcile.JState → String
 def jout : Option Reconcile.Job → String
   | none => "-----"
   | some j => jchar j.state ++ toString j.attempts ++ toString j.head ++ toString j.act ++ toString j.ci
-/-- Row: job index (or none first), then target none / owes false / owes true; the target shows head 0, act 0, ci 0. -/
+/-- Row: job index (or none first), then target none / owes false / true, then both again with ownAct; the target shows head 0, act 0, ci 0. -/
 def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap fun oj =>
   let kd := match oj with | some j => j.kind | none => .review
-  [none, some (Reconcile.Target.mk 0 0 0 kd false), some (Reconcile.Target.mk 0 0 0 kd true)].map fun ot =>
+  [none, some (Reconcile.Target.mk 0 0 0 kd false false), some (Reconcile.Target.mk 0 0 0 kd true false),
+    some (Reconcile.Target.mk 0 0 0 kd false true), some (Reconcile.Target.mk 0 0 0 kd true true)].map fun ot =>
     jout (Reconcile.step oj ot))
 
 /-! Authored PRs and stacks; mirrored in check-core.mjs. -/

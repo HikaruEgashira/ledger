@@ -9,6 +9,8 @@ type Job = Record<string, any> & { url: string; state: "waiting" | "running" | "
 type Target = Record<string, any> & { url: string; head: string; updated: string };
 
 const ciPart = (updated: string) => updated.slice(updated.indexOf("|") + 1);
+/** When the PR activity part of the key happened; unparsable = never (not own). */
+const actAt = (updated: string) => Date.parse(updated.slice(0, updated.indexOf("|"))) || Infinity;
 
 /** A target with no job yet: fresh work with a full budget. */
 export const freshJob = <T extends Target>(t: T, iso: string) => ({ ...t, state: "waiting" as const, attempts: 0, enqueued_at: iso });
@@ -19,8 +21,10 @@ export function reconcileJob<J extends Job>(job: J, t: Target | undefined, now: 
   // A worker still running keeps its slot; its exit is judged on a later tick.
   if (job.state === "running" && job.pid && alive(job.pid)) return { job, succeeded: false };
   if (!t) return { job: null, succeeded: job.state === "running" && job.exit_code === 0 };
-  // A review that exited clean caused the only activity on its own PR (approval, comments) unless head or CI moved.
-  const ownWrite = !job.kind && job.state === "running" && job.exit_code === 0 && t.head === job.head && ciPart(t.updated) === ciPart(job.updated);
+  // A review that exited clean caused the only activity on its own PR (approval, comments) unless head or CI moved;
+  // GitHub can show that activity only after the run settled, so activity no later than its finish is its own too.
+  const ownAct = job.state === "running" || (!!job.finished_at && actAt(t.updated) <= Date.parse(job.finished_at));
+  const ownWrite = !job.kind && job.exit_code === 0 && ownAct && t.head === job.head && ciPart(t.updated) === ciPart(job.updated);
   // A new head, PR activity or a CI outcome change is new work with a fresh budget.
   if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) return { job: null, succeeded: false };
   const base = ownWrite ? { ...job, updated: t.updated } : job;

@@ -326,6 +326,17 @@ describe("own writes", () => {
     expect(after.queue.u.state).toBe("done");
     expect(plan(after.queue, [{ ...t, updated: "t3|ci:green" }], 2, dead).start.length).toBe(1);
   });
+  it("keeps the budget when its own approval shows up only after the requested run settled", () => {
+    const t: Target = { url: "u", scope: "s", head: "h", updated: "2026-12-09T05:00:00Z|ci:green", priority: 50, requested: true };
+    const r = plan({}, [t], Date.parse("2026-12-09T05:01:00Z"), dead);
+    r.start[0].exit_code = 0;
+    const held = plan(r.queue, [t], Date.parse("2026-12-09T05:02:00Z"), dead).queue.u;
+    expect([held.state, held.attempts]).toEqual(["waiting", 1]);
+    const bumped = plan({ u: held }, [{ ...t, updated: "2026-12-09T05:01:30Z|ci:green" }], Date.parse("2026-12-09T05:03:00Z"), dead).queue.u;
+    expect([bumped.attempts, bumped.enqueued_at]).toEqual([1, held.enqueued_at]);
+    const other = plan({ u: held }, [{ ...t, updated: "2026-12-09T05:05:00Z|ci:green" }], Date.parse("2026-12-09T05:06:00Z"), dead).queue.u;
+    expect(other.enqueued_at).not.toBe(held.enqueued_at);
+  });
   it("still re-runs when CI moved during the review", () => {
     const t: Target = { url: "u", scope: "s", head: "h", updated: "t1|ci:pending", priority: 50 };
     const r = plan({}, [t], 0, dead);

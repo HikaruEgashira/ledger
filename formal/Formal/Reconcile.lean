@@ -40,6 +40,8 @@ structure Target where
   kind : Kind
   /-- requested or editable: a silent hold is not an answer -/
   owes : Bool
+  /-- the PR activity happened no later than the job's last run finished (`actAt <= finished_at`) -/
+  ownAct : Bool
   deriving DecidableEq, Repr
 
 def fresh (t : Target) : Job :=
@@ -61,7 +63,7 @@ def settle (b : Job) (t : Target) : Job :=
   else b
 
 def ownWrite (j : Job) (t : Target) : Bool :=
-  j.kind == .review && j.state == .running && j.clean && t.head == j.head && t.ci == j.ci
+  j.kind == .review && (j.state == .running || t.ownAct) && j.clean && t.head == j.head && t.ci == j.ci
 
 def step : Option Job → Option Target → Option Job
   | none, none => none
