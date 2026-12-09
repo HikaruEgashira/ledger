@@ -38,6 +38,14 @@ describe("runGate", () => {
     expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBeNull();
     expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("daily_cap");
   });
+  it("off hours only a human event starts a run", () => {
+    const night = runPolicy({ active_hours_start: 9, active_hours_end: 21, active_hours_tz: "Asia/Tokyo" }); // NOW is 21:00 JST
+    const runs = [{ ...start(120), trigger: "a" }];
+    expect(runGate(runs, night, NOW)({ ...job, trigger: "a" })).toBe("off_hours");
+    expect(runGate(runs, night, NOW)({ ...job, trigger: "b" })).toBeNull();
+    expect(runGate([], night, NOW)({ ...job, trigger: "a" })).toBeNull();
+    expect(runGate([], night, NOW)(job)).toBe("off_hours");
+  });
   it("a nudge resume is never held", () => {
     expect(runGate([start(1)], policy, NOW)({ ...job, nudge_session: "s" })).toBeNull();
   });
