@@ -1,0 +1,108 @@
+// Run-count and Claude-usage brakes applied before a queued job may start.
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export interface RunRecord {
+  /** start: a worker launched (counts against per-URL limits). exit: its usage (counts against the budget). */
+  event: "start" | "exit";
+  at: string;
+  url: string;
+  head?: string;
+  kind?: string;
+  session_id?: string;
+  model?: string;
+  exit_code?: number | null;
+  cost_usd?: number;
+  turns?: number;
+}
+
+export interface RunPolicy {
+  /** Minimum gap between two starts on the same URL and head. */
+  debounceMs: number;
+  /** Starts allowed per URL in the trailing 24 hours. */
+  dailyRunsPerUrl: number;
+  /** Claude spend (USD, as the CLI reports it) allowed in the trailing 24 hours; 0 disables the brake. */
+  dailyUsd: number;
+  /** A CI still pending may hold a review start at most this long after the key appeared. */
+  pendingHoldMs: number;
+}
+
+const DAY = 24 * 60 * 60_000;
+
+export function runPolicy(cfg: Record<string, any>): RunPolicy {
+  const num = (v: unknown, d: number) => (typeof v === "number" && v >= 0 ? v : d);
+  return {
+    debounceMs: num(cfg.run_debounce_minutes, 30) * 60_000,
+    dailyRunsPerUrl: num(cfg.run_daily_per_url, 6),
+    dailyUsd: num(cfg.claude_daily_usd, 0),
+    pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
+  };
+}
+
+export const runsPath = (root: string) => join(root, "logs/runs.jsonl");
+
+export function readRuns(root: string, now: number): RunRecord[] {
+  let text = "";
+  try {
+    text = readFileSync(runsPath(root), "utf8");
+  } catch {
+    return [];
+  }
+  const out: RunRecord[] = [];
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      const r = JSON.parse(line) as RunRecord;
+      if (now - Date.parse(r.at) < DAY) out.push(r);
+    } catch {}
+  }
+  return out;
+}
+
+export function appendRun(root: string, r: RunRecord) {
+  mkdirSync(dirname(runsPath(root)), { recursive: true });
+  appendFileSync(runsPath(root), JSON.stringify(r) + "\n");
+}
+
+/** The CLI's final result line for `sessionId` in stream-json output: cost and turns of that run. */
+export function runUsage(output: string, sessionId: string): { cost_usd?: number; turns?: number; model?: string } {
+  let out: { cost_usd?: number; turns?: number; model?: string } = {};
+  for (const line of output.split("\n")) {
+    if (!line.includes('"type":"result"') || !line.includes(sessionId)) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r.type !== "result" || r.session_id !== sessionId) continue;
+      out = { cost_usd: r.total_cost_usd ?? undefined, turns: r.num_turns ?? undefined, model: Object.keys(r.modelUsage ?? {}).join(",") || undefined };
+    } catch {}
+  }
+  return out;
+}
+
+export interface Gate {
+  /** Why the job must not start now, or null. */
+  (job: { url: string; head: string; updated: string; enqueued_at: string; kind?: string; requested?: boolean; nudge_session?: string }): string | null;
+}
+
+/** Start gate over the trailing 24 hours of starts. A nudge resume continues an existing run and is not a new start. */
+export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate {
+  const byUrl = new Map<string, RunRecord[]>();
+  let spent = 0;
+  for (const r of runs) {
+    if (r.event === "exit") spent += r.cost_usd ?? 0;
+    else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
+  }
+  const overBudget = policy.dailyUsd > 0 && spent >= policy.dailyUsd;
+  return (job) => {
+    if (job.nudge_session) return null;
+    // Over the day's Claude budget only a review someone asked me for may start.
+    if (overBudget && !(job.requested && !job.kind)) return "claude_budget";
+    // A review waits for CI to settle: the outcome, not each pending step, is what it judges.
+    if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
+    const mine = byUrl.get(job.url) ?? [];
+    if (mine.length >= policy.dailyRunsPerUrl) return "daily_cap";
+    const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
+    const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
+    if (sameHead && now - last < policy.debounceMs) return "debounce";
+    return null;
+  };
+}

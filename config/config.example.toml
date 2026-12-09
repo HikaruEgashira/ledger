@@ -84,6 +84,10 @@ launchd_label_prefix = "com.example"
 # A [[scopes]] entry with review_required = true (and no repo/authors) selects every org PR blocked on a required review.
 # A [[scopes]] entry with stale_hours = N selects only PRs not updated for N hours and not draft, on every poll; stale_hours alone (no repo/authors) covers the whole org.
 # concurrency = 50   # review workers running at once
+# claude_daily_usd = 0          # Claude spend (USD as the CLI reports) per trailing 24 h; above it only requested reviews start. 0 = off
+# run_debounce_minutes = 30     # no restart on the same URL and head within this gap
+# run_daily_per_url = 6         # starts per URL per trailing 24 h
+# ci_pending_hold_minutes = 120 # a review waits this long for pending CI to settle before starting anyway
 # github_reserve = 1000   # GitHub API calls (REST and GraphQL) kept free for other sessions; workers start only above it
 # approved_merge = true: once this ledger verifies its approval, reviewctl-serve lands the PR the way own PRs land: merge now when ready, otherwise enable GitHub auto-merge (as authored_auto_merge_app).
 # deployment_environments = ["review-gate"]: approve these GitHub environment deployment reviews on pull_request runs for the head this ledger verified (lets that PR code run with the environment's secrets).
