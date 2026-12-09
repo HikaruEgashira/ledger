@@ -17,7 +17,7 @@ export interface RunRecord {
 }
 
 export interface RunPolicy {
-  /** Minimum gap between two starts on the same URL and head. */
+  /** Minimum gap from a run's exit to the next start on the same URL and head. 10 min: restarts after an exit had a median gap of 9 min (12/4-12/9); 10 defers 24% of starts by 5.8 min on average, 30 only reaches 32% at 23 min. */
   debounceMs: number;
   /** Starts allowed per URL in the trailing 24 hours. */
   dailyRunsPerUrl: number;
@@ -32,7 +32,7 @@ const DAY = 24 * 60 * 60_000;
 export function runPolicy(cfg: Record<string, any>): RunPolicy {
   const num = (v: unknown, d: number) => (typeof v === "number" && v >= 0 ? v : d);
   return {
-    debounceMs: num(cfg.run_debounce_minutes, 30) * 60_000,
+    debounceMs: num(cfg.run_debounce_minutes, 10) * 60_000,
     dailyRunsPerUrl: num(cfg.run_daily_per_url, 6),
     dailyUsd: num(cfg.claude_daily_usd, 0),
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
@@ -86,10 +86,13 @@ export interface Gate {
 /** Start gate over the trailing 24 hours of starts. A nudge resume continues an existing run and is not a new start. */
 export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate {
   const byUrl = new Map<string, RunRecord[]>();
+  const exitAt = new Map<string, number>();
   let spent = 0;
   for (const r of runs) {
-    if (r.event === "exit") spent += r.cost_usd ?? 0;
-    else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
+    if (r.event === "exit") {
+      spent += r.cost_usd ?? 0;
+      exitAt.set(r.url, Math.max(exitAt.get(r.url) ?? 0, Date.parse(r.at)));
+    } else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
   }
   const overBudget = policy.dailyUsd > 0 && spent >= policy.dailyUsd;
   return (job) => {
@@ -102,7 +105,8 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     if (mine.length >= policy.dailyRunsPerUrl) return "daily_cap";
     const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
-    if (sameHead && now - last < policy.debounceMs) return "debounce";
+    const exited = exitAt.get(job.url) ?? 0;
+    if (sameHead && exited >= last && now - exited < policy.debounceMs) return "debounce";
     return null;
   };
 }

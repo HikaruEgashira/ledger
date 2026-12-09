@@ -8,11 +8,12 @@ const job = { url: "u", head: "h1", updated: "t|ci:green", enqueued_at: ago(1) }
 const start = (m: number, head = "h1"): RunRecord => ({ event: "start", at: ago(m), url: "u", head });
 
 describe("runGate", () => {
-  it("debounces a restart on the same head, not on a new head", () => {
-    const gate = runGate([start(10)], policy, NOW);
+  it("debounces from the last exit on the same head, not on a new head", () => {
+    const exit = (m: number): RunRecord => ({ event: "exit", at: ago(m), url: "u" });
+    const gate = runGate([start(40), exit(5)], policy, NOW);
     expect(gate(job)).toBe("debounce");
     expect(gate({ ...job, head: "h2" })).toBeNull();
-    expect(runGate([start(31)], policy, NOW)(job)).toBeNull();
+    expect(runGate([start(40), exit(11)], policy, NOW)(job)).toBeNull();
   });
   it("caps starts per URL per day", () => {
     expect(runGate([1, 2, 3, 4, 5, 6].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("daily_cap");
