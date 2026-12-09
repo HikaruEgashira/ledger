@@ -181,6 +181,8 @@ export interface TaskTarget {
   head: string;
   updated: string;
   priority: number;
+  /** New messages on the thread or a human answer: a change jumps the run brakes. */
+  trigger: string;
 }
 /** Tasks a worker should run now: ball mine, an answered deferral, or a due follow-up timer. */
 /** Canonical key of a source item or GitHub PR URL; other URLs do not group. */
@@ -234,6 +236,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       head: [r.activity, ...members.map((m) => m.activity)].join("|"),
       updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? ""].join("|"),
       priority: r.axis === "review" ? 55 : 65,
+      trigger: [r.activity, ...members.map((m) => m.activity), r.answer?.at ?? ""].join("|"),
     });
   }
   return out;

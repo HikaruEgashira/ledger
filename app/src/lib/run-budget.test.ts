@@ -31,6 +31,13 @@ describe("runGate", () => {
     expect(gate({ ...job, requested: true, kind: "task" })).toBe("claude_budget");
     expect(runGate([{ event: "exit", at: ago(5), url: "x", cost_usd: 11 }], runPolicy({}), NOW)(job)).toBeNull();
   });
+  it("a new human event since the last start jumps the cap, debounce, CI hold and budget", () => {
+    const runs: RunRecord[] = [...[1, 2, 3, 4, 5, 6].map((i) => ({ ...start(60 * i), trigger: "a" })), { event: "exit", at: ago(1), url: "u", cost_usd: 99 }];
+    const gate = runGate(runs, policy, NOW);
+    expect(gate({ ...job, trigger: "a" })).toBe("claude_budget");
+    expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBeNull();
+    expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("daily_cap");
+  });
   it("a nudge resume is never held", () => {
     expect(runGate([start(1)], policy, NOW)({ ...job, nudge_session: "s" })).toBeNull();
   });

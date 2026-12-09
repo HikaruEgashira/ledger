@@ -8,6 +8,8 @@ export interface RunRecord {
   at: string;
   url: string;
   head?: string;
+  /** Signature of the human events (requests, mentions, replies, answers) the run was started for. */
+  trigger?: string;
   kind?: string;
   session_id?: string;
   model?: string;
@@ -80,7 +82,7 @@ export function runUsage(output: string, sessionId: string): { cost_usd?: number
 
 export interface Gate {
   /** Why the job must not start now, or null. */
-  (job: { url: string; head: string; updated: string; enqueued_at: string; kind?: string; requested?: boolean; nudge_session?: string }): string | null;
+  (job: { url: string; head: string; updated: string; enqueued_at: string; kind?: string; requested?: boolean; nudge_session?: string; trigger?: string }): string | null;
 }
 
 /** Start gate over the trailing 24 hours of starts. A nudge resume continues an existing run and is not a new start. */
@@ -97,11 +99,14 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
   const overBudget = policy.dailyUsd > 0 && spent >= policy.dailyUsd;
   return (job) => {
     if (job.nudge_session) return null;
+    const mine = byUrl.get(job.url) ?? [];
+    const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);
+    // A human event since the last start (mention, new request, reply, answer) jumps every brake: someone is waiting.
+    if (job.trigger && latest && latest.trigger !== undefined && latest.trigger !== job.trigger) return null;
     // Over the day's Claude budget only a review someone asked me for may start.
     if (overBudget && !(job.requested && !job.kind)) return "claude_budget";
     // A review waits for CI to settle: the outcome, not each pending step, is what it judges.
     if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
-    const mine = byUrl.get(job.url) ?? [];
     if (mine.length >= policy.dailyRunsPerUrl) return "daily_cap";
     const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);

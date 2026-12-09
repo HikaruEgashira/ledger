@@ -72,6 +72,8 @@ export interface Job {
   /** Triage: ledger rows sharing one error signature. */
   members?: string[];
   error?: string;
+  /** Signature of the human events this run answers; see Target.trigger. */
+  trigger?: string;
 }
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
@@ -91,6 +93,8 @@ export interface Target {
   editable?: boolean;
   members?: string[];
   error?: string;
+  /** Signature of human events (requests, mentions, replies, answers): a change since the last start bypasses the run brakes. */
+  trigger?: string;
 }
 
 /** The poller scope a row belongs to, or null when every request is direct. */
@@ -145,8 +149,9 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (kind === "verify") { out.push(base); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
+    const trigger = JSON.stringify(reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]));
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
-    out.push({ ...base, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
+    out.push({ ...base, trigger, ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
   }
   return out;
 }
@@ -438,8 +443,9 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
+  const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, gate(j)));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
@@ -487,7 +493,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
-        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, kind: job.kind ?? "review", session_id: sid, model: job.model });
+        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model });
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.
