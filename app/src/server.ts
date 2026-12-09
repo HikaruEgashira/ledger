@@ -10,6 +10,7 @@ import { readLedger, toCard } from "./ledger.ts";
 import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, escalateStuck, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
+import { inActiveHours, runPolicy } from "./lib/run-budget.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
@@ -39,6 +40,13 @@ const { values: args } = parseArgs({
 });
 if (!HOSTS.includes(args.host)) throw new Error(`--host must be one of ${HOSTS.join(", ")}`);
 if (!(Number(args.interval) >= 30)) throw new Error("--interval must be at least 30 seconds");
+
+// Off hours GitHub-polling loops slow down; the queue loop keeps its pace so a mention still starts a worker at once.
+const OFF_HOURS_FACTOR = 10;
+const loopMs = () => {
+  const base = Math.max(60, Number(args.interval)) * 1000;
+  return inActiveHours(runPolicy(localConfig(join(ROOT, "config/config.toml"))).activeHours, Date.now()) ? base : base * OFF_HOURS_FACTOR;
+};
 
 const HEADERS = { "Cache-Control": "no-store", "Content-Security-Policy": CSP };
 const json = (body: unknown) => Response.json(body, { headers: HEADERS });
@@ -126,7 +134,7 @@ async function authoredLoop() {
       syncState = { running: true, next_at: null };
       await authoredTick();
     }
-    const ms = Math.max(60, Number(args.interval)) * 1000;
+    const ms = loopMs();
     syncState = { running: false, next_at: enabled ? Date.now() + ms : null };
     await new Promise<void>((done) => {
       const t = setTimeout(done, ms);
@@ -206,7 +214,7 @@ async function loop() {
     } catch (e) {
       console.error(`error: db ingest: ${(e as Error).message}`);
     }
-    await Bun.sleep(Number(args.interval) * 1000);
+    await Bun.sleep(loopMs());
   }
 }
 
