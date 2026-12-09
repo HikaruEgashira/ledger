@@ -172,6 +172,12 @@ describe("takenByOther", () => {
     expect(targets([row({})], none, me).length).toBe(0);
     expect(targets([row({ review_request: { active: true } })], none, me).length).toBe(1);
   });
+  it("skips a head I already approved on GitHub, even without ledger evidence", () => {
+    const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
+    expect(targets([mine("h")], none, me).length).toBe(0);
+    expect(targets([mine("old")], none, me).length).toBe(1);
+    expect(targets([mine("h", "peer")], none, me).length).toBe(1);
+  });
 });
 
 describe("queue targets", () => {
