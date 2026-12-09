@@ -2,7 +2,7 @@ import { describe, expect, it, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, exitPath, pausedUntil, queuePath, readQueue, recordExit, tick } from "./queue.ts";
+import { CONFIG_PAUSE_MS, exitPath, pausedUntil, queuePath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { normalizeChecks } from "./reviewctl/core.ts";
 
@@ -420,4 +420,9 @@ describe("launch failures", () => {
     expect(launchFailed(0)).toBe(false);
     expect(launchFailed(null)).toBe(false);
   });
+});
+
+test("review prompt reads the skill from the repo instead of a slash command", () => {
+  expect(reviewPrompt("/review-ledger-prs Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
+  expect(reviewPrompt("Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
 });
