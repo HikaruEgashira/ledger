@@ -8,6 +8,7 @@ import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { oneShot } from "./lib/worker.ts";
 import { githubBudget } from "./lib/github-budget.ts";
+import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
 import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { summarize, withSessionId } from "./session-summary.ts";
@@ -159,6 +160,7 @@ export function plan(
   limit = CONCURRENCY,
   authoredLimit = AUTHORED_CONCURRENCY,
   startBudget?: (running: number) => number,
+  gate?: Gate,
 ): { queue: Queue; start: Job[] } {
   const iso = new Date(now).toISOString();
   const want = new Map(wanted.map((t) => [t.url, t]));
@@ -170,16 +172,17 @@ export function plan(
     if (r.job) next[url] = r.job as Job;
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
+  // A clean exit (e.g. a requested-PR hold) was the worker's own verdict, not an outage.
   if (succeeded)
     for (const j of Object.values(next))
-      if (j.state === "exhausted" && !j.peer_ok && (j.revivals ?? 0) < MAX_REVIVALS)
+      if (j.state === "exhausted" && !j.peer_ok && j.exit_code !== 0 && (j.revivals ?? 0) < MAX_REVIVALS)
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
     if (!next[t.url]) next[t.url] = freshJob(t, iso);
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
-    .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now))
+    .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
     .sort((a, b) => a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
   // Own-PR responders and work-tool task workers each get their own cap.
   const busy: Record<string, number> = {};
@@ -360,6 +363,9 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     }
   }
   writeQueue(root, q);
+  if (job.session_id)
+    appendRun(root, { event: "exit", at: new Date().toISOString(), url, kind: job.kind ?? "review", session_id: job.session_id, exit_code: code,
+      ...runUsage(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), job.session_id) });
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.kind && GATED_KINDS.has(job.kind) && !launchFailed(code))
     record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
@@ -412,6 +418,16 @@ function startBudget(root: string, running: number, now: number): number {
   return gh.starts;
 }
 
+const lastHold = new Map<string, string>();
+/** Log a held job once per reason change, so a 60 s tick does not flood the log. */
+function logHold(url: string, reason: string | null): string | null {
+  if ((lastHold.get(url) ?? null) !== reason) {
+    if (reason) console.log(JSON.stringify({ event: "QUEUE_HELD", url, reason }));
+    reason ? lastHold.set(url, reason) : lastHold.delete(url);
+  }
+  return reason;
+}
+
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
   const wanted = [
@@ -420,8 +436,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
     ...security.map((t) => ({ ...t, kind: "security" as const })),
   ];
+  const cfg = localConfig(join(root, "config/config.toml"));
+  const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, gate(j)));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
@@ -469,6 +487,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
+        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, kind: job.kind ?? "review", session_id: sid, model: job.model });
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.
