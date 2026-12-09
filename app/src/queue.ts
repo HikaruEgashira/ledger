@@ -120,11 +120,21 @@ export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitte
 
 const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
 
+/** My APPROVED review already sits on the current head (e.g. written straight to GitHub): another review cannot change the verdict. */
+export function selfApprovedHead(r: Row, selves: Set<string>): boolean {
+  const head = r.live?.headRefOid;
+  if (!head) return false;
+  return ((r.live?.latestReviews ?? []) as Row[]).some(
+    (v) => v?.state === "APPROVED" && v?.commit?.oid === head && selves.has(String(v?.author?.login ?? "").toLowerCase()),
+  );
+}
+
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
     const kind = targetKind(targetFacts(r, excluded, selves));
     if (!kind) continue;
+    if (kind === "review" && selfApprovedHead(r, selves)) continue;
     const reqs = reviewRequests(r);
     const scope = scopeOf(reqs);
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
