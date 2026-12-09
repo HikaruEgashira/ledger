@@ -56,6 +56,10 @@ Read first: the full item (conversation or ticket and its comments), `logs/decis
 
 This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner C-FO`, then `gh search code '<message text or identifier>' --owner C-FO` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
 
+## Logs asked of me
+
+When a request asks me to check logs (WAF blocks, source IPs, User-Agents, access or error logs at given times), query SIEM (`fdev-opensearch-siem` MCP: `list_indices` to find the index, then `search_index` / `count_documents` around the stated times, ±10 minutes, JST→UTC) before answering. Report what the logs show (e.g. source IP, UA, rule, count) as measured, with the index and time window used. Never reply "not checked yet" while SIEM is reachable; when it is not (index missing, access denied), name the index and query you tried, and point to the raw source the thread gives (e.g. an S3 path) as the next step. Quote only the fields asked for, never request bodies or personal data.
+
 ## Triage (ball `triage`)
 
 A `triage` task is an item with new activity that nobody has judged yet. Before acting:
@@ -69,7 +73,7 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 
 ## Act, by axis
 
-- `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, create or update a ticket). Reply where the request was made, as the connector says.
+- `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
 - `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Alerts
