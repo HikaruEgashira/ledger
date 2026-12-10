@@ -177,6 +177,15 @@ describe("takenByOther", () => {
     expect(targets([mine("h")], none, me).length).toBe(0);
     expect(targets([mine("old")], none, me).length).toBe(1);
     expect(targets([mine("h", "peer")], none, me).length).toBe(1);
+    // gh pr view: latestReviews carries an empty commit.oid; the head is in reviews.
+    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
+    const rev = (state: string, oid: string, login = "me") => ({ author: { login }, state, commit: { oid } });
+    expect(targets([gh([rev("APPROVED", "h")])], none, me).length).toBe(0);
+    expect(targets([gh([rev("APPROVED", "h"), rev("COMMENTED", "h")])], none, me).length).toBe(0);
+    expect(targets([gh([rev("APPROVED", "old")])], none, me).length).toBe(1);
+    expect(targets([gh([rev("APPROVED", "h"), rev("CHANGES_REQUESTED", "h")])], none, me).length).toBe(1);
+    expect(targets([gh([rev("APPROVED", "h")], "DISMISSED")], none, me).length).toBe(1);
+    expect(targets([gh([rev("APPROVED", "h", "peer")])], none, me).length).toBe(1);
   });
 });
 
