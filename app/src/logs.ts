@@ -100,6 +100,9 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
   for (const j of Object.values(queue))
     if (j.state === "exhausted")
       out.push({ source: "alert", level: "error", ts: j.finished_at ?? now, links: [j.url], msg: `queue retry exhausted (${j.attempts}/${MAX_RETRIES}); waiting for a new head or another worker to succeed` });
+  const pause: Record<string, any> = existsSync(join(root, "logs/review-poller/rate-limit.json")) ? JSON.parse(readFileSync(join(root, "logs/review-poller/rate-limit.json"), "utf8")) : {};
+  if (pause.reason === "write_token_saml_revoked" && Date.parse(pause.until) > Date.parse(now))
+    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until it is re-authorized (ghtkn C-FO/write)" });
   for (const r of rows)
     if (r.last_error)
       out.push({ source: "alert", level: r.status === "delivery_abandoned" || /delivery monitoring gave up/.test(r.last_error) ? "info" : "error", ts: r.last_error_at ?? r.last_synced_at ?? now, links: [r.url], msg: `ledger last_error: ${JSON.stringify(r.last_error)}` });

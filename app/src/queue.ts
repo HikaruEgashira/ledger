@@ -337,6 +337,9 @@ export const launchFailed = (code: number | null) => code === 126 || code === 12
 export const CONFIG_PAUSE_MS = 15 * 60_000;
 export const configFailed = (code: number | null) => code === 78;
 
+// The write token lost the org's SAML grant: every approve 403s until a human re-authorizes it, so reviews only burn the usage limit.
+export const WRITE_REVOKED_RE = /Resource protected by organization SAML enforcement|token's access was revoked/;
+
 function readFrom(path: string, offset: number): string {
   try {
     const buf = readFileSync(path);
@@ -351,9 +354,18 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
   const job = q[url];
   if (!job || job.pid !== pid) return;
   job.exit_code = code;
+  const output = readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
+  if (WRITE_REVOKED_RE.test(output)) {
+    // Pause only: the job itself settles as usual, so the paused review reruns once the token is re-authorized.
+    const until = Date.now() + CONFIG_PAUSE_MS;
+    if (until > pausedUntil(root)) {
+      store.writeJson(rateLimitPath(root), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason: "write_token_saml_revoked" }, 2);
+      console.log(JSON.stringify({ event: "WRITE_TOKEN_REVOKED", until: new Date(until).toISOString(), url }));
+    }
+  }
   if (code !== 0) {
     // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
-    const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), Date.now());
+    const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(output, Date.now());
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
       if (until > pausedUntil(root)) {
