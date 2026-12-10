@@ -511,7 +511,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
-        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model });
+        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model });
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.
