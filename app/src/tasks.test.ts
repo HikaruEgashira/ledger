@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -113,6 +113,19 @@ describe("intake follow-up", () => {
     const r = merge([], [I({ ball: "theirs", activity: "2026-11-24T00:00:00Z" })], "2026-11-24T00:00:00.000Z").rows[0]!;
     expect(r.follow_up_at).toBe("2026-11-26T00:00:00.000Z");
     expect(taskTargets([r], Date.parse("2026-11-26T00:00:01Z")).length).toBe(1);
+  });
+});
+
+describe("taskTargets quiet window", () => {
+  const row = (o: Partial<TaskRow>): TaskRow =>
+    ({ id: "slack:C1:1.1", source: "slack", axis: "review", url: "u", title: "t", counterpart: "", ball: "triage", activity: "2026-12-10T00:00:00Z", intake_at: "2026-12-01T00:00:00Z", synced_at: "", ...o }) as TaskRow;
+  const t0 = Date.parse("2026-12-10T00:00:00Z");
+  it("waits for a moving conversation to pause before waking", () => {
+    expect(taskTargets([row({})], t0 + QUIET_MS - 1)).toEqual([]);
+    expect(taskTargets([row({})], t0 + QUIET_MS).length).toBe(1);
+  });
+  it("does not delay my ball", () => {
+    expect(taskTargets([row({ ball: "mine" })], t0 + 1).length).toBe(1);
   });
 });
 
