@@ -24,3 +24,4 @@ Call `getAccessibleAtlassianResources` first and pass the returned `cloudId` to 
 
 - Answer or report in an issue comment. Create or update issues when that is the request and within my role.
 - Moving an issue to Done is the counterpart's call unless I own the issue.
+- An issue I am assignee or reporter of and that is not Done is an owned ticket: its `ball` is `mine` or `theirs` (with a follow-up) until the work is verified done, never `done` because nobody asked me anything. Follow "Drive an owned ticket" in `respond-tasks`. Keep the plan as a checklist in the description and update it as steps finish.
