@@ -126,12 +126,17 @@ export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitte
 const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
 
 /** My APPROVED review already sits on the current head (e.g. written straight to GitHub): another review cannot change the verdict. */
+// gh's latestReviews leaves commit.oid empty, so the head comes from the full review history; latestReviews only confirms it still stands.
 export function selfApprovedHead(r: Row, selves: Set<string>): boolean {
   const head = r.live?.headRefOid;
   if (!head) return false;
-  return ((r.live?.latestReviews ?? []) as Row[]).some(
-    (v) => v?.state === "APPROVED" && v?.commit?.oid === head && selves.has(String(v?.author?.login ?? "").toLowerCase()),
-  );
+  const mine = (v: Row) => selves.has(String(v?.author?.login ?? "").toLowerCase());
+  const latest = ((r.live?.latestReviews ?? []) as Row[]).filter(mine);
+  if (latest.some((v) => v?.state === "APPROVED" && v?.commit?.oid === head)) return true;
+  if (!latest.some((v) => v?.state === "APPROVED")) return false;
+  const verdicts = ((r.live?.reviews ?? []) as Row[]).filter((v) => mine(v) && v?.state !== "COMMENTED" && v?.state !== "PENDING");
+  const last = verdicts[verdicts.length - 1];
+  return last?.state === "APPROVED" && last?.commit?.oid === head;
 }
 
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
