@@ -408,6 +408,17 @@ describe("usage limit", () => {
     const s = plan(readQueue(root), [T(1)], before + 1, dead);
     expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0 });
   });
+  it("pauses when the write token lost its SAML grant, even on a clean exit", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-saml-"));
+    const r = plan({}, [T(1)], 0, dead);
+    r.queue[T(1).url].pid = 9;
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), "gh: Resource protected by organization SAML enforcement. Your token's access was revoked.\n");
+    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    const before = Date.now();
+    recordExit(root, T(1).url, 9, 0);
+    expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
+  });
   it("starts nothing while paused", () => {
     expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);
   });
