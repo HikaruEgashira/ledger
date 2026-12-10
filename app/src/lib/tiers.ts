@@ -18,6 +18,8 @@ export const SCOPE_MODEL: Record<string, Tier> = {
   "authored-conflicting": HAIKU,
   "authored-needs_reviewer": HAIKU,
   watched: HAIKU,
+  // Orchestrating a staged ticket needs more than haiku; sonnet is off the haiku/default ladder, so evolve() never moves it.
+  drive: { model: "sonnet", effort: "high" },
 };
 // Only kinds whose exit code is a live re-check (the ball left the author / task closed) are a trustworthy verifier.
 export const GATED_KINDS = new Set(["authored", "task"]);
