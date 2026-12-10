@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -296,5 +296,51 @@ describe("counterpartActivity", () => {
     expect(counterpartActivity("2026-12-07T08:25:48Z", more, self)).toBe("2026-12-07T08:25:48Z");
     expect(counterpartActivity("2026-12-07T08:21:26Z", thread, new Set())).toBe("2026-12-07T08:21:26Z");
     expect(counterpartActivity("2026-12-07T08:21:26Z", undefined, self)).toBe("2026-12-07T08:21:26Z");
+  });
+});
+
+// formal/Formal/Group.lean: one request across a ticket (primary) and the Slack thread it was asked in (member).
+describe("owed replies (Group.lean)", () => {
+  const at = "2026-12-10T00:00:00Z";
+  const T = (id: string, source: "slack" | "jira", o: Partial<TaskRow> = {}): TaskRow =>
+    ({ id, source, axis: "review", url: "u", title: id, counterpart: "", ball: "mine", activity: "1", intake_at: at, synced_at: "", ...o }) as TaskRow;
+  const ticket = T("jira:SEC-1", "jira", { ball: "theirs" });
+  const thread = T("slack:C1:1.1", "slack", { links: ["https://x.atlassian.net/browse/SEC-1"] });
+  const permalink = "https://x.slack.com/archives/C1/p1000000002000000?thread_ts=1.1&cid=C1";
+  it("GR2: grouping keeps a conversation open with a reply owed, and closes the rest", () => {
+    const rows = settleMembers([ticket, thread, T("slack:C2:2.2", "slack", { via: "keyword", links: ["https://x.atlassian.net/browse/SEC-1"] })], "jira:SEC-1", at);
+    const m = rows.find((r) => r.id === "slack:C1:1.1")!;
+    expect(m.ball).toBe("theirs");
+    expect(m.owes).toEqual({ to: "jira:SEC-1", since: at });
+    expect(m.follow_up_at).toBeTruthy();
+    expect(rows.find((r) => r.id === "slack:C2:2.2")!.ball).toBe("done");
+  });
+  it("GR3/GR4: an owed member and its primary cannot be closed before the reply", () => {
+    const rows = settleMembers([ticket, thread], "jira:SEC-1", at);
+    expect(closeBlocker(rows, "slack:C1:1.1")).toContain("owes a reply");
+    expect(closeBlocker(rows, "jira:SEC-1")).toContain("slack:C1:1.1");
+    expect(staleDone(rows.map((r) => ({ ...r, activity: "2026-01-01T00:00:00Z" })), Date.parse(at), 1)).toEqual(["jira:SEC-1"]);
+  });
+  it("GR5: new Slack activity reopens triage and keeps the owed reply; a sync reporting done does not close it", () => {
+    const [, m] = settleMembers([ticket, thread], "jira:SEC-1", at);
+    const moved = merge([m!], [{ ...I({ id: m!.id, source: "slack", url: permalink, ball: "triage", activity: "2" }) }], at).rows[0]!;
+    expect(moved.ball).toBe("triage");
+    expect(moved.owes).toBeTruthy();
+    expect(merge([m!], [I({ id: m!.id, source: "slack", url: permalink, ball: "done", activity: "1" })], at).rows[0]!.ball).toBe("theirs");
+  });
+  it("GR3/GR6: only a reply in the member's thread, after GitHub shows the PRs merged, discharges it", () => {
+    const [, m] = settleMembers([ticket, thread], "jira:SEC-1", at);
+    const pr = "https://github.com/o/r/pull/5";
+    expect(() => applyReply(m!, permalink, [pr], () => false, at)).toThrow("not merged");
+    expect(() => applyReply(m!, permalink, [], () => true, at)).toThrow("--pr");
+    expect(() => applyReply(m!, "https://x.slack.com/archives/C9/p1000000003000000", [pr], () => true, at)).toThrow("thread");
+    const done = applyReply(m!, permalink, [pr], () => true, at);
+    expect(done).toMatchObject({ ball: "done", owes: undefined, replied: { url: permalink, at, prs: [pr] } });
+    expect(closeBlocker([ticket, done], "jira:SEC-1")).toBeNull();
+    expect(() => applyReply(done, permalink, [pr], () => true, at)).toThrow("owes no reply");
+  });
+  it("GR7: an owed reply whose timer fired wakes the primary", () => {
+    const rows = [ticket, { ...thread, ball: "theirs" as const, owes: { to: "jira:SEC-1", since: at }, follow_up_at: "2026-12-01T00:00:00Z" }];
+    expect(taskTargets(rows, Date.parse(at)).map((t) => t.url)).toEqual(["jira:SEC-1"]);
   });
 });

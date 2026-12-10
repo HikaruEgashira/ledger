@@ -77,6 +77,13 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
 | G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
 | G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
+| GR1 | 返信を負うメンバーは閉じない。返信義務は会話（system of record でも keyword でも watched でもない）にだけ生じる | `Formal.Group.step_inv` | `tasks.ts` `settleMembers`、`owesReply`、`closeBlocker`、`staleDone`、`merge` |
+| GR2 | primary へのまとめは、依頼のあった会話を閉じず、返信を負わせて結果待ちにする | `Formal.Group.group_owes_conversation` | `tasks.ts` `settleMembers` |
+| GR3 | 返信義務を消せるのは、GitHub で答えの PR が merge された後に、そのスレッドへ返信したときだけ | `Formal.Group.discharge_only_by_reply`、`run_discharge` | `tasks.ts` `applyReply`、`closeBlocker` |
+| GR4 | primary（チケット）を閉じられるのは、全メンバーへの返信が済んだ後だけ | `Formal.Group.primary_done_needs_replies` | `tasks.ts` `closeBlocker` |
+| GR5 | スレッドの新しい発言は triage に戻すが返信義務は残す | `Formal.Group.activity_keeps_owes` | `tasks.ts` `merge` |
+| GR6 | 依頼を満たしたと扱うのは GitHub の merge だけ | `Formal.Group.fulfilled_only_by_github` | `tasks.ts` `applyReply` (`gh pr view`) |
+| GR7 | 答えの PR が merge されていれば、返信は常に可能（返信義務の timer は primary を起こす） | `Formal.Group.reply_enabled` | `tasks.ts` `taskTargets` |
 | RC1 | 障害後どんな状態のエントリでも、世界にまだある target は sync 後に必ずエントリを持つ（仕事を失わない） | `Formal.Reconcile.tracked` | `reconcile.ts` `reconcileJob`、`freshJob` |
 | RC2 | target が消えたエントリは、worker が生きていない限り消える | `Formal.Reconcile.vanished` | 同上 |
 | RC3 | 自己安定化: 障害でどんな状態に残ったエントリも、世界の head が変わるか、自分のレビュー以外の活動・CI が変わったら、新規に作るのと同じエントリになる | `Formal.Reconcile.converges` | 同上 |

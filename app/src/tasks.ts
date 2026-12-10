@@ -64,6 +64,10 @@ export interface TaskRow {
   reviews?: string[];
   /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
   reviews_activity?: string;
+  /** A reply is owed in this member's own thread since it was grouped into `to` (formal/Formal/Group.lean). */
+  owes?: { to: string; since: string };
+  /** The owed reply as posted: its permalink and the merged PRs that answered the request. */
+  replied?: { url: string; at: string; prs: string[] };
   intake_at: string;
   synced_at: string;
 }
@@ -169,7 +173,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
       by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
       changed.push(i.id);
-    } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" ? { ball: "done" as Ball } : {}) });
+    } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" && !old.owes ? { ball: "done" as Ball } : {}) });
   }
   return { rows: [...by.values()], changed };
 }
@@ -226,7 +230,8 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const members = gs.get(r.id)!.members.map((m) => byId.get(m)!);
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
-    const moved = members.some((m) => m.ball === "triage"); // new activity on a linked thread/issue
+    // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
+    const moved = members.some((m) => m.ball === "triage" || (m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now));
     if (r.ball !== "mine" && r.ball !== "triage" && !due && !answered && !moved) continue;
     out.push({
       url: r.id,
@@ -426,7 +431,7 @@ function groupLatest(rows: TaskRow[]): (id: string) => number {
 export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
   if (!days) return [];
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
 const inScope = (rows: TaskRow[], now = Date.now()) => {
@@ -559,13 +564,47 @@ function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
   return { links: [...new Set([...(r.links ?? []), ...add])] };
 }
 
-/** The primary's record covers its linked members: they leave triage until their own source moves again. */
-function settleMembers(path: string, id: string): void {
-  const rows = readTasks(path);
+/** Someone asked me there, so they are owed a reply in their own thread (Group.lean `conversation`). */
+export const owesReply = (r: TaskRow): boolean => !sourceOf(r.id)?.record && !r.via && !r.for && r.source !== "host-resource";
+/** The primary's record covers its linked members (Group.lean `group`): a conversation waits on the outcome and owes a reply; anything else closes. */
+export function settleMembers(rows: TaskRow[], id: string, now: string): TaskRow[] {
   const g = groups(rows).get(id);
-  if (!g || g.primary !== id || !g.members.length) return;
-  for (const m of g.members) update(path, m, (r) => (r.ball === "done" ? r : { ...r, ball: "done", note: `grouped into ${id}`, question: undefined, options: undefined }));
+  if (!g || g.primary !== id || !g.members.length) return rows;
+  const ms = new Set(g.members);
+  const follow = new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString();
+  return rows.map((r) => {
+    if (!ms.has(r.id) || r.ball === "done") return r;
+    const base = { ...r, question: undefined, options: undefined };
+    return owesReply(r)
+      ? { ...base, ball: "theirs" as Ball, owes: r.owes ?? { to: id, since: now }, follow_up_at: follow, note: `grouped into ${id}: 結果が出たらこのスレッドへ返信` }
+      : { ...base, ball: "done" as Ball, note: `grouped into ${id}` };
+  });
 }
+function settleGroup(path: string, id: string): void {
+  const now = new Date().toISOString();
+  withLedgerLock(path, () => writeTasks(path, settleMembers(readTasks(path), id, now)));
+}
+/** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
+export function closeBlocker(rows: TaskRow[], id: string): string | null {
+  const r = rows.find((x) => x.id === id);
+  if (r?.owes) return `${id} owes a reply in its thread: use \`reply ${id} --url <permalink> --pr <merged PR>\``;
+  const g = groups(rows).get(id);
+  const owed = g && g.primary === id ? g.members.filter((m) => rows.find((x) => x.id === m)?.owes) : [];
+  return owed.length ? `members still owed a reply: ${owed.join(",")}` : null;
+}
+/** Group.lean `reply`: the permalink is in the member's own thread and every PR that answered it is merged (GitHub, read live). */
+export function applyReply(r: TaskRow, url: string, prs: string[], merged: (pr: string) => boolean, now: string): TaskRow {
+  if (!r.owes) throw new Error(`${r.id} owes no reply`);
+  if (idFromUrl(url) !== r.id) throw new Error(`--url must be a message in ${r.id}'s thread: ${url}`);
+  if (!prs.length) throw new Error("--pr is required: the merged PRs that answered the request");
+  const open = prs.filter((u) => !merged(u));
+  if (open.length) throw new Error(`not merged yet: ${open.join(",")}`);
+  return { ...r, ball: "done", owes: undefined, follow_up_at: undefined, replied: { url, at: now, prs }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
+}
+const ghMerged = (pr: string): boolean => {
+  const x = Bun.spawnSync(["gh", "pr", "view", pr, "--json", "state", "-q", ".state"], { stdout: "pipe", stderr: "inherit" });
+  return x.exitCode === 0 && x.stdout.toString().trim() === "MERGED";
+};
 
 if (import.meta.main) {
   const { values: v, positionals: p } = parseArgs({
@@ -590,13 +629,15 @@ if (import.meta.main) {
       "monthly-usd": { type: "string" },
       "plan-search": { type: "string" },
       phase: { type: "string" },
+      url: { type: "string" },
+      pr: { type: "string", multiple: true },
     },
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
-  const need = ["record", "dispatch", "check", "decide", "show", "link"];
+  const need = ["record", "dispatch", "check", "decide", "show", "link", "reply"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -660,8 +701,10 @@ if (import.meta.main) {
     const fu = v["follow-up"];
     if (fu && Number.isNaN(Date.parse(fu))) throw new Error("--follow-up must be ISO 8601");
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
+    const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
+    if (blocked) throw new Error(blocked);
     update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined }));
-    settleMembers(path, id!);
+    settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);
   }
@@ -678,8 +721,15 @@ if (import.meta.main) {
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
     update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
-    settleMembers(path, id!);
+    settleGroup(path, id!);
     console.log(`dispatched\t${id}`);
+    process.exit(0);
+  }
+  if (cmd === "reply") {
+    if (!v.url) throw new Error("--url is required: the permalink of the posted reply");
+    const pr = prUrls(v.pr ?? []);
+    update(path, id!, (r) => applyReply(r, v.url!, pr, ghMerged, new Date().toISOString()));
+    console.log(`replied\t${id}`);
     process.exit(0);
   }
   if (cmd === "decide") {
@@ -690,7 +740,7 @@ if (import.meta.main) {
   const r = readTasks(path).find((r) => r.id === id);
   const ok = settled(r);
   // A run that left the primary settled covers its members even when it had nothing new to record.
-  if (ok) settleMembers(path, id!);
+  if (ok) settleGroup(path, id!);
   console.log(`${ok ? "done" : "still-mine"}\t${id}\t${r?.ball ?? "missing"}`);
   process.exit(ok ? 0 : 1);
 }

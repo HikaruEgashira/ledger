@@ -87,3 +87,11 @@ import Formal
 #print axioms Formal.Action.bad_evidence_reviews
 #print axioms Formal.Action.draft_never_approved
 #print axioms Formal.Action.incident_human
+#print axioms Formal.Group.step_inv
+#print axioms Formal.Group.group_owes_conversation
+#print axioms Formal.Group.discharge_only_by_reply
+#print axioms Formal.Group.primary_done_needs_replies
+#print axioms Formal.Group.activity_keeps_owes
+#print axioms Formal.Group.fulfilled_only_by_github
+#print axioms Formal.Group.reply_enabled
+#print axioms Formal.Group.run_discharge

@@ -194,6 +194,30 @@
       "theorems": [
         "reviewAction"
       ]
+    },
+    {
+      "code": "app/src/tasks.ts",
+      "symbols": [
+        "settleMembers",
+        "owesReply",
+        "closeBlocker",
+        "applyReply",
+        "staleDone",
+        "merge",
+        "taskTargets"
+      ],
+      "lean": "Formal/Group.lean",
+      "theorems": [
+        "step",
+        "step_inv",
+        "group_owes_conversation",
+        "discharge_only_by_reply",
+        "primary_done_needs_replies",
+        "activity_keeps_owes",
+        "fulfilled_only_by_github",
+        "reply_enabled",
+        "run_discharge"
+      ]
     }
   ],
   "host": [
