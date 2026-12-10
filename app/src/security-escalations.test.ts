@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, verdictError, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
+import { append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, verdictError, recordError, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
 import { plan, type Target } from "./queue.ts";
 
 const cfg = config({
@@ -173,5 +173,15 @@ describe("verdict", () => {
     expect(verdictError("strong", { basis: "named-issuance", issuance: "1b5f2165", record: rec })).toBeNull();
     expect(verdictError("weak", {})).toBeNull();
     expect(verdictError("none", {})).toBeNull();
+  });
+});
+
+describe("recordError", () => {
+  it("never records a permission-blocked finding as posted", () => {
+    expect(recordError("weak", {})).toBeNull();
+    expect(recordError("none", { blocked: "cloudtrail:LookupEvents" })).toBeNull();
+    expect(recordError("none", { blocked: "x", comment: URL + "#issuecomment-1" })).toMatch(/never posted/);
+    expect(recordError("weak", { blocked: "x" })).toMatch(/none/);
+    expect(recordError("none", { blocked: " " })).toMatch(/needs/);
   });
 });
