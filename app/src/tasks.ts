@@ -232,7 +232,8 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       url: r.id,
       kind: "task",
       // Watched people's tasks only ever get read and dispatched, so they route as their own scope.
-      scope: r.for ? "watched" : r.axis,
+      // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
+      scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
       head: [r.activity, ...members.map((m) => m.activity)].join("|"),
       updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? ""].join("|"),
       priority: r.axis === "review" ? 55 : 65,

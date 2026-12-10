@@ -257,7 +257,7 @@ export function argv(root: string, job: Job): string[] {
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
   if (job.kind === "security") return securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
   if (job.kind === "task")
-    return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
+    return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
     return oneShot(command, `Read ${RESPOND_SKILL} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
   const scope = (config.scopes ?? []).find((s: any) => s.name === job.scope);
