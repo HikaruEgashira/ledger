@@ -461,3 +461,11 @@ test("review prompt reads the skill from the repo instead of a slash command", (
   expect(reviewPrompt("/review-ledger-prs Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
   expect(reviewPrompt("Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
 });
+
+describe("cancelled checks", () => {
+  it("count as pending, not failed: a run cancelled by an expired environment approval has no verdict", () => {
+    const checks = normalizeChecks([{ __typename: "CheckRun", name: "plan", status: "COMPLETED", conclusion: "CANCELLED", completedAt: "2026-12-08T04:37:56Z" }]);
+    expect(checks[0].state).toBe("pending");
+    expect(ciKey(checks, Date.parse("2026-12-10T00:00:00Z"))).toBe("ci:pending");
+  });
+});

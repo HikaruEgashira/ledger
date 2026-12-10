@@ -273,6 +273,8 @@ export function normalizeChecks(items: Obj[] | null | undefined, fallbackSince =
     let state: CheckState;
     if (item.__typename === "CheckRun" || "conclusion" in item) {
       if (item.status !== "COMPLETED") state = "pending";
+      // A run cancelled before it finished (an environment approval that expired) has no verdict yet: it is re-run, not a failure.
+      else if (item.conclusion === "CANCELLED") state = "pending";
       else if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(item.conclusion)) state = "success";
       else state = "failure";
     } else {
