@@ -68,13 +68,27 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 2. Axis = who originated the request, judged from the substance. Who posted, who is mentioned, or which tool relayed it does not decide it; a message posted by a bot or tool on someone's behalf is that person's.
 3. One request is one task: link the places it lives (see "One request, one group") instead of closing them separately.
 4. Acknowledgements count as replies (the connector says what counts, such as reactions). Before treating anything as open, check whether it was already settled elsewhere (linked PR merged, LGTM written in the doc, reply or button pressed in the source).
-5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive draft, see "Proactive draft pull requests".
+5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive draft, see "Proactive draft pull requests".
 6. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
 - `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
+
+## Drive an owned ticket
+
+An owned ticket is a task whose ticket I am assignee or reporter of and whose status is not Done (typically a project ticket such as SECURITY-*). Its ball is never `done` while steps remain. The ticket description's checklist is the plan; if it has none, write one in the description first (steps in order, each `- [ ] <step> (needs: <prerequisite>)`).
+
+Each run:
+
+1. Read the checklist and the live state of every linked PR (`gh pr view`). Merged is not applied: for infra repos a step is satisfied only when its apply or deploy is proven (the apply workflow succeeded on the merge commit, or the release shows the new version), never by merge alone.
+2. Tick the steps whose evidence you just read (`- [x]`, with the PR or run URL).
+3. Take the first unticked step whose `needs:` are satisfied and do exactly that one step as in "Changes as pull requests" (PR as the user, reviewer and Slack request per the user's instructions, auto merge where the repository allows it). `link` every PR you create to this task.
+4. Record: `record <ID> --ball theirs --follow-up <ISO> --note "<step> 待ち: <what it waits on>"`. Follow-up = next business day 10:00 JST, or 1 hour when it waits on CI or apply. The queue runs you again when a linked PR changes state or the timer fires.
+5. When every step is ticked and the ticket's outcome is verified on the real system (the feature works, the monitor is clean), move the ticket to Done and `record --ball done`. Nothing else closes an owned ticket.
+
+A step that needs a person's decision, an irreversible operation or a policy exception is a dispatch (see below); all other steps proceed without asking.
 
 ## Alerts
 
