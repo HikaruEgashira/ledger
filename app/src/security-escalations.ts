@@ -68,15 +68,6 @@ export interface Config {
   severities: Record<string, keyof typeof PRIORITY>;
 }
 
-/** A finding with anything left unverified for lack of permission is never posted: --blocked records it without a comment, as none. */
-export function recordError(a: Attribution, v: { comment?: string; blocked?: string }): string | null {
-  if (v.blocked === undefined) return null;
-  if (!v.blocked.trim()) return "--blocked needs what could not be read";
-  if (v.comment) return "--blocked records a finding that was never posted: no --comment";
-  if (a !== "none") return "--blocked is recorded as --attribution none";
-  return null;
-}
-
 export function config(c: Record<string, any> = localConfig()): Config | null {
   const s = c.security_escalations;
   if (!s || typeof s !== "object") return null;
@@ -137,7 +128,7 @@ export type Event =
   | { event: "closed"; url: string; at: string; by: string; by_type: string; reason: string }
   | { event: "reopened"; url: string; at: string; by: string }
   | { event: "claimed"; url: string; at: string; cycle: number; label: string }
-  | { event: "triaged"; url: string; at: string; cycle: number; attribution: Attribution; note: string; comment?: string; basis?: StrongBasis; issuance?: string; record?: string; blocked?: string }
+  | { event: "triaged"; url: string; at: string; cycle: number; attribution: Attribution; note: string; comment?: string; basis?: StrongBasis; issuance?: string; record?: string }
   | { event: "asked"; url: string; at: string; cycle: number; question: string }
   /** The operator voids this cycle's investigations (e.g. the audit log was unreadable), so the Issue is investigated again. */
   | { event: "retriage"; url: string; at: string; cycle: number; reason: string };
@@ -185,8 +176,6 @@ export interface Escalation {
   /** Latest retriage of this cycle: part of the job key, so a finished job runs again. */
   voided?: string;
   attribution?: Attribution;
-  /** What this cycle's investigation could not read for lack of permission; nothing was posted. */
-  blocked?: string;
   verified_at?: string;
   /** Issue opened → verified closure. */
   ttv_ms?: number;
@@ -234,7 +223,6 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
       triaged: !!triage,
       voided: voided || undefined,
       attribution: triage?.attribution,
-      blocked: triage?.blocked,
       verified_at: verified,
       ttv_ms: verified ? Date.parse(verified) - Date.parse(o.at) : undefined,
       unresolved_ms: status === "verified" || status === "duplicate" ? undefined : now - Date.parse(o.at),
@@ -358,7 +346,6 @@ if (import.meta.main) {
       basis: { type: "string" },
       issuance: { type: "string" },
       record: { type: "string" },
-      blocked: { type: "string" },
       reason: { type: "string" },
       kind: { type: "string" },
       "plan-search": { type: "string" },
@@ -377,7 +364,7 @@ if (import.meta.main) {
   if (cmd === "list") {
     const all = fold(readEvents());
     if (v.json) console.log(JSON.stringify(all, null, 1));
-    else for (const e of all) console.log([e.trusted ? PRIORITY[e.severity] : "untrusted", e.status, `cycle:${e.cycle}`, e.blocked ? "blocked" : e.attribution ?? "-", e.url, e.title].join("\t"));
+    else for (const e of all) console.log([e.trusted ? PRIORITY[e.severity] : "untrusted", e.status, `cycle:${e.cycle}`, e.attribution ?? "-", e.url, e.title].join("\t"));
     process.exit(0);
   }
   if (cmd === "targets") {
@@ -390,7 +377,7 @@ if (import.meta.main) {
   }
   const e = url ? current(url) : undefined;
   if (!e) {
-    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL | --blocked T] [--basis own-credential|named-issuance --issuance ID --record URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
+    console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL] [--basis own-credential|named-issuance --issuance ID --record URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
     process.exit(2);
   }
   if (cmd === "show") {
@@ -403,10 +390,10 @@ if (import.meta.main) {
     if (!ATTRIBUTIONS.includes(a)) throw new Error(`--attribution must be ${ATTRIBUTIONS.join("|")}`);
     if (!v.note) throw new Error("--note is required");
     if (v.comment && !v.comment.startsWith(url + "#issuecomment-")) throw new Error("--comment must be a comment URL of this Issue");
-    const err = recordError(a, v) ?? verdictError(a, { basis: v.basis, issuance: v.issuance, record: v.record });
+    const err = verdictError(a, { basis: v.basis, issuance: v.issuance, record: v.record });
     if (err) throw new Error(err);
     const basis = a === "strong" ? { basis: v.basis as StrongBasis, issuance: v.issuance!.trim().slice(0, 200), record: v.record!.slice(0, 500) } : {};
-    append([{ event: "triaged", url: url!, at: new Date().toISOString(), cycle: e.cycle, attribution: a, note: v.note.slice(0, 500), ...(v.comment ? { comment: v.comment } : {}), ...(v.blocked ? { blocked: v.blocked.slice(0, 500) } : {}), ...basis }]);
+    append([{ event: "triaged", url: url!, at: new Date().toISOString(), cycle: e.cycle, attribution: a, note: v.note.slice(0, 500), ...(v.comment ? { comment: v.comment } : {}), ...basis }]);
     console.log(`triaged\t${url}\tcycle:${e.cycle}\t${a}`);
     process.exit(0);
   }
