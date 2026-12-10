@@ -45,7 +45,52 @@ describe("deploymentRows", () => {
     expect(posts).toEqual([
       { path: "repos/example-org/r/actions/runs/1/pending_deployments", body: { environment_ids: [10], state: "approved", comment: `ledger approved ${HEAD} (rv)` } },
     ]);
-    expect(out).toEqual([{ url, result: "deployment-approved", run: "run1", environments: ["review-gate"] }]);
+    expect(out).toEqual([
+      { url, result: "skip", run: "run1", environments: ["production"], reason: "environment not in deployment_environments" },
+      { url, result: "skip", run: "run1", environments: ["review-gate"], reason: "deployment_app cannot approve this environment" },
+      { url, result: "deployment-approved", run: "run1", environments: ["review-gate"], stage: "approved" },
+    ]);
+  });
+
+  it("opens a gate for a waiting_ci row whose diff was reviewed on the live head", () => {
+    const waiting = { url, status: "waiting_ci", decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
+    const { api, posts } = fakeApi([{ id: 1, head_sha: HEAD, event: "pull_request", html_url: "run1" }], { 1: [env("review-gate", 10)] });
+    expect(deploymentRows([waiting], ENVS, viewOf(live()), api)).toEqual([{ url, result: "deployment-approved", run: "run1", environments: ["review-gate"], stage: "reviewed" }]);
+    expect(posts[0].body.comment).toBe(`ledger reviewed the diff of ${HEAD}; only CI is outstanding`);
+  });
+
+  it("does not open a gate for waiting_ci without a wait_ci decision or after the head moved", () => {
+    for (const r of [
+      { url, status: "waiting_ci", live: { headRefOid: HEAD } },
+      { url, status: "waiting_ci", decision: { action: "wait_ci" }, live: { headRefOid: OTHER } },
+      { url, status: "waiting_ci", decision: { action: "changes_requested" }, live: { headRefOid: HEAD } },
+    ]) {
+      const { api, posts } = fakeApi([{ id: 1, head_sha: HEAD, event: "pull_request" }], { 1: [env("review-gate", 10)] });
+      expect(deploymentRows([r], ENVS, viewOf(live()), api)).toEqual([]);
+      expect(posts).toEqual([]);
+    }
+  });
+
+  it("re-runs a run cancelled before any job started, once", () => {
+    const waiting = { url, status: "waiting_ci", decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
+    const posts: string[] = [];
+    const api: Api = (args, input) => {
+      const path = args.at(-1)!;
+      if (input !== undefined) { posts.push(path); return "{}"; }
+      if (path.includes("status=waiting")) return JSON.stringify({ workflow_runs: [] });
+      if (path.includes("status=completed")) return JSON.stringify({ workflow_runs: [
+        { id: 7, head_sha: HEAD, event: "pull_request", conclusion: "cancelled", run_attempt: 1, html_url: "run7" },
+        { id: 8, head_sha: HEAD, event: "pull_request", conclusion: "cancelled", run_attempt: 2 },
+        { id: 9, head_sha: HEAD, event: "pull_request", conclusion: "cancelled", run_attempt: 1 },
+      ] });
+      if (path.endsWith("/runs/7/jobs")) return JSON.stringify({ jobs: [{ conclusion: "cancelled", steps: [] }] });
+      if (path.endsWith("/runs/9/jobs")) return JSON.stringify({ jobs: [{ conclusion: "cancelled", steps: [{ name: "x" }] }] });
+      return "{}";
+    };
+    expect(deploymentRows([waiting], ENVS, viewOf(live()), api)).toEqual([
+      { url, result: "deployment-rerun", run: "run7", reason: "cancelled before any job started (approval likely expired)" },
+    ]);
+    expect(posts).toEqual(["repos/example-org/r/actions/runs/7/rerun"]);
   });
 
   it("does nothing when the live head moved past the approval, or the PR is closed or draft", () => {
@@ -77,7 +122,7 @@ describe("deploymentRows", () => {
       return base(args, input);
     };
     expect(deploymentRows([row()], ENVS, viewOf(live()), api)).toEqual([
-      { url, result: "deployment-approved", run: "run1", environments: ["review-gate"] },
+      { url, result: "deployment-approved", run: "run1", environments: ["review-gate"], stage: "approved" },
       { url, result: "fail", run: "run2", reason: "422" },
     ]);
     expect(posts.length).toBe(1);
