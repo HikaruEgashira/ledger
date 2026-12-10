@@ -15,6 +15,15 @@ describe("runGate", () => {
     expect(gate({ ...job, head: "h2" })).toBeNull();
     expect(runGate([start(40), exit(11)], policy, NOW)(job)).toBeNull();
   });
+  it("holds a restart on unchanged inputs after a clean exit until the PR or CI moves", () => {
+    const seen = { ...start(70), updated: job.updated };
+    const exit = (m: number, code = 0): RunRecord => ({ event: "exit", at: ago(m), url: "u", exit_code: code });
+    expect(runGate([seen, exit(20)], policy, NOW)(job)).toBe("unchanged");
+    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:green" })).toBeNull();
+    expect(runGate([seen, exit(20, 1)], policy, NOW)(job)).toBeNull();
+    expect(runGate([seen, exit(61)], policy, NOW)(job)).toBeNull();
+    expect(runGate([start(70), exit(20)], policy, NOW)(job)).toBeNull();
+  });
   it("caps starts per URL per day", () => {
     expect(runGate([1, 2, 3, 4, 5, 6].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("daily_cap");
   });

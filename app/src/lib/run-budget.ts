@@ -8,6 +8,8 @@ export interface RunRecord {
   at: string;
   url: string;
   head?: string;
+  /** The job's `updated` key (activity + CI outcome) at start: same head and key means the run saw the same inputs. */
+  updated?: string;
   /** Signature of the human events (requests, mentions, replies, answers) the run was started for. */
   trigger?: string;
   kind?: string;
@@ -21,6 +23,8 @@ export interface RunRecord {
 export interface RunPolicy {
   /** Minimum gap from a run's exit to the next start on the same URL and head. 10 min: restarts after an exit had a median gap of 9 min (12/4-12/9); 10 defers 24% of starts by 5.8 min on average, 30 only reaches 32% at 23 min. */
   debounceMs: number;
+  /** After a clean exit, no restart on unchanged inputs (head and `updated`) for this long. 60 min: 41% of review spend on 12/9-12/10 reran unchanged inputs 10-15 min apart and reached the same hold. */
+  unchangedMs: number;
   /** Starts allowed per URL in the trailing 24 hours. */
   dailyRunsPerUrl: number;
   /** Claude spend (USD, as the CLI reports it) allowed in the trailing 24 hours; 0 disables the brake. */
@@ -37,6 +41,7 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
   const num = (v: unknown, d: number) => (typeof v === "number" && v >= 0 ? v : d);
   return {
     debounceMs: num(cfg.run_debounce_minutes, 10) * 60_000,
+    unchangedMs: num(cfg.run_unchanged_minutes, 60) * 60_000,
     dailyRunsPerUrl: num(cfg.run_daily_per_url, 6),
     dailyUsd: num(cfg.claude_daily_usd, 0),
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
@@ -100,10 +105,12 @@ export interface Gate {
 export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate {
   const byUrl = new Map<string, RunRecord[]>();
   const exitAt = new Map<string, number>();
+  const exitClean = new Map<string, boolean>();
   let spent = 0;
   for (const r of runs) {
     if (r.event === "exit") {
       spent += r.cost_usd ?? 0;
+      if (Date.parse(r.at) >= (exitAt.get(r.url) ?? 0)) exitClean.set(r.url, r.exit_code === 0);
       exitAt.set(r.url, Math.max(exitAt.get(r.url) ?? 0, Date.parse(r.at)));
     } else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
   }
@@ -125,6 +132,9 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
     const exited = exitAt.get(job.url) ?? 0;
     if (sameHead && exited >= last && now - exited < policy.debounceMs) return "debounce";
+    // A clean exit on the same inputs reaches the same hold again: wait for the PR or CI to move.
+    const unchanged = latest?.head === job.head && latest.updated !== undefined && latest.updated === job.updated;
+    if (unchanged && exited >= last && exitClean.get(job.url) && now - exited < policy.unchangedMs) return "unchanged";
     return null;
   };
 }
