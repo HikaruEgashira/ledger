@@ -181,7 +181,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
 export interface TaskTarget {
   url: string; // queue key: the task id
   kind: "task";
-  scope: Axis | "watched";
+  scope: Axis | "watched" | "drive";
   head: string;
   updated: string;
   priority: number;
@@ -220,6 +220,8 @@ export function groups(rows: TaskRow[]): Map<string, { primary: string; members:
 }
 const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.primary === id;
 
+/** Quiet time after the newest counterpart message before a woken task is worked. */
+export const QUIET_MS = 10 * 60_000;
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   const rows = inScope(all, now);
   const out: TaskTarget[] = [];
@@ -231,8 +233,11 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
-    const moved = members.some((m) => m.ball === "triage" || (m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now));
-    if (r.ball !== "mine" && r.ball !== "triage" && !due && !answered && !moved) continue;
+    const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
+    const fresh = [r, ...members].filter((m) => m.ball === "triage");
+    if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed) continue;
+    // A conversation still moving is read once it pauses, not once per message.
+    if (r.ball !== "mine" && !due && !answered && !owed && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
     out.push({
       url: r.id,
       kind: "task",
