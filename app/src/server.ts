@@ -10,6 +10,7 @@ import { readLedger, toCard } from "./ledger.ts";
 import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, escalateStuck, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
+import { applySso, pausePath, revokedApps, SSO_CHECK_MS, ssoApps } from "./lib/token-sso.ts";
 import { cadenceMs, humanTimes, profile, type Profile } from "./lib/cadence.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
@@ -202,6 +203,28 @@ function healthCheck() {
     if (r.started) console.error(JSON.stringify({ event: "WORKER_FAILING", since: health.failing_since, reason: health.reason }));
   } catch (e) {
     console.error(`error: worker health: ${(e as Error).message}`);
+  }
+}
+// ghtkn apps that lost the org's SAML grant fail every worker the same way: pause starts until re-authorized.
+async function ssoLoop() {
+  for (;;) {
+    const o = configuredOrg();
+    if (o && Bun.which("gh")) {
+      try {
+        const exec = async (cmd: string[], env: Record<string, string | undefined>) => {
+          const p = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+          const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+          return { code, out: out + err };
+        };
+        const revoked = await revokedApps(ssoApps(localConfig(), o), o, exec);
+        const changed = applySso(pausePath(ROOT), revoked, Date.now());
+        if (changed === "paused") console.error(JSON.stringify({ event: "TOKEN_SSO_REVOKED", apps: revoked }));
+        if (changed === "resumed") console.log(JSON.stringify({ event: "TOKEN_SSO_RESTORED" }));
+      } catch (e) {
+        console.error(`error: sso check: ${(e as Error).message}`);
+      }
+    }
+    await Bun.sleep(SSO_CHECK_MS);
   }
 }
 async function loop() {
@@ -428,5 +451,6 @@ Bun.serve({
 console.error(`http://${args.host}:${args.port}/`);
 void loop();
 void queueLoop();
+void ssoLoop();
 void authoredLoop();
 if (RESPOND) void autoDecideLoop();

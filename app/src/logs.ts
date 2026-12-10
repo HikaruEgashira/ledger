@@ -103,6 +103,8 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
   const pause: Record<string, any> = existsSync(join(root, "logs/review-poller/rate-limit.json")) ? JSON.parse(readFileSync(join(root, "logs/review-poller/rate-limit.json"), "utf8")) : {};
   if (pause.reason === "write_token_saml_revoked" && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until it is re-authorized (ghtkn C-FO/write)" });
+  if (String(pause.reason ?? "").startsWith("token_sso_revoked:") && Date.parse(pause.until) > Date.parse(now))
+    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: `ghtkn SSO revoked for ${pause.reason.split(":")[1]}; workers paused until re-authorized` });
   for (const r of rows)
     if (r.last_error)
       out.push({ source: "alert", level: r.status === "delivery_abandoned" || /delivery monitoring gave up/.test(r.last_error) ? "info" : "error", ts: r.last_error_at ?? r.last_synced_at ?? now, links: [r.url], msg: `ledger last_error: ${JSON.stringify(r.last_error)}` });
