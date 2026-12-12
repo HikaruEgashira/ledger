@@ -270,23 +270,6 @@
       body:not(.dash) .dash-only {
         display: none;
       }
-      #decide {
-        flex: 1;
-        overflow-y: auto;
-        padding: 12px;
-        display: none;
-        flex-direction: column;
-        gap: 8px;
-      }
-      body.decide #board {
-        display: none;
-      }
-      body.decide #decide {
-        display: flex;
-      }
-      body.decide nav > :not(#view) {
-        display: none;
-      }
       .q {
         background: var(--card);
         border: 1px solid var(--border);
@@ -664,6 +647,8 @@
       td:first-child {
         text-align: left;
       }
+      .card .q { margin-top: 6px; padding: 6px 8px; cursor: default; }
+      .card .q .opts .free, #side .q .opts .free { width: 100%; }
       body:not(.ledger) #q { display: none; }
     </style>
   </head>
@@ -689,7 +674,6 @@
         </div>
       </section>
 
-      <section id="decide"></section>
       <aside id="side"></aside>
     </div>
     <div id="tip"></div>
