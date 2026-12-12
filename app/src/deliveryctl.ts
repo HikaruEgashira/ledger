@@ -118,11 +118,11 @@ function approvedPlan(row: Obj): Obj {
   return plan;
 }
 
-function readBound(entry: Obj, kind: string): unknown {
+function readBound(entry: Obj, kind: string, workspace = root): unknown {
   const rel = entry.path;
   if (typeof rel !== "string" || typeof entry.sha256 !== "string") fail(`${kind} entry is incomplete`);
-  const path = resolveReal(isAbsolute(rel) ? rel : join(root, rel));
-  if (within(root, path) === null) fail(`${kind} path escapes workspace`);
+  const path = resolveReal(isAbsolute(rel) ? rel : join(workspace, rel));
+  if (within(workspace, path) === null) fail(`${kind} path escapes workspace`);
   let payload: Buffer;
   let value: unknown;
   try {
@@ -173,12 +173,12 @@ function validatePlanCorrection(correction: unknown, row: Obj, previous: Obj): O
   return effective;
 }
 
-function plan(row: Obj): Obj {
+function plan(row: Obj, workspace = root): Obj {
   const previous = approvedPlan(row);
   const entry = (row.delivery || {}).plan_correction;
   if (entry === undefined || entry === null) return previous;
   if (!isObj(entry)) fail("delivery plan correction entry is invalid");
-  const effective = validatePlanCorrection(readBound(entry, "delivery plan correction"), row, previous);
+  const effective = validatePlanCorrection(readBound(entry, "delivery plan correction", workspace), row, previous);
   if (
     entry.previous_delivery_plan_sha256 !== deliveryPlanDigest(previous) ||
     entry.effective_delivery_plan_sha256 !== deliveryPlanDigest(effective)
@@ -252,7 +252,7 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   return payload as Obj;
 }
 
-function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string): void {
+function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean): void {
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have release receipts");
   const status = r.status;
   if (!["started", "succeeded", "failed"].includes(status)) fail("release status must be started, succeeded, or failed");
@@ -268,6 +268,10 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string): void {
     const attempt = r.release_attempt;
     if (!isInt(attempt) || typeof attempt === "boolean" || attempt < 1)
       fail("GitHub Actions release_attempt must be a positive integer");
+    if (offline) {
+      if (!/^[1-9][0-9]*$/.test(releaseId)) fail("invalid workflow run ID");
+      return;
+    }
     const run = githubRun(row, releaseId, attempt);
     if (String(run.databaseId) !== releaseId) fail("GitHub Actions run ID does not match");
     if (run.attempt !== attempt) fail("GitHub Actions run attempt does not match");
@@ -280,7 +284,7 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string): void {
     if (status === "failed" && (run.status !== "completed" || run.conclusion == null || run.conclusion === "success"))
       fail("GitHub Actions run does not confirm a failed release");
   }
-  if (status === "succeeded") verifyReleaseAncestry(row, mergeSha, r.commit_sha);
+  if (!offline && status === "succeeded") verifyReleaseAncestry(row, mergeSha, r.commit_sha);
 }
 
 function validateObservation(r: Obj, p: Obj, observed: Micros, mergedAt: Micros): void {
@@ -366,13 +370,13 @@ function validatePostmortem(r: Obj): void {
   stringList(r.actions, "postmortem actions");
 }
 
-function validateReceipt(receipt: unknown, row: Obj, p: Obj): [string, Micros] {
+function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false): [string, Micros] {
   const [mergeSha, mergedAt] = mergeInfo(row);
   const [type, observed] = validateCommon(receipt, row.url, mergeSha, mergedAt);
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have delivery receipts");
   const r = receipt as Obj;
   ({
-    release: () => validateRelease(r, p, row, mergeSha),
+    release: () => validateRelease(r, p, row, mergeSha, offline),
     observation: () => validateObservation(r, p, observed, mergedAt),
     incident: () => validateIncident(r),
     recovery: () => validateRecovery(r, p, observed, mergedAt),
@@ -388,9 +392,9 @@ function receiptSummary(r: Obj): Obj {
   return out;
 }
 
-function loadReceipt(entry: unknown): Obj {
+function loadReceipt(entry: unknown, workspace = root): Obj {
   if (!isObj(entry)) fail("delivery receipt ledger entry is invalid");
-  return readBound(entry as Obj, "delivery receipt") as Obj;
+  return readBound(entry as Obj, "delivery receipt", workspace) as Obj;
 }
 
 const receiptTime = (r: Obj) => time(r.observed_at);
@@ -398,16 +402,22 @@ const ordered = (rs: Obj[]) => [...rs].sort((a, b) => receiptTime(a) - receiptTi
 const latest = (rs: Obj[]): Obj | null =>
   rs.reduce<Obj | null>((m, r) => (m === null || receiptTime(r) > receiptTime(m) ? r : m), null);
 
-function loadValidReceipts(row: Obj, p: Obj): Obj[] {
+function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string): Obj[] {
   const entries = (row.delivery || {}).receipts ?? [];
   if (!Array.isArray(entries)) fail("delivery receipts ledger field is invalid");
   const receipts: Obj[] = [];
   const seen = new Set<Micros>();
   for (const entry of entries) {
-    const receipt = loadReceipt(entry);
+    const receipt = loadReceipt(entry, snapshotRoot);
     if (entry.delivery_plan_sha256 !== deliveryPlanDigest(p))
       fail("delivery receipt is bound to a different delivery plan");
-    const [, observed] = validateReceipt(receipt, row, p);
+    const [, observed] = validateReceipt(receipt, row, p, snapshotRoot !== undefined);
+    if (snapshotRoot !== undefined) {
+      const recorded = time(entry.recorded_at);
+      if (recorded < observed || recorded > time(row.delivery.completed_at)) fail("invalid recording chronology");
+      for (const [field, value] of Object.entries(receiptSummary(receipt)))
+        if (entry[field] !== value) fail("delivery receipt summary mismatch");
+    }
     if (seen.has(observed)) fail("delivery receipt observed_at timestamps must be unique");
     seen.add(observed);
     receipts.push(receipt);
@@ -762,6 +772,31 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   return [gaps, [...new Set(sequence)].sort((left, right) => receiptTime(left) - receiptTime(right))];
 }
 
+function completionPayload(row: Obj, p: Obj, sequence: Obj[]) {
+  const entries: Obj[] = (row.delivery || {}).receipts ?? [];
+  return {
+    delivery_plan_sha256: deliveryPlanDigest(p),
+    merge_sha: mergeInfo(row)[0],
+    receipt_sha256: entries.map((e) => e.sha256),
+    sequence: sequence.map((r) => ({ type: r.type, observed_at: r.observed_at, status: r.status ?? null })),
+  };
+}
+
+export function verifyLocalRecovery(row: Obj, workspace: string, cutoff: Micros): boolean {
+  const frozen = plan(row, workspace);
+  const receipts = loadValidReceipts(row, frozen, workspace);
+  const [gaps, sequence] = completionGaps(receipts, frozen);
+  const completed = time(row.delivery.completed_at);
+  const payload = completionPayload(row, frozen, sequence);
+  const recovery = sequence.find((item) => item.type === "recovery");
+  const adverse = latest(receipts.filter(ADVERSE));
+  return row.status === "completed" && !gaps.length && !!recovery && !!adverse &&
+    time(recovery.started_at) >= receiptTime(adverse) && completed <= cutoff &&
+    receipts.every((item) => receiptTime(item) <= completed) &&
+    stableStringify(payload.sequence) === stableStringify(row.delivery.completion_sequence) &&
+    sha256(stableStringify(payload)) === row.delivery.completion_sha256;
+}
+
 export function commandComplete(args: Args): void {
   const url = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
@@ -780,13 +815,7 @@ export function commandComplete(args: Args): void {
       printJson({ action: "incomplete", missing: gaps, url: row.url });
       throw new ExitCode(2);
     }
-    const entries: Obj[] = (row.delivery || {}).receipts ?? [];
-    const payload = {
-      delivery_plan_sha256: deliveryPlanDigest(p),
-      merge_sha: mergeInfo(row)[0],
-      receipt_sha256: entries.map((e) => e.sha256),
-      sequence: sequence.map((r) => ({ type: r.type, observed_at: r.observed_at, status: r.status ?? null })),
-    };
+    const payload = completionPayload(row, p, sequence);
     const digest = sha256(stableStringify(payload));
     const delivery = (row.delivery ??= {});
     if (row.status === "completed" && delivery.completion_sha256 === digest) {
