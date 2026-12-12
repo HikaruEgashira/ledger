@@ -47,21 +47,38 @@ describe("evaluate with lazily computed mergeability", () => {
 });
 
 it("binds gate to artifact bytes, refs, observed checks and approval chronology", () => {
-  const { row, root } = setup({});
-  const gate = { evaluated_at: T, evidence_path: row.evidence_path, evidence_sha256: row.evidence_sha256, mergeable: "MERGEABLE", merge_state: "CLEAN",
-    checks_observed: 1, failed: 0, pending: 0, change_requested: false, unresolved_threads: 0, blocking_findings: 0 };
+  const checks = [{ name: "build", state: "success", since: T }];
+  const { row, root } = setup({ checks });
+  const gate: Record<string, unknown> = {};
+  expect(evaluate(row, { root, now: Date.parse(T) * 1000, approvalGate: gate })[0]).toBe("approve");
+  expect(gate).toMatchObject({ checks_observed: 1, observed_checks: checks });
   const approval = { gate, approved_at: T, base_sha: A, head_sha: B, write_outcome: "confirmed" };
   const check = () => summarize([{ ...row, approval }], null, null, { root })["APPROVAL-EVIDENCE"];
   expect(check()).toMatchObject({ gates_revalidated: true, required_ci_verified: null });
   row.evidence_path = "subsequent-review.json";
   row.evidence_sha256 = "f".repeat(64);
   expect(check().gates_revalidated).toBe(true);
+  const frozen = gate.evidence_path;
+  delete gate.evidence_path;
+  expect(check().gates_revalidated).toBeNull();
+  gate.evidence_path = frozen;
   gate.checks_observed = 0;
   expect(check().gates_revalidated).toBe(false);
+  gate.observed_checks = [];
+  expect(check().gates_revalidated).toBeNull();
   gate.checks_observed = 1;
+  gate.observed_checks = checks;
   approval.approved_at = "2026-01-01T00:00:00Z";
   expect(check().gates_revalidated).toBe(false);
   approval.approved_at = T;
   writeFileSync(join(root, "a.json"), "{}");
   expect(check().gates_revalidated).toBe(false);
+});
+
+it("retains contradictions even among missing gates and absent artifacts", () => {
+  const legacy = { approval: { approved_at: T } };
+  const mixed = (gate: object) => summarize([legacy, { approval: { approved_at: T, gate } }], null, null)["APPROVAL-EVIDENCE"];
+  expect(mixed({ checks_observed: 0 }).gates_revalidated).toBeNull();
+  for (const gate of [{ failed: 1 }, { pending: 1 }, { change_requested: true }, { evaluated_at: "2026-11-28T00:00:00Z" }])
+    expect(mixed(gate).gates_revalidated).toBe(false);
 });

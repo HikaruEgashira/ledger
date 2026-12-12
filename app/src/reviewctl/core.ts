@@ -953,6 +953,7 @@ export function evaluate(
     evidence_sha256: row.evidence_sha256,
     mergeable: live.mergeable, merge_state: live.mergeStateStatus,
     checks_observed: Array.isArray(live.checks) ? checks.length : null,
+    observed_checks: Array.isArray(live.checks) ? checks.map(({ name, state, since }) => ({ name, state, since })) : null,
     failed: failed.length, pending: pending.length, change_requested: changeActive,
     unresolved_threads: artifact?.review_threads.unresolved ?? null,
     blocking_findings: blocking.length,
