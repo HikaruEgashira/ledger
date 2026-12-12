@@ -273,7 +273,8 @@ export function commandApprove(args: Args): void {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError("live refresh failed; approval is blocked");
     }
-    const [action, reasons] = evaluate(row);
+    const gate: Obj = {};
+    const [action, reasons] = evaluate(row, { approvalGate: gate });
     if (action !== "approve") {
       writeLedger(args.ledger, rows);
       printJson({ action, reasons, url: row.url });
@@ -315,6 +316,7 @@ export function commandApprove(args: Args): void {
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
       row.approval = {
+        gate,
         base_sha: baseSha,
         head_sha: headSha,
         attempted_at: timestamp(),
@@ -330,6 +332,7 @@ export function commandApprove(args: Args): void {
     if (result.returncode) {
       const rejected = rejectedWriteStatus(result);
       const record: Obj = {
+        gate,
         base_sha: baseSha,
         head_sha: headSha,
         attempted_at: timestamp(),
@@ -354,6 +357,7 @@ export function commandApprove(args: Args): void {
     const approvedAt = response.submitted_at || timestamp();
     parseTime(approvedAt);
     row.approval = {
+      gate,
       base_sha: baseSha,
       head_sha: headSha,
       approved_at: approvedAt,

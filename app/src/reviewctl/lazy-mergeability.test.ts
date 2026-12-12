@@ -39,6 +39,8 @@ describe("evaluate with lazily computed mergeability", () => {
   });
   it("approves when clean", () => {
     const { row, root } = setup({});
-    expect(evaluate(row, { root, now: Date.parse(T) * 1000 })[0]).toBe("approve");
+    const approvalGate = {};
+    expect(evaluate(row, { root, now: Date.parse(T) * 1000, approvalGate })[0]).toBe("approve");
+    expect(approvalGate).toMatchObject({ failed: 0, pending: 0, blocking_findings: 0, unresolved_threads: 0, evidence_sha256: row.evidence_sha256 });
   });
 });

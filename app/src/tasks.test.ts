@@ -59,6 +59,7 @@ describe("tasks", () => {
     expect(pendingTasks([asked], t).length).toBe(1);
     const answered = { ...asked, answer: { choice: "A", at: now, by: "human" as const } };
     expect(taskTargets([answered], t).length).toBe(1);
+    expect(taskTargets([answered], t)[0]?.decision).toEqual({ by: "human", at: now });
     expect(settled(answered)).toBe(false);
     expect(settled({ ...base, ball: "done" })).toBe(true);
   });

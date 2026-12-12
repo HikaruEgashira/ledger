@@ -755,7 +755,11 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   }
   const sequence = [latestRelease, latestAdverse, recovery];
   if (obs) sequence.push(obs);
-  return [gaps, sequence];
+  const postmortem = latest(receipts.filter((receipt) => receipt.type === "postmortem"));
+  const incident = latest(incidents);
+  if (incident) sequence.push(incident);
+  if (postmortem) sequence.push(postmortem);
+  return [gaps, [...new Set(sequence)].sort((left, right) => receiptTime(left) - receiptTime(right))];
 }
 
 export function commandComplete(args: Args): void {
