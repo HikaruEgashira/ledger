@@ -1,11 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { judge, results } from "./worker-health.ts";
+import { healthTick, judge, results } from "./worker-health.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const line = (error: boolean, result = "") => JSON.stringify({ type: "result", is_error: error, result });
 const rs = (...ls: string[]) => results(ls.join("\n"));
 const T0 = "2026-01-01T00:00:00Z", T1 = "2026-01-01T01:00:00Z";
 
 describe("judge", () => {
+  test("links redacted alert and recovery to results, ignoring malformed success", () => {
+    const root = mkdtempSync(join(tmpdir(), "worker-health-"));
+    try {
+      const directory = join(root, "logs/review-poller");
+      mkdirSync(directory, { recursive: true });
+      const log = join(directory, "worker.log");
+      writeFileSync(log, [line(true), line(true), line(true, "private"), '{"type":"result"}'].join("\n"));
+      const alert = healthTick(root, T0).transition;
+      expect(alert?.results).toHaveLength(3);
+      expect(JSON.stringify(alert)).not.toContain("private");
+      expect(healthTick(root, T1).transition).toBeNull();
+      writeFileSync(log, line(false));
+      expect(healthTick(root, T1).transition).toMatchObject({ event: "WORKER_RECOVERED", since: T0, at: T1 });
+    } finally { rmSync(root, { recursive: true }); }
+  });
   test("FAIL_STREAK failures in a row flag the worker, keeping the first time", () => {
     const a = judge({ failing_since: null }, rs(line(false), line(true, "x"), line(true, "y"), line(true, "z")), T0);
     expect(a).toEqual({ failing_since: T0, reason: "z" });

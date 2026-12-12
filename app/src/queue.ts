@@ -16,7 +16,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { reviewAgents } from "./reviewctl/core.ts";
-import { workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
+import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
@@ -78,6 +78,8 @@ export interface Job {
 export type Queue = Record<string, Job>;
 type Row = Record<string, any>;
 export interface Target {
+  decision?: { at: string; by: "human" | "auto" };
+  origin?: import("./security-escalations.ts").OriginCheck;
   url: string;
   /** "authored": the user's own PR, answered by the respond prompt instead of a review. */
   kind?: "authored" | "task" | "triage" | "security";
@@ -483,7 +485,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.nudge_session = undefined;
         job.session_id = resume ?? crypto.randomUUID();
         const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
-        const env = {
+        const env: NodeJS.ProcessEnv = {
           ...(job.kind === "security" ? securityEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
@@ -511,7 +513,15 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.model = tierFor(job.scope)?.model ?? "default";
-        if (!resume) appendRun(root, { event: "start", at: new Date(now).toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model });
+        if (!resume) {
+          const target: Target | undefined = wanted.find((item) => item.url === job.url && item.kind === job.kind && item.head === job.head && item.updated === job.updated);
+          const security = job.kind === "security";
+          appendRun(root, { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model,
+            decision: target?.decision, origin: target?.origin,
+            launch: { runner_configured: !!args[0], profile_selected: security ? !!env.AWS_PROFILE : null,
+              deny_list_present: security ? args.includes("--disallowedTools") && DENIED_TOOLS.every((tool) => args.includes(tool)) : null },
+          });
+        }
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
         // A spawn failure is the host's fault, not the PR's: give the attempt back.

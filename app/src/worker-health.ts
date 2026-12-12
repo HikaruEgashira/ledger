@@ -2,6 +2,7 @@
 // results: a streak of failed runs raises a dashboard banner until a run succeeds again. No provider-specific matching.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
 
 /** Consecutive failed results before flagging; one failure can be a blip. */
 export const FAIL_STREAK = 3;
@@ -15,13 +16,13 @@ export interface WorkerHealth {
 }
 
 /** Runner results newest last (stream-json `type: "result"` lines). */
-export function results(log: string): { error: boolean; text: string }[] {
-  const out: { error: boolean; text: string }[] = [];
+export function results(log: string): { error: boolean; text: string; digest: string }[] {
+  const out: { error: boolean; text: string; digest: string }[] = [];
   for (const line of log.split("\n")) {
-    if (!line.includes('"type":"result"')) continue;
+    if (!line.includes('"result"')) continue;
     try {
       const o = JSON.parse(line);
-      if (o?.type === "result") out.push({ error: o.is_error === true, text: o.is_error ? String(o.result ?? "").slice(0, 200) : "" });
+      if (o?.type === "result" && typeof o.is_error === "boolean") out.push({ error: o.is_error, text: o.is_error ? String(o.result ?? "").slice(0, 200) : "", digest: createHash("sha256").update(line).digest("hex") });
     } catch {}
   }
   return out;
@@ -59,13 +60,21 @@ export function readHealth(path: string): WorkerHealth {
   }
 }
 
-export function healthTick(root: string, now = new Date().toISOString()): { state: WorkerHealth; started: boolean } {
+export function healthTick(root: string, now = new Date().toISOString()) {
   const path = join(root, "logs", "worker-health.json");
   const prev = readHealth(path);
-  const state = judge(prev, results(tail(join(root, "logs/review-poller/worker.log"))), now);
+  const observed = results(tail(join(root, "logs/review-poller/worker.log")));
+  const state = judge(prev, observed, now);
   if (JSON.stringify(state) !== JSON.stringify(prev)) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(state, null, 1));
   }
-  return { state, started: !prev.failing_since && !!state.failing_since };
+  const started = !prev.failing_since && !!state.failing_since;
+  const cleared = !!prev.failing_since && !state.failing_since;
+  const transition = started || cleared ? {
+    event: started ? "WORKER_FAILING" : "WORKER_RECOVERED", at: now,
+    since: state.failing_since ?? prev.failing_since, threshold: FAIL_STREAK,
+    results: observed.slice(started ? -FAIL_STREAK : -1).map(({ digest, error }) => ({ sha256: digest, error })),
+  } : null;
+  return { state, started, transition };
 }

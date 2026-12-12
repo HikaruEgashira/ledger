@@ -862,7 +862,7 @@ export type Action =
 
 export function evaluate(
   row: Obj,
-  opts: { root?: string; now?: Micros; maxAgeMinutes?: number } = {},
+  opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj } = {},
 ): [Action, string[]] {
   const root = opts.root ?? ROOT;
   const current = opts.now ?? nowMicros();
@@ -946,6 +946,15 @@ export function evaluate(
     blocking: blocking.length > 0,
     incident: artifact?.verdict === "human_required" && artifact.human_dispatch.reason_code === "incident-coordination",
     incomplete: incomplete.length > 0,
+  });
+  if (action === "approve" && opts.approvalGate) Object.assign(opts.approvalGate, {
+    evaluated_at: new Date(current / 1000).toISOString(),
+    evidence_sha256: row.evidence_sha256,
+    mergeable: live.mergeable, merge_state: live.mergeStateStatus,
+    checks_observed: Array.isArray(live.checks) ? checks.length : null,
+    failed: failed.length, pending: pending.length, change_requested: changeActive,
+    unresolved_threads: artifact?.review_threads.unresolved ?? null,
+    blocking_findings: blocking.length,
   });
   const blockingReason = blocking.length ? [`${blocking.length} unresolved blocking finding(s)`] : [];
   const dispatch = artifact?.human_dispatch;

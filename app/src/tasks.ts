@@ -179,6 +179,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
 }
 
 export interface TaskTarget {
+  decision?: { at: string; by: "human" | "auto" };
   url: string; // queue key: the task id
   kind: "task";
   scope: Axis | "watched" | "drive";
@@ -241,6 +242,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     out.push({
       url: r.id,
       kind: "task",
+      ...(answered && r.answer ? { decision: { at: r.answer.at, by: r.answer.by } } : {}),
       // Watched people's tasks only ever get read and dispatched, so they route as their own scope.
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,

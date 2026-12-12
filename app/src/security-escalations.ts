@@ -123,8 +123,14 @@ export function classify(i: Issue, c: Config): Signal {
   return { trusted: true, event: m[1], severity: sev };
 }
 
+export interface OriginCheck {
+  checked_at: string;
+  label: boolean;
+  author: boolean;
+  marker: boolean | null;
+}
 export type Event =
-  | { event: "opened"; url: string; at: string; title: string; trusted: boolean; reason?: string; inbound?: string; severity: keyof typeof PRIORITY }
+  | { event: "opened"; url: string; at: string; title: string; trusted: boolean; origin?: OriginCheck; reason?: string; inbound?: string; severity: keyof typeof PRIORITY }
   | { event: "closed"; url: string; at: string; by: string; by_type: string; reason: string }
   | { event: "reopened"; url: string; at: string; by: string }
   | { event: "claimed"; url: string; at: string; cycle: number; label: string }
@@ -159,6 +165,7 @@ export const supportedStrong = (t: Triaged | undefined): boolean => t?.attributi
 /** Verification is judged on a person's close; a bot or an actor the timeline did not name is not one. */
 export const humanClose = (c: Extract<Event, { event: "closed" }>): boolean => c.by_type === "User" && !!c.by.trim();
 export interface Escalation {
+  origin?: OriginCheck;
   url: string;
   title: string;
   trusted: boolean;
@@ -211,6 +218,7 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
       url,
       title: o.title,
       trusted: o.trusted,
+      origin: o.origin,
       reason: o.reason,
       inbound: o.inbound,
       severity: o.severity,
@@ -232,6 +240,7 @@ export function fold(events: Event[], now = Date.now()): Escalation[] {
 }
 
 export interface SecurityTarget {
+  origin?: OriginCheck;
   url: string;
   kind: "security";
   scope: "security";
@@ -244,7 +253,7 @@ export function securityTargets(all: Escalation[] = fold(readEvents()), c: Confi
   if (!c?.respond) return [];
   return all
     .filter((e) => e.trusted && e.status === "open" && !e.triaged)
-    .map((e) => ({ url: e.url, kind: "security" as const, scope: "security" as const, head: `cycle:${e.cycle}`, updated: e.voided ?? "", priority: PRIORITY[e.severity] }));
+    .map((e) => ({ url: e.url, origin: e.origin, kind: "security" as const, scope: "security" as const, head: `cycle:${e.cycle}`, updated: e.voided ?? "", priority: PRIORITY[e.severity] }));
 }
 
 /** Timeline closes and reopens: actor, actor type and reason are what verification is judged on. */
@@ -273,7 +282,9 @@ export function sync(c: Config, now = Date.now(), run = gh, path = EVENTS, seenP
     const issues: Issue[] = JSON.parse(run(["issue", "list", "--repo", repo, "--label", c.label, "--state", "all", "--limit", "1000", "--json", FIELDS]) || "[]");
     for (const i of issues) {
       const s = classify(i, c);
-      const ev: Event[] = [{ event: "opened", url: i.url, at: i.createdAt, title: i.title.slice(0, 200), trusted: s.trusted, ...(s.reason ? { reason: s.reason } : {}), ...(s.event ? { inbound: s.event } : {}), severity: s.severity }];
+      const origin = { checked_at: new Date(now).toISOString(), label: i.labels.some((label) => label.name === c.label),
+        author: !!i.author && c.authors.includes(login(i.author.login)), marker: s.trusted ? true : s.reason === "marker" ? false : null };
+      const ev: Event[] = [{ event: "opened", url: i.url, at: i.createdAt, title: i.title.slice(0, 200), trusted: s.trusted, origin, ...(s.reason ? { reason: s.reason } : {}), ...(s.event ? { inbound: s.event } : {}), severity: s.severity }];
       if (seen[i.url] !== i.updatedAt) {
         ev.push(...moves(i.url, JSON.parse(run(["api", `repos/${repo}/issues/${i.number}/timeline`, "--paginate", "--slurp"]) || "[]").flat()));
         seen[i.url] = i.updatedAt;
