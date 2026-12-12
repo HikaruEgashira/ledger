@@ -949,6 +949,7 @@ export function evaluate(
   });
   if (action === "approve" && opts.approvalGate) Object.assign(opts.approvalGate, {
     evaluated_at: new Date(current / 1000).toISOString(),
+    evidence_path: row.evidence_path,
     evidence_sha256: row.evidence_sha256,
     mergeable: live.mergeable, merge_state: live.mergeStateStatus,
     checks_observed: Array.isArray(live.checks) ? checks.length : null,
