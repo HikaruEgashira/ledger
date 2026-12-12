@@ -1,3 +1,4 @@
+import { summarize } from "../operational-snapshot.ts";
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -41,6 +42,26 @@ describe("evaluate with lazily computed mergeability", () => {
     const { row, root } = setup({});
     const approvalGate = {};
     expect(evaluate(row, { root, now: Date.parse(T) * 1000, approvalGate })[0]).toBe("approve");
-    expect(approvalGate).toMatchObject({ failed: 0, pending: 0, blocking_findings: 0, unresolved_threads: 0, evidence_sha256: row.evidence_sha256 });
+    expect(approvalGate).toMatchObject({ evidence_path: row.evidence_path, failed: 0, pending: 0, blocking_findings: 0, unresolved_threads: 0, evidence_sha256: row.evidence_sha256 });
   });
+});
+
+it("binds gate to artifact bytes, refs, observed checks and approval chronology", () => {
+  const { row, root } = setup({});
+  const gate = { evaluated_at: T, evidence_path: row.evidence_path, evidence_sha256: row.evidence_sha256, mergeable: "MERGEABLE", merge_state: "CLEAN",
+    checks_observed: 1, failed: 0, pending: 0, change_requested: false, unresolved_threads: 0, blocking_findings: 0 };
+  const approval = { gate, approved_at: T, base_sha: A, head_sha: B, write_outcome: "confirmed" };
+  const check = () => summarize([{ ...row, approval }], null, null, { root })["APPROVAL-EVIDENCE"];
+  expect(check()).toMatchObject({ gates_revalidated: true, required_ci_verified: null });
+  row.evidence_path = "subsequent-review.json";
+  row.evidence_sha256 = "f".repeat(64);
+  expect(check().gates_revalidated).toBe(true);
+  gate.checks_observed = 0;
+  expect(check().gates_revalidated).toBe(false);
+  gate.checks_observed = 1;
+  approval.approved_at = "2026-01-01T00:00:00Z";
+  expect(check().gates_revalidated).toBe(false);
+  approval.approved_at = T;
+  writeFileSync(join(root, "a.json"), "{}");
+  expect(check().gates_revalidated).toBe(false);
 });

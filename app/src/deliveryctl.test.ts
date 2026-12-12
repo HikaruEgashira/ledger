@@ -1,3 +1,5 @@
+import { summarize } from "./operational-snapshot.ts";
+import { sha256, stableStringify } from "./lib/util.ts";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,4 +269,39 @@ exit 1
     removePartialPacks(join(root, "repositories/example-org/x"), since);
     expect([existsSync(old), existsSync(fresh), existsSync(kept)]).toEqual([true, false, true]);
   });
+});
+
+it("replays frozen recovery offline and rejects altered sequence, digest or bytes", () => {
+  seed("github-actions", A, "completed");
+  const row = readLedger(ledger)[0];
+  const release = { type: "release", release_id: "7", release_attempt: 1, release_identifier: "deploy", environment: "production",
+    commit_sha: A, release_url: "test", evidence: ["test"] };
+  const items = [
+    { ...release, observed_at: ago(150), status: "started" }, { ...release, observed_at: ago(140), status: "succeeded" },
+    { type: "incident", observed_at: ago(130), severity: "SEV2", impact: "test", signals: ["errors"], containment_actions: ["test"], suspected_release: true },
+    { type: "recovery", observed_at: ago(100), started_at: ago(120), completed_at: ago(110), status: "succeeded", strategy: "rollback",
+      actions: ["test"], verification: ["test"], evidence: ["test"] },
+    { type: "observation", observed_at: ago(40), phase: "post_recovery", started_at: ago(90), ended_at: ago(50), log_source: "siem",
+      status: "healthy", issues: [], signals: [{ name: "errors", source: "siem", healthy: true, evidence: "test" }] },
+    { type: "postmortem", observed_at: ago(30), path_or_url: "test", root_cause: "test", actions: ["test"] },
+  ];
+  const delivery_plan_sha256 = row.approval.delivery_plan_sha256;
+  const entries = items.map((item, index) => {
+    const path = receipt(`${index}.json`, { ...item, merge_sha: A });
+    return { ...item, path, sha256: sha256(readFileSync(path)), recorded_at: ago(20), delivery_plan_sha256 };
+  });
+  const sequence = items.slice(1).map((item) => ({ type: item.type, observed_at: item.observed_at, status: item.status ?? null }));
+  const payload = { sequence, merge_sha: A, delivery_plan_sha256, receipt_sha256: entries.map((entry) => entry.sha256) };
+  const digest = sha256(stableStringify(payload));
+  Object.assign(row.delivery, { completed_at: ago(10), receipts: entries, completion_sequence: sequence, completion_sha256: digest });
+  const check = () => summarize([row], null, null, { root })["DELIVERY-RECOVERY"].receipts_revalidated;
+  expect(check()).toBe(true);
+  row.delivery.completion_sequence = [];
+  expect(check()).toBe(false);
+  row.delivery.completion_sequence = sequence;
+  row.delivery.completion_sha256 = sha256("changed");
+  expect(check()).toBe(false);
+  row.delivery.completion_sha256 = digest;
+  writeFileSync(entries[0].path, "{}");
+  expect(check()).toBe(false);
 });
