@@ -59,6 +59,10 @@ function coverage(log: string | null | undefined, transitions: Row[] | null, cut
   });
 }
 
+function recordedTime(value: unknown) {
+  try { return parseTime(value); } catch { return null; }
+}
+
 type Sources = {
   root?: string; cutoff?: number; worker?: string | null; history?: Row[] | null;
   intake?: Row[] | null; evidence?: Evidence;
@@ -73,18 +77,38 @@ export function summarize(prs: Row[], runs: RunRecord[] | null, transitions: Row
   const recovered = prs.filter((row) => row.status === "completed" &&
     [row.delivery?.completion_sequence, row.delivery?.receipts].some((items) => Array.isArray(items) && items.some((item) => item?.type === "recovery")));
   const alerts = transitions?.filter((row) => row.event === "WORKER_FAILING" && row.results?.length === FAIL_STREAK && row.threshold === FAIL_STREAK && row.results.every((item: Row) => item.error === true));
-  const verifiedGates = root ? approvals.filter((approvalRow) => all([approvalRow], (row) => {
+  const outcomes = approvals.map((row): boolean | null => {
     const approval = row.approval;
-    const gate = approval.gate;
-    const artifact = loadArtifact({ url: row.url, evidence_path: gate.evidence_path ?? row.evidence_path, evidence_sha256: gate.evidence_sha256 }, root);
-    return !!row.url && !!artifact && parseTime(artifact.review_threads.verified_at) <= parseTime(gate.evaluated_at) && artifact.verdict === "approve" && artifact.head_sha === approval.head_sha && artifact.base_sha === approval.base_sha &&
-      approval.write_outcome === "confirmed" &&
-      parseTime(artifact.reviewed_at) <= parseTime(gate.evaluated_at) && parseTime(gate.evaluated_at) <= parseTime(approval.approved_at) &&
-      parseTime(approval.approved_at) <= cutoff && gate.mergeable === "MERGEABLE" && ["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(gate.merge_state) &&
-      Number.isSafeInteger(gate.checks_observed) && gate.checks_observed > 0 && gate.failed === 0 && gate.pending === 0 &&
-      gate.change_requested === false && gate.unresolved_threads === 0 && gate.blocking_findings === 0;
-  })).length : null;
-  const gates = approvals.length && verifiedGates !== null ? verifiedGates === approvals.length : null;
+    const gate = approval.gate ?? {};
+    const approved = recordedTime(approval.approved_at);
+    const evaluated = recordedTime(gate.evaluated_at);
+    const blockers = [gate.failed, gate.pending, gate.unresolved_threads, gate.blocking_findings];
+    if (approval.write_outcome === "rejected" || gate.change_requested === true ||
+        blockers.some((count) => Number.isSafeInteger(count) && count > 0) ||
+        gate.mergeable === "CONFLICTING" || ["DIRTY", "BEHIND", "DRAFT", "UNSTABLE"].includes(gate.merge_state) ||
+        (approved !== null && approved > cutoff) || (evaluated !== null && evaluated > (approved ?? cutoff)) ||
+        (Array.isArray(gate.observed_checks) && gate.checks_observed != null && gate.observed_checks.length !== gate.checks_observed)) return false;
+    if (!root || !row.url || !gate.evidence_sha256) return null;
+    if (!gate.evidence_path && row.evidence_sha256 && row.evidence_sha256 !== gate.evidence_sha256) return null;
+    let artifact;
+    try {
+      artifact = loadArtifact({ url: row.url, evidence_path: gate.evidence_path ?? row.evidence_path, evidence_sha256: gate.evidence_sha256 }, root);
+    } catch { return false; }
+    if (!artifact) return null;
+    const reviewed = recordedTime(artifact.reviewed_at);
+    const verified = recordedTime(artifact.review_threads?.verified_at);
+    if (artifact.verdict !== "approve" || (approval.head_sha && artifact.head_sha !== approval.head_sha) ||
+        (approval.base_sha && artifact.base_sha !== approval.base_sha) ||
+        [reviewed, verified].some((time) => time !== null && time > (evaluated ?? approved ?? cutoff))) return false;
+    if (!approval.head_sha || !approval.base_sha || approval.write_outcome !== "confirmed" ||
+        [approved, evaluated, reviewed, verified].includes(null) || gate.mergeable !== "MERGEABLE" ||
+        !["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(gate.merge_state) ||
+        !Number.isSafeInteger(gate.checks_observed) || gate.checks_observed <= 0 ||
+        gate.change_requested !== false || !blockers.every((count) => count === 0)) return null;
+    return true;
+  });
+  const verifiedGates = root ? outcomes.filter((result) => result === true).length : null;
+  const gates = outcomes.includes(false) ? false : approvals.length && verifiedGates === approvals.length ? true : null;
   const prior = all(decisions, (run) => parseTime(run.decision!.at) < parseTime(run.at) && parseTime(run.at) <= cutoff);
   const linked = history ? all(decisions, (run) => {
     const answers = history.filter((answer) => answer.id === run.url && parseTime(answer.at) < parseTime(run.at));
