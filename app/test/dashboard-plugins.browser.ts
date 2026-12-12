@@ -14,6 +14,7 @@ const server = Bun.serve({
       return Response.json({complete:true,daily:[{start,created:1,reopened:0,closed:0}],hourly:[]});
     }
     if (path === "/api/host-history") return Response.json(samples);
+    if (path === "/api/decisions") return Response.json([{url:"https://github.com/o/r/pull/7",repository:"o/r",pr_number:7,title:"needs a call",reason:"human_required",head:"abc",question:"Merge?",options:["Approve","Hold"],asked_at:new Date().toISOString(),held:false}]);
     if (path.startsWith("/api/")) return Response.json([]);
     return new Response(Bun.file(import.meta.dir+"/../dist"+(path==="/" ? "/index.html" : path)));
   },
@@ -35,11 +36,11 @@ try {
   await page.goto(base);
   await page.waitForSelector(".metric svg");
   assert.equal(await page.evaluate(() => location.hash),"#dash");
-  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["dash","ledger","decide"]);
+  assert.deepEqual(await page.$$eval("#view button",nodes => nodes.map(n => n.dataset.v)),["dash","ledger"]);
   const positions = await page.$$eval("#view button", nodes => nodes.map(n => n.getBoundingClientRect().left));
-  assert.ok(positions[0] < positions[1] && positions[1] < positions[2]);
+  assert.ok(positions[0] < positions[1]);
   await page.focus('#view [data-v="dash"]');
-  for (const next of ["ledger", "decide"]) {
+  for (const next of ["ledger"]) {
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.v), next);
   }
@@ -78,17 +79,22 @@ try {
   await page.waitForSelector("body.ledger");
   await page.type("#q","impossible-query-for-regression-test");
   assert.equal(await page.$(".card"),null);
-  await page.click('[data-v="decide"]');
-  await page.waitForSelector("body.decide");
-  await page.goBack();
-  await page.waitForSelector("body.ledger");
-  for (const view of ["ledger", "dash", "decide"]) {
+  if (!process.env.LEDGER_URL) {
+    await page.evaluate(() => { (document.getElementById("q") as HTMLInputElement).value = ""; document.getElementById("q")!.dispatchEvent(new Event("input")); });
+    await page.waitForSelector("#board .card .q");
+    assert.equal(await page.$eval("#board .col:first-child .name", n => n.textContent), "human_required");
+    assert.equal(await page.$eval("#decidecount", n => n.closest("[data-v]")!.getAttribute("data-v")), "ledger");
+    await page.click("#board .card .title");
+    await page.waitForSelector("#side .q");
+    assert.equal(await page.$eval("#side", n => n.children[1].classList.contains("q")), true);
+  }
+  for (const view of ["ledger", "dash"]) {
     await page.goto(base+"#"+view);
     await page.reload();
     await page.waitForSelector("body."+view);
     assert.equal(await page.evaluate(() => location.hash), "#"+view);
   }
-  for (const alias of ["log","board"]) {
+  for (const alias of ["log","board","decide"]) {
     await page.goto(base+"#"+alias);
     await page.waitForFunction(()=>location.hash==="#ledger");
   }
