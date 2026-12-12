@@ -5,7 +5,16 @@ import { plan, reports } from "./timeline.ts";
 import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
 
 mountDashboardNavigation(document.getElementById('view')!);
+// Decide lives inside the ledger: pending decisions sit in human_required and answer from the side panel.
+{
+  const nav = document.getElementById("view")!;
+  const decide = nav.querySelector<HTMLElement>('[data-v="decide"]');
+  const badge = decide?.querySelector("#decidecount");
+  if (badge) nav.querySelector('[data-v="ledger"]')!.append(badge);
+  decide?.remove();
+}
 const COLUMNS = [
+  ["human_required", "--red"],
   ["queued", "--gray"],
   ["in_progress", "--blue"],
   ["reviewing", "--yellow"],
@@ -14,7 +23,6 @@ const COLUMNS = [
   ["ready_to_approve", "--blue"],
   ["approval_pending_verification", "--blue"],
   ["approved", "--green"],
-  ["human_required", "--red"],
   ["error", "--red"],
   ["merged_waiting_release", "--accent"],
   ["release_in_progress", "--accent"],
@@ -31,7 +39,7 @@ const COLUMNS = [
 const collapsed = new Set(["completed", "closed", "delivery_abandoned"]);
 function route() {
   const hash = location.hash.slice(1);
-  const view = !hash || hash === "dash" ? "dash" : hash === "decide" ? "decide" : "ledger";
+  const view = !hash || hash === "dash" ? "dash" : "ledger";
   if (hash !== view && !hash.startsWith("host-health-")) history.replaceState(null, "", "#" + view);
   return view;
 }
@@ -53,7 +61,8 @@ const avatar = (login: string) => {
   i.loading = "lazy";
   return i;
 };
-const column = (r: Card) => (r.queue?.state === "running" ? "in_progress" : r.status);
+const column = (r: Card) =>
+  pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress" : r.status;
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
 function queueTag(r: Card): HTMLElement | null {
   const q = r.queue;
@@ -108,8 +117,8 @@ function sideCard(url: string): Card | undefined {
   const p = pending.find((x) => x.url === url);
   if (!p) return undefined;
   return {
-    url: p.url, repository: p.repository, pr_number: p.pr_number, status: p.reason, priority: null, title: p.title,
-    author: null, action: null, last_error: null, updated_at: null, added_at: null, approved_at: null,
+    url: p.url, repository: p.repository, pr_number: p.pr_number, status: "human_required", action: p.reason, priority: null, title: p.title,
+    author: null, last_error: null, updated_at: null, added_at: null, approved_at: null,
     changes_requested_at: null, merged_at: null, completed_at: null,
   };
 }
@@ -157,12 +166,16 @@ function renderSide() {
     thList.append(li);
   }
   const thread = th ? [el("h3", null, `スレッド · 取得 ${fmtJst(th.fetched_at).slice(5, 16)}`), thList] : threads.has(r.url) && r.pr_number == null ? [el("h3", null, "スレッド"), el("div", "side-sub", "未取得")] : [];
-  root.replaceChildren(head, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
+  const p0 = pending.find((x) => x.url === r.url);
+  const decide = p0 ? [decideCard(p0)] : [];
+  root.replaceChildren(head, ...decide, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
 });
 
+// Pending decisions whose item is not on the board still get a human_required card.
+const boardRows = () => [...last, ...pending.filter((p) => !last.some((r) => r.url === p.url)).map((p) => sideCard(p.url)!)];
 function renderBoard(rows: Card[]) {
   const known = new Set(COLUMNS.map((c) => c[0]));
   const extra = [...new Set(rows.map(column).filter((s) => !known.has(s)))].map((s) => [
@@ -217,6 +230,8 @@ function renderBoard(rows: Card[]) {
             tags.append(t);
           }
           if (tags.childElementCount) card.append(tags);
+          const ask = pending.find((p) => p.url === r.url && !p.held);
+          if (ask) card.append(decideCard(ask));
           list.append(card);
         }
       col.append(head, list);
@@ -312,60 +327,51 @@ async function answer(p: Pending, choice: string, custom = false) {
   }
   await refreshDecisions();
 }
-function renderDecide() {
-  const root = document.getElementById("decide")!;
-  const live = new Set(pending.map(keyOf));
-  for (const k of drafts.keys()) if (!live.has(k)) drafts.delete(k);
-  const active = document.activeElement as HTMLInputElement | null;
-  const focusKey = active?.classList.contains("free") ? active.dataset.key : undefined;
-  const caret = focusKey ? [active!.selectionStart, active!.selectionEnd] : null;
-  if (!pending.length) return root.replaceChildren(el("div", "meta", decisionsError ?? "No pending decisions"));
-  let refocus: HTMLInputElement | null = null;
-  root.replaceChildren(
-    ...pending.map((p) => {
-      const key = keyOf(p);
-      const busy = sending.has(key);
-      const card = el("div", (p.held ? "q held" : "q") + (busy ? " busy" : ""));
-      card.setAttribute("aria-busy", String(busy));
-      if (p.url === side) card.classList.add("selected");
-      card.onclick = (e) => {
-        if (!(e.target as HTMLElement).closest("button, input, a")) openSide(p.url);
-      };
-      const meta = el("div", "meta");
-      const a = el("a", null, p.pr_number ? `${p.repository.split("/").at(-1)}#${p.pr_number}` : p.repository) as HTMLAnchorElement;
-      a.href = p.url;
-      a.target = "_blank";
-      a.rel = "noopener";
-      meta.append(a, ` · ${p.reason} · ${fmtJst(p.asked_at)}${p.held ? " · held" : ""} · ${p.title}`);
-      if (busy) meta.append(el("span", "tag run", "sending…"));
-      const opts = el("div", "opts");
-      for (const o of p.options) {
-        const b = el("button", FIXED[o] ?? null, o) as HTMLButtonElement;
-        b.disabled = busy;
-        b.onclick = () => void answer(p, o);
-        opts.append(b);
-      }
-      const free = el("input", "free") as HTMLInputElement;
-      free.placeholder = "Other (Enter to send)";
-      free.maxLength = 2000;
-      free.dataset.key = key;
-      free.value = drafts.get(key) ?? "";
-      free.disabled = busy;
-      free.oninput = () => drafts.set(key, free.value);
-      free.onkeydown = (e) => {
-        if (e.key === "Enter" && !e.isComposing && free.value.trim()) void answer(p, free.value, true);
-      };
-      if (key === focusKey && !busy) refocus = free;
-      opts.append(free);
-      card.append(meta, el("div", "ask", p.question), opts);
-      return card;
-    }),
-  );
-  if (refocus) {
-    const r = refocus as HTMLInputElement;
-    r.focus();
-    if (caret) r.setSelectionRange(caret[0], caret[1]);
+// Re-render rebuilds the side panel, so the free-text caret is restored by key.
+let focusMemo: { key: string; scope: string; caret: [number | null, number | null] } | null = null;
+const scopeOf = (n: Element) => (n.closest("#side") ? "#side" : "#board");
+function rememberFocus() {
+  const a = document.activeElement as HTMLInputElement | null;
+  focusMemo = a?.classList.contains("free") && a.dataset.key ? { key: a.dataset.key, scope: scopeOf(a), caret: [a.selectionStart, a.selectionEnd] } : null;
+}
+function restoreFocus() {
+  if (!focusMemo) return;
+  const f = [...document.querySelectorAll<HTMLInputElement>(`${focusMemo.scope} .free`)].find((x) => x.dataset.key === focusMemo!.key);
+  if (f && !f.disabled) {
+    f.focus();
+    f.setSelectionRange(focusMemo.caret[0], focusMemo.caret[1]);
   }
+}
+function decideCard(p: Pending) {
+  const key = keyOf(p);
+  const busy = sending.has(key);
+  const card = el("div", (p.held ? "q held" : "q") + (busy ? " busy" : ""));
+  card.setAttribute("aria-busy", String(busy));
+  // Inside a board card, answering must not also open the side panel.
+  card.onclick = (e) => e.stopPropagation();
+  const meta = el("div", "meta");
+  meta.append(`decide · ${p.reason} · ${fmtJst(p.asked_at)}${p.held ? " · held" : ""}`);
+  if (busy) meta.append(el("span", "tag run", "sending…"));
+  const opts = el("div", "opts");
+  for (const o of p.options) {
+    const b = el("button", FIXED[o] ?? null, o) as HTMLButtonElement;
+    b.disabled = busy;
+    b.onclick = () => void answer(p, o);
+    opts.append(b);
+  }
+  const free = el("input", "free") as HTMLInputElement;
+  free.placeholder = "Other (Enter to send)";
+  free.maxLength = 2000;
+  free.dataset.key = key;
+  free.value = drafts.get(key) ?? "";
+  free.disabled = busy;
+  free.oninput = () => drafts.set(key, free.value);
+  free.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing && free.value.trim()) void answer(p, free.value, true);
+  };
+  opts.append(free);
+  card.append(meta, el("div", "ask", p.question), opts);
+  return card;
 }
 async function refreshDecisions() {
   try {
@@ -385,11 +391,13 @@ void fetch("/api/dashboard-plugins").then(r => r.json()).then(ids => {
   render();
 }).catch(() => {});
 function render() {
+  rememberFocus();
+  const live = new Set(pending.map(keyOf));
+  for (const k of drafts.keys()) if (!live.has(k)) drafts.delete(k);
   if (state.view === "dash" && enabled.size) stopPanels ??= dashboardPanels(enabled);
   if (state.view !== "dash") { stopPanels?.(); stopPanels = undefined; }
   document.body.classList.toggle("dash", state.view === "dash");
   document.body.classList.toggle("ledger", state.view === "ledger");
-  document.body.classList.toggle("decide", state.view === "decide");
   const open = pending.filter((p) => !p.held).length;
   const dbadge = document.getElementById("decidecount")!;
   dbadge.hidden = open === 0;
@@ -398,9 +406,9 @@ function render() {
     for (const b of document.getElementById(id)!.children as HTMLCollectionOf<HTMLElement>)
       b.classList.toggle("on", b.dataset.v === state[id]);
   if (state.view === "dash") { renderDash(last); void refreshSnapshot(); }
-  else if (state.view === "decide") renderDecide();
-  else renderBoard(last.filter(row => [row.repository + "#" + row.pr_number, row.title, row.url, "#" + row.pr_number, row.author, row.status, row.action].join(" ").toLowerCase().includes(state.q.trim().toLowerCase())));
+  else renderBoard(boardRows().filter(row => [row.repository + "#" + row.pr_number, row.title, row.url, "#" + row.pr_number, row.author, row.status, row.action].join(" ").toLowerCase().includes(state.q.trim().toLowerCase())));
   renderSide();
+  restoreFocus();
 }
 for (const id of ["view"] as const)
   document.getElementById(id)!.onclick = (e) => {
