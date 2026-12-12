@@ -200,7 +200,7 @@ function healthCheck() {
   try {
     const r = healthTick(ROOT);
     health = r.state;
-    if (r.started) console.error(JSON.stringify({ event: "WORKER_FAILING", since: health.failing_since, reason: health.reason }));
+    if (r.transition) console.error(JSON.stringify(r.transition));
   } catch (e) {
     console.error(`error: worker health: ${(e as Error).message}`);
   }

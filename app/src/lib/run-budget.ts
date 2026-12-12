@@ -3,6 +3,9 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export interface RunRecord {
+  decision?: { at: string; by: "human" | "auto" };
+  origin?: import("../security-escalations.ts").OriginCheck;
+  launch?: { profile_selected: boolean | null; deny_list_present: boolean | null; runner_configured: boolean };
   /** start: a worker launched (counts against per-URL limits). exit: its usage (counts against the budget). */
   event: "start" | "exit";
   at: string;

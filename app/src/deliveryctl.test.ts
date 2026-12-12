@@ -235,6 +235,12 @@ exit 1
     const receipts = [r(100, { ...rel, status: "started" }), r(90, { ...rel, status: "succeeded" }), r(80, { type: "incident" })];
     const [gaps] = completionGaps(receipts, p);
     expect(gaps).toEqual(["latest recovery after the latest adverse event is not succeeded"]);
+    const recovered = [...receipts, r(60, { type: "recovery", status: "succeeded", completed_at: ago(61) }),
+      r(50, { type: "observation", status: "healthy", phase: "post_recovery", started_at: ago(55) })];
+    expect(completionGaps(recovered, p)[0]).toContain("postmortem after the latest incident and recovery");
+    const [remaining, sequence] = completionGaps([...recovered, r(40, { type: "postmortem" })], p);
+    expect(remaining).toEqual([]);
+    expect(sequence.map((entry) => entry.type)).toEqual(["release", "incident", "recovery", "observation", "postmortem"]);
   });
 
   it("auto-records a release without fetching when the commits are already local", () => {

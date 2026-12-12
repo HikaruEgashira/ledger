@@ -140,6 +140,7 @@ describe("sync", () => {
       return "";
     };
     sync(cfg, T0, run, p, p.replace(/\.jsonl$/, "-seen.json"));
+    expect(securityTargets(fold(readEvents(p), T0), cfg)[0]?.origin).toEqual({ checked_at: new Date(T0).toISOString(), label: true, author: true, marker: true });
     expect(calls.filter((a) => a[0] === "api").length).toBe(2);
     expect(calls.filter((a) => a[1] === "edit")).toEqual([["issue", "edit", "7", "--repo", "o/r", "--add-label", "factory:paused"]]);
     calls.length = 0;
