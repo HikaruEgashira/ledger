@@ -45,7 +45,7 @@ function coverage(log: string | null | undefined, transitions: Row[] | null, cut
       streak = [];
     }
   }
-  if (expected.length !== transitions.length) return false;
+  if (expected.length !== transitions.length) return null;
   let previous = 0;
   let since: string;
   return all(expected, (item, index) => {

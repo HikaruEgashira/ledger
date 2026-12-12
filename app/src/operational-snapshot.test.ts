@@ -71,7 +71,8 @@ test("replays consecutive worker results, including missing and tampered transit
   const recovery = { event: "WORKER_RECOVERED", at: after, since: before, threshold: 3, results: records.slice(3) };
   const check = (events: object[]) => summarize([], [], events, { worker })["WORKER-MONITOR"].full_streak_coverage;
   expect(check([alert, recovery])).toBe(true);
-  expect(check([alert])).toBe(false);
+  expect(check([])).toBeNull();
+  expect(check([alert])).toBeNull();
   expect(check([alert, { ...recovery, at: before }])).toBe(false);
   records[0].sha256 = sha256("changed");
   expect(check([alert, recovery])).toBe(false);
