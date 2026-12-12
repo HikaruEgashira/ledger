@@ -16,7 +16,7 @@ export function ssoApps(cfg: Record<string, any>, org: string): string[] {
 
 export type Exec = (cmd: string[], env: Record<string, string | undefined>) => Promise<{ code: number; out: string }>;
 
-/** Apps whose token answers the org with a SAML refusal. Other failures (network, locked keychain) are not a revocation. */
+/** Apps whose token answers the org with a SAML refusal. Other failures (network, locked credential store) are not a revocation. */
 export async function revokedApps(apps: string[], org: string, exec: Exec): Promise<string[]> {
   const out: string[] = [];
   for (const app of apps) {
