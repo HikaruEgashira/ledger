@@ -19,7 +19,11 @@ describe("runGate", () => {
     const seen = { ...start(70), updated: job.updated };
     const exit = (m: number, code = 0): RunRecord => ({ event: "exit", at: ago(m), url: "u", exit_code: code });
     expect(runGate([seen, exit(20)], policy, NOW)(job)).toBe("unchanged");
-    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:green" })).toBeNull();
+    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:green", requested: true })).toBeNull();
+    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:green", kind: "authored" })).toBeNull();
+    // An unrequested review: only updatedAt moved (comments, peers' reviews), so head and CI are unchanged.
+    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:green" })).toBe("unchanged");
+    expect(runGate([seen, exit(20)], policy, NOW)({ ...job, updated: "t2|ci:failure:test" })).toBeNull();
     expect(runGate([seen, exit(20, 1)], policy, NOW)(job)).toBeNull();
     expect(runGate([seen, exit(61)], policy, NOW)(job)).toBeNull();
     expect(runGate([start(70), exit(20)], policy, NOW)(job)).toBeNull();
