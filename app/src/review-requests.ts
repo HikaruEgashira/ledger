@@ -404,11 +404,12 @@ function syncDirectRequests(
         )
       )
         event = "REQUEST_UPDATED";
+      // GitHub drops my request when I review, so listed again after my verdict means re-requested, even if no sync saw the gap.
+      else if (reopenOnRequest(row.status) !== row.status) event = "REQUEST_READDED";
       // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
       else continue;
       row.review_request = meta;
-      // A re-request after my verdict (yellow again) is mine to answer; the head may be unchanged.
-      if (event === "REQUEST_ADDED") row.status = reopenOnRequest(row.status);
+      row.status = reopenOnRequest(row.status);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
     }
     for (const url of dismissedUrls) {

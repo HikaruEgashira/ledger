@@ -402,6 +402,20 @@ theorem requested_exhausted_revives (clean : Bool) (n m : Nat) (h : n < m) :
     revivable true false clean true n m = true := by
   cases clean <;> simp [revivable, h]
 
+/-- A check as the CI blocker reads it: whether it passes only after an approval (validate-review and kin), and whether it failed. -/
+structure CheckFact where
+  approvalGated : Bool
+  failed : Bool
+  deriving DecidableEq, Repr
+
+/-- `blockingChecks` failures: approval-gated checks are dropped before the verdict. -/
+def ciFailures (cs : List CheckFact) : List CheckFact := (cs.filter fun c => !c.approvalGated).filter (·.failed)
+
+/-- Spec RQ23: a failing validate-review (or any approval-gated check) never becomes a CI failure to fix. -/
+theorem approval_gated_never_fails (cs : List CheckFact) (c : CheckFact) (h : c.approvalGated = true) :
+    c ∉ ciFailures cs := by
+  simp [ciFailures, h]
+
 /-! ## Review targets (`targetKind`). -/
 
 inductive Status | queued | approvalPending | other
