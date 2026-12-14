@@ -71,6 +71,27 @@ theorem required_needs_verdict (rs : List Request) (r : Request) (h : r ∈ rs) 
     (hs : r.strength = .required) : silentHoldOk rs = false := by
   simp [silentHoldOk, requested_of_mem rs r h ha hs]
 
+/-- What can block an approval; CI states are blockers like any other. -/
+inductive Blocker | ciPending | ciFailed | conflict | behind | changesRequested | threads | finding | evidence
+  deriving DecidableEq, Repr
+inductive Verdict | approve | requestChanges
+  deriving DecidableEq, Repr
+
+/-- A run's end: approve when nothing blocks; otherwise a requested review returns the ball, an unrequested one stays silent. -/
+def verdictOf (rs : List Request) (bs : List Blocker) : Option Verdict :=
+  if bs = [] then some .approve else if requested rs then some .requestChanges else none
+
+/-- Spec RQ18: a requested reviewer (yellow dot) always ends with a verdict, whatever blocks, CI included. -/
+theorem requested_always_verdict (rs : List Request) (bs : List Blocker) (h : requested rs = true) :
+    verdictOf rs bs ≠ none := by
+  unfold verdictOf; split <;> simp [h]
+
+/-- Spec RQ19: failed CI on a requested review is a change request, never a silent wait. -/
+theorem ci_failed_requests_changes (rs : List Request) (bs : List Blocker) (h : requested rs = true)
+    (hc : Blocker.ciFailed ∈ bs) : verdictOf rs bs = some .requestChanges := by
+  have : bs ≠ [] := by rintro rfl; cases hc
+  simp [verdictOf, this, h]
+
 /-- Spec RQ3 (extensibility): the source is only a name; renaming it changes neither the verdict duty nor the scope. -/
 theorem source_irrelevant (f : String → String) (rs : List Request) :
     requested (rename f rs) = requested rs ∧ scopeOf (rename f rs) = scopeOf rs := by

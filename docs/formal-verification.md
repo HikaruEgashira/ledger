@@ -46,6 +46,8 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
+| RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` reviewArgs |
+| RQ19 | required の依頼で CI が失敗していれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | RQ3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
 | RQ4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
 | RQ5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
