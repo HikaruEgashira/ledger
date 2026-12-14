@@ -366,6 +366,15 @@ theorem known_scope_iff (f : ScopeFacts) (hk : f.known = true) :
   obtain ⟨k, d, a, r, re, al, t⟩ := f; subst hk
   cases r <;> cases re <;> cases al <;> cases t <;> simp [scopeExcluded]
 
+/-- `requestedExcluded`: a requested PR is kept whatever its scope config says. -/
+def requestedExcluded (requested scopeExcluded : Bool) : Bool := !requested && scopeExcluded
+
+/-- Spec SC5: a PR any tool actively asked me to review is never dropped by scope config, even when a poller also
+picked it up under a scope that excludes its repository. -/
+theorem requested_not_excluded (rs : List Request) (f : ScopeFacts) (h : requested rs = true) :
+    requestedExcluded (requested rs) (scopeExcluded f) = false := by
+  simp [requestedExcluded, h]
+
 /-! ## Review targets (`targetKind`). -/
 
 inductive Status | queued | approvalPending | other

@@ -1,6 +1,6 @@
 // Whether a ledger row is review work now: scope config, drafts, peer ownership, and an already-approved head.
 // Proved in formal/Formal/Review.lean (§ targets); formal/conformance/check-core.mjs compares the two.
-import { admitted, asciiLower, DIRECT, peers, reviewRequests, scopeOf } from "./review-request.js";
+import { admitted, asciiLower, DIRECT, isRequested, peers, reviewRequests, scopeOf } from "./review-request.js";
 
 type Row = Record<string, any>;
 
@@ -98,6 +98,9 @@ export function targetKind(f: TargetFacts): "review" | "verify" | null {
   return f.status === "approval_pending_verification" && verifying ? "verify" : null;
 }
 
+/** Scope config never drops a PR someone asked me to review (Lean SC5). */
+export const requestedExcluded = (requested: boolean, scopeExcluded: boolean): boolean => !requested && scopeExcluded;
+
 /** The facts of one ledger row. */
 export function targetFacts(r: Row, excluded: (url: string, scope: string, updatedAt?: string) => boolean, selves: Set<string>): TargetFacts {
   const reqs = reviewRequests(r);
@@ -105,7 +108,7 @@ export function targetFacts(r: Row, excluded: (url: string, scope: string, updat
   const approvedHead = r.approval?.head_sha;
   return {
     status: r.status === "queued" || r.status === "approval_pending_verification" ? r.status : "other",
-    excluded: excluded(r.url, scopeOf(reqs), r.live?.updatedAt),
+    excluded: requestedExcluded(isRequested(reqs), excluded(r.url, scopeOf(reqs), r.live?.updatedAt)),
     draft: !!r.live?.isDraft,
     admitted: admitted(reqs, peers(r.live ?? {}, selves)),
     approvedSame: !!approvedHead && approvedHead === head,
