@@ -461,11 +461,18 @@ export function taskPeople(): Person[] {
 export const sourcePeople = (name: string, people = taskPeople()) =>
   people.filter((p) => typeof p.ids[name] === "string" && p.ids[name]!.trim()).map((p) => ({ name: p.name, id: p.ids[name]! }));
 
+/** Open conversations of a source, newest first: replies that do not mention me reach no search, so the main sync re-reads them. */
+export const WATCH_LIMIT = 30;
+export function watchedThreads(rows: TaskRow[], source: string, limit = WATCH_LIMIT): string[] {
+  return rows.filter((r) => r.source === source && r.ball !== "done" && !r.via && !r.for)
+    .sort((a, b) => b.activity.localeCompare(a.activity)).slice(0, limit).map((r) => r.url);
+}
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
 /** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
 export type SyncPhase = "main" | "keyword" | "mention";
 export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
   const state = store.readJson<Record<string, string>>(keywordStatePath(path), {});
+  const rows = phase === "main" ? readTasks(path) : [];
   const plan = sources.map((s) => ({
     source: s.name,
     connector: s.path.slice(ROOT.length + 1),
@@ -475,6 +482,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     keywords: keywordPlan(sourceKeywords(s.name), state, now, KEYWORDS_PER_RUN, s.name),
     alert_channels: sourceAlertChannels(s.name),
     people: sourcePeople(s.name),
+    watch: watchedThreads(rows, s.name),
   }));
   const run = phase === "main"
     ? plan.map((p) => ({ ...p, keywords: [] }))
