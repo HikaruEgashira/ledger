@@ -113,6 +113,10 @@ describe("requested reviews", () => {
     const row = (active: boolean) => ({ url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, review_request: { active } });
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false)], none)[0].requested).toBeUndefined();
+    // A scope that excludes the repo still keeps a PR GitHub asked me to review.
+    const all = () => true;
+    expect(targets([row(true)], all).length).toBe(1);
+    expect(targets([row(false)], all)).toEqual([]);
   });
   it("keeps a PR another tool asked me to review even when a peer already reviewed it", () => {
     const live = { author: { login: "dev" }, latestReviews: [{ author: { login: "peer" }, state: "COMMENTED" }] };

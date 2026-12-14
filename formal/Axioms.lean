@@ -59,6 +59,7 @@ import Formal
 #print axioms Formal.Review.non_human_logins_never_take
 #print axioms Formal.Review.star_iff
 #print axioms Formal.Review.direct_kept
+#print axioms Formal.Review.requested_not_excluded
 #print axioms Formal.Review.removed_scope
 #print axioms Formal.Review.known_scope_iff
 #print axioms Formal.Review.draft_never_target
