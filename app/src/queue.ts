@@ -109,12 +109,11 @@ export function rowScope(row: Row): string | null {
 }
 
 // The agent's own approval turns these green, so they must not re-trigger the job that wrote it.
-const OWN_CHECKS = new Set(["validate-review", "require-approval"]);
 /** CI outcome a hold waited on: a check finishing changes no head or updatedAt, so it must change the job key. Pending progress is not an outcome. */
 export function ciKey(checks: unknown, now = Date.now(), agents: string[] = reviewAgents()): string {
   if (!Array.isArray(checks)) return "ci:unknown";
   // A review agent that stops answering drops out of the key, so its timeout is new work for the job that waited on it.
-  const { failed, pending } = blockingChecks(checks.filter((c) => !OWN_CHECKS.has(c?.name)), now, agents);
+  const { failed, pending } = blockingChecks(checks, now, agents);
   const parts = [...failed.map((n) => `failure:${n}`).sort(), ...(pending.length ? ["pending"] : [])];
   return parts.length ? `ci:${parts.join(",")}` : "ci:green";
 }
