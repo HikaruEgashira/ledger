@@ -8,7 +8,9 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 # Review ledger PRs
 
-Keep `pull_requests.jsonl` as the sole action-scope boundary. Read
+Keep `pull_requests.jsonl` as the sole action-scope boundary. It is a key in SQLite, not a file: find a row with
+`bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a
+requested review is in scope even when a scope's `exclude_repo_patterns` matches its repo, so never skip it for that. Read
 [references/policy.md](references/policy.md) before making a decision and
 [references/artifact-schema.md](references/artifact-schema.md) before writing
 evidence. Read [references/ledger-schema.md](references/ledger-schema.md) only
