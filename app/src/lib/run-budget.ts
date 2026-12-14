@@ -136,7 +136,9 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     const exited = exitAt.get(job.url) ?? 0;
     if (sameHead && exited >= last && now - exited < policy.debounceMs) return "debounce";
     // A clean exit on the same inputs reaches the same hold again: wait for the PR or CI to move.
-    const unchanged = latest?.head === job.head && latest.updated !== undefined && latest.updated === job.updated;
+    // An unrequested review answers no one: comments or peers' reviews only move updatedAt, so head + CI is its input.
+    const inputs = (u: string) => (!job.kind && !job.requested ? u.slice(u.indexOf("|")) : u);
+    const unchanged = latest?.head === job.head && latest.updated !== undefined && inputs(latest.updated) === inputs(job.updated);
     if (unchanged && exited >= last && exitClean.get(job.url) && now - exited < policy.unchangedMs) return "unchanged";
     return null;
   };
