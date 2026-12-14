@@ -61,7 +61,6 @@ import Formal
 #print axioms Formal.Review.direct_kept
 #print axioms Formal.Review.rerequest_reopens
 #print axioms Formal.Review.rerequest_keeps_finished
-||||||| parent of e2f3207 (Revive a requested review that exhausted on clean exits without a verdict)
 #print axioms Formal.Review.requested_exhausted_revives
 #print axioms Formal.Review.requested_not_excluded
 #print axioms Formal.Review.removed_scope
