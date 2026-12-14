@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { APPROVAL_GATED_CHECKS as CORE_APPROVAL_GATED, approvalGated } from "../../packages/core/src/review-gate.ts";
+import { approvalGated } from "../../packages/core/src/review-gate.ts";
+import { approvalGatedChecks } from "./reviewctl/core.ts";
 // Sync the authenticated user's own open PRs into authored_prs.jsonl (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
@@ -84,17 +85,16 @@ export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string>
 }
 const FAILED = new Set(["FAILURE", "ERROR"]);
 // Approval-gated checks stay red until a reviewer approves, so they never count against the author before review.
-export const APPROVAL_GATED_CHECKS = new Set(CORE_APPROVAL_GATED);
 
 /** Rollup state recomputed without approval-gated checks; falls back to GitHub's rollup when contexts are absent. */
-export function checksState(rollup: any): string | null {
+export function checksState(rollup: any, gated: string[] = approvalGatedChecks()): string | null {
   const nodes: any[] | undefined = rollup?.contexts?.nodes;
   if (!rollup) return null;
   if (!nodes) return rollup.state ?? null;
   let failed = false;
   let pending = false;
   for (const c of nodes) {
-    if (!c || approvalGated(c.name ?? c.context)) continue;
+    if (!c || approvalGated(c.name ?? c.context, gated)) continue;
     if (c.__typename === "CheckRun" || "conclusion" in c) {
       if (c.status !== "COMPLETED") pending = true;
       else if (!["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)) failed = true;

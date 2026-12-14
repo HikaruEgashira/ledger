@@ -321,7 +321,7 @@ describe("queue CI key", () => {
   it("ignores pending progress and the agent's own approval checks", () => {
     const two = ciKey([{ name: "a", state: "pending" }, { name: "b", state: "pending" }]);
     expect(ciKey([{ name: "a", state: "success" }, { name: "b", state: "pending" }])).toBe(two);
-    expect(ciKey([{ name: "a", state: "success" }, { name: "require-approval", state: "failure" }])).toBe("ci:green");
+    expect(ciKey([{ name: "a", state: "success" }, { name: "gated", state: "failure" }], Date.now(), [], ["gated"])).toBe("ci:green");
     expect(ciKey(undefined)).toBe("ci:unknown");
   });
   it("drops a review agent that is rate-limited, failed or stuck pending past its timeout", () => {

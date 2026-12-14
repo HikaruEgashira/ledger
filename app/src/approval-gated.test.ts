@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { approvalGated, blockingChecks } from "../../packages/core/src/review-gate.ts";
 
-test("validate-review and kin never count as failed CI", () => {
-  for (const n of ["validate-review", "validate-review / validate-review", "Validate-PR-Review", "check-approval", "require-approval"]) expect(approvalGated(n)).toBe(true);
-  expect(approvalGated("build")).toBe(false);
-  expect(approvalGated("prevalidate-review-x")).toBe(false);
-  const r = blockingChecks([{ name: "validate-review", state: "failure" }, { name: "build", state: "failure" }], 0);
-  expect(r.failed).toEqual(["build"]);
+test("configured approval-gated checks never count as failed CI; nothing is gated by default", () => {
+  const gated = ["gated-check"];
+  for (const n of ["gated-check", "wf / gated-check", "Gated-Check"]) expect(approvalGated(n, gated)).toBe(true);
+  expect(approvalGated("pre-gated-check", gated)).toBe(false);
+  expect(approvalGated("gated-check", [])).toBe(false);
+  const checks = [{ name: "gated-check", state: "failure" as const }, { name: "build", state: "failure" as const }];
+  expect(blockingChecks(checks, 0, [], undefined, gated).failed).toEqual(["build"]);
+  expect(blockingChecks(checks, 0, []).failed).toEqual(["gated-check", "build"]);
 });

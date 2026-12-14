@@ -15,7 +15,7 @@ import { summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { reviewAgents } from "./reviewctl/core.ts";
+import { approvalGatedChecks, reviewAgents } from "./reviewctl/core.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
@@ -110,10 +110,10 @@ export function rowScope(row: Row): string | null {
 
 // The agent's own approval turns these green, so they must not re-trigger the job that wrote it.
 /** CI outcome a hold waited on: a check finishing changes no head or updatedAt, so it must change the job key. Pending progress is not an outcome. */
-export function ciKey(checks: unknown, now = Date.now(), agents: string[] = reviewAgents()): string {
+export function ciKey(checks: unknown, now = Date.now(), agents: string[] = reviewAgents(), gated: string[] = approvalGatedChecks()): string {
   if (!Array.isArray(checks)) return "ci:unknown";
   // A review agent that stops answering drops out of the key, so its timeout is new work for the job that waited on it.
-  const { failed, pending } = blockingChecks(checks, now, agents);
+  const { failed, pending } = blockingChecks(checks, now, agents, undefined, gated);
   const parts = [...failed.map((n) => `failure:${n}`).sort(), ...(pending.length ? ["pending"] : [])];
   return parts.length ? `ci:${parts.join(",")}` : "ci:green";
 }
