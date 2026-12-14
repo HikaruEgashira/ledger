@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -232,6 +232,25 @@ describe("sync phases", () => {
     expect(JSON.parse(main.slice(main.indexOf("["))).every((p: any) => p.keywords.length === 0)).toBe(true);
     const kw = syncPrompt(ledger, src, Date.now(), "keyword");
     if (kw) expect(JSON.parse(kw.slice(kw.indexOf("["))).every((p: any) => !("recent_from" in p) && !("people" in p))).toBe(true);
+  });
+});
+
+describe("watched threads", () => {
+  const r = (id: string, o: Partial<TaskRow> = {}) => ({ id, source: "slack", axis: "respond", url: `u${id}`, title: "t", counterpart: "", activity: `2026-12-0${id}T00:00:00Z`, ball: "theirs", ...o }) as TaskRow;
+  it("re-reads open conversations of the source, newest first, mine only", () => {
+    const rows = [r("1"), r("3"), r("2", { ball: "done" }), r("4", { via: "keyword" }), r("5", { for: "p" }), r("6", { source: "jira" })];
+    expect(watchedThreads(rows, "slack")).toEqual(["u3", "u1"]);
+    expect(watchedThreads(rows, "slack", 1)).toEqual(["u3"]);
+  });
+  it("puts them in the main run only", () => {
+    const { mkdtempSync } = require("node:fs");
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    require("./tasks.ts").writeTasks(ledger, [r("1")]);
+    const src = loadSources().filter((s) => s.name === "slack");
+    const main = syncPrompt(ledger, src, Date.now(), "main")!;
+    expect(JSON.parse(main.slice(main.indexOf("[")))[0].watch).toEqual(["u1"]);
+    const mention = syncPrompt(ledger, src, Date.now(), "mention")!;
+    expect(JSON.parse(mention.slice(mention.indexOf("[")))[0].watch).toBeUndefined();
   });
 });
 

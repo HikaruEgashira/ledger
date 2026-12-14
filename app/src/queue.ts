@@ -16,6 +16,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, reviewAgents } from "./reviewctl/core.ts";
+import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 
@@ -488,7 +489,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.session_id = resume ?? crypto.randomUUID();
         const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env: NodeJS.ProcessEnv = {
-          ...(job.kind === "security" ? securityEnv(process.env) : process.env),
+          ...(job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           LEDGER_JOB: "1",
@@ -498,6 +499,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
           QUEUE_TASKS: join(root, "app/src/tasks.ts"),
           QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
+          QUEUE_AWS_PROFILES: join(root, "app/src/aws-profiles.ts"),
         };
         const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : SCRIPT, "sh", ...args], {
           cwd: root,

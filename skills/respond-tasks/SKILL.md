@@ -102,7 +102,7 @@ A step that needs a person's decision, an irreversible operation or a policy exc
 
 A task whose thread root is a monitoring alert (CloudWatch alarm, error-rate alert and the like) from a channel the sync watches is a request to investigate, not an FYI. Never close it as "no open request" without the steps below.
 
-1. Identify the resource from the alert: account ID, region, function or service name. Map the account ID to a profile with the AWS MCP `list_aws_profiles`; names do not follow repositories.
+1. Identify the resource from the alert: account ID, region, function or service name. Map the account ID to a profile with `"$QUEUE_BUN" "$QUEUE_AWS_PROFILES" <account ID>` (the read-only profiles in config `[aws_profiles]`) and pass it as the AWS MCP `profile` or `AWS_PROFILE`; names do not follow repositories. No profile printed: say that account is not readable from here instead of trying another profile. Never assume a role or log in.
 2. Find where it logs before searching: a Lambda may write to a shared log group (`aws lambda get-function-configuration --query LoggingConfig`). Search that group with a log-stream prefix around the datapoint times in the alert, and read the failing request's own lines by request ID.
 3. Find the source (search `~/ghq/github.com/<org>` for the handler or a file in the stack trace) and compare with what is deployed: the default branch's recent commits on that path, the function's `LastModified`, and the error metric since that time. Trace the symptom back to the first place the system did something it should not, and rule out candidate causes with evidence instead of guessing. "Already fixed" is proven by the metric staying clean since the deploy, not by the existence of a fixing commit.
 4. Decide:
