@@ -392,6 +392,16 @@ theorem rerequest_reopens (s : RowStatus) (h : s = .changesRequested ∨ s = .hu
 /-- Spec RQ21: a re-request never reopens a merged or closed PR. -/
 theorem rerequest_keeps_finished (s : RowStatus) (h : s = .merged ∨ s = .closed) : reopenOnRequest s = s := by
   rcases h with rfl | rfl <;> rfl
+||||||| parent of e2f3207 (Revive a requested review that exhausted on clean exits without a verdict)
+/-- `revivable` after another worker succeeded: an unrequested clean exit is a settled hold, a requested one is not. -/
+def revivable (exhausted peerOk clean requested : Bool) (revivals maxRevivals : Nat) : Bool :=
+  exhausted && !peerOk && (!clean || requested) && decide (revivals < maxRevivals)
+
+/-- Spec RQ22: a requested review that exhausted on clean exits without a verdict (e.g. auth locked) is retried once the
+host recovers, within the revival budget; it is never abandoned as if it were a hold. -/
+theorem requested_exhausted_revives (clean : Bool) (n m : Nat) (h : n < m) :
+    revivable true false clean true n m = true := by
+  cases clean <;> simp [revivable, h]
 
 /-! ## Review targets (`targetKind`). -/
 
