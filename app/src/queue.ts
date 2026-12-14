@@ -34,6 +34,10 @@ export const MAX_REVIVALS = 3;
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
+
+/** An unrequested clean exit was the worker's own hold; a requested one owes a verdict, so it revives like an outage (Lean RQ22). */
+export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number; requested?: boolean; kind?: string; revivals?: number }): boolean =>
+  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && (j.exit_code !== 0 || (!j.kind && !!j.requested)) && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;
   kind?: "authored" | "task" | "triage" | "security";
@@ -185,10 +189,9 @@ export function plan(
     if (r.job) next[url] = r.job as Job;
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
-  // A clean exit (e.g. a requested-PR hold) was the worker's own verdict, not an outage.
   if (succeeded)
     for (const j of Object.values(next))
-      if (j.state === "exhausted" && !j.peer_ok && j.exit_code !== 0 && (j.revivals ?? 0) < MAX_REVIVALS)
+      if (revivable(j))
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
