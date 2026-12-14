@@ -51,6 +51,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
 | RQ21 | 再依頼で merged / closed は戻らない | `Formal.Review.rerequest_keeps_finished` | 同上 |
+| RQ22 | 結論なしの clean exit で exhausted になった依頼レビューは復旧後に再試行される | `Formal.Review.requested_exhausted_revives` | `queue.ts` `revivable` |
 | RQ3 | 依頼の source は名前にすぎず、付け替えても依頼の強さとスコープは変わらない | `Formal.Review.source_irrelevant` | `review-request.ts` `isRequested`、`scopeOf` |
 | RQ4 | 取り下げられた依頼と optional の拾い上げは結論を要求しない | `Formal.Review.inactive_or_optional_not_requested` | 同上 |
 | RQ5 | bot が作った PR は他の人のレビューで外れない | `Formal.Review.bot_author_not_taken` | `review-request.ts` `takenByOther` |
