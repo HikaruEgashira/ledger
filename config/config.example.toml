@@ -10,6 +10,9 @@ launchd_label_prefix = "com.example"
 # Off unless both are set.
 # notify_repo = "your-org/your-notify-repo"
 # notify_user = "your-github-login"
+# Optional: checks that pass only after an approval (a required-review check). They never count as failed CI,
+# for reviews or your own PRs. Match the check name or "workflow / name", case-insensitive. Default: none.
+# approval_gated_checks = ["example-approval-check"]
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
 # Optional: admin-merge (bypass branch protection) own PRs left only on a required review: mergeable, green CI,
