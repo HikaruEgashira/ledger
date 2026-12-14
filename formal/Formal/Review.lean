@@ -375,6 +375,24 @@ theorem requested_not_excluded (rs : List Request) (f : ScopeFacts) (h : request
     requestedExcluded (requested rs) (scopeExcluded f) = false := by
   simp [requestedExcluded, h]
 
+/-- Ledger statuses as a new request sees them. -/
+inductive RowStatus | queued | changesRequested | humanRequired | merged | closed | other
+  deriving DecidableEq, Repr
+
+/-- `reopenOnRequest`: a request after my verdict reopens the row; merged and closed rows stay. -/
+def reopenOnRequest : RowStatus → RowStatus
+  | .changesRequested | .humanRequired => .queued
+  | s => s
+
+/-- Spec RQ20: when the author re-requests me after my verdict (yellow again), the row is owed a review again. -/
+theorem rerequest_reopens (s : RowStatus) (h : s = .changesRequested ∨ s = .humanRequired) :
+    reopenOnRequest s = .queued := by
+  rcases h with rfl | rfl <;> rfl
+
+/-- Spec RQ21: a re-request never reopens a merged or closed PR. -/
+theorem rerequest_keeps_finished (s : RowStatus) (h : s = .merged ∨ s = .closed) : reopenOnRequest s = s := by
+  rcases h with rfl | rfl <;> rfl
+
 /-! ## Review targets (`targetKind`). -/
 
 inductive Status | queued | approvalPending | other

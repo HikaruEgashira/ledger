@@ -23,6 +23,7 @@ import {
   readLedger,
   writeLedger,
 } from "./reviewctl/core.ts";
+import { reopenOnRequest } from "./task-reviews.ts";
 
 const SCHEMA_VERSION = 1;
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -406,6 +407,8 @@ function syncDirectRequests(
       // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
       else continue;
       row.review_request = meta;
+      // A re-request after my verdict (yellow again) is mine to answer; the head may be unchanged.
+      if (event === "REQUEST_ADDED") row.status = reopenOnRequest(row.status);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
     }
     for (const url of dismissedUrls) {
