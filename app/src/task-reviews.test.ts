@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
+import { askReviews, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
 import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
@@ -80,4 +80,12 @@ test("a task tied to a PR card folds into it instead of showing twice", () => {
   const out = foldTaskCards([pr], [{ id: "slack:C1:1.2" }, { id: other.id }], [row({ reviews: [PR], counterpart: "Usui" }), other]);
   expect(out.map((t) => t.id)).toEqual([other.id]);
   expect(pr.action).toBe("review · slack: Usui");
+});
+
+test("a re-request after my verdict reopens the row; merged and closed stay", () => {
+  expect(reopenOnRequest("changes_requested")).toBe("queued");
+  expect(reopenOnRequest("human_required")).toBe("queued");
+  expect(reopenOnRequest("merged")).toBe("merged");
+  expect(reopenOnRequest("closed")).toBe("closed");
+  expect(reopenOnRequest("queued")).toBe("queued");
 });
