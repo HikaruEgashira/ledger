@@ -1,6 +1,6 @@
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { localConfig, org } from "../lib/org.ts";
-import { APPROVAL_GATED_CHECKS, blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
+import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
 import { reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
 import * as store from "../lib/store.ts";
 import {
@@ -63,7 +63,9 @@ export const RECOVERY_HUMAN_REASON_CODES = new Set([
   "unresolved-business-tradeoff",
 ]);
 // Review-gate checks stay red until the agent's own commit-bound approval turns them green.
-export const PRE_APPROVAL_REVIEW_CHECKS = new Set(APPROVAL_GATED_CHECKS);
+/** Host-specific checks that pass only after an approval: config `approval_gated_checks`. */
+export const approvalGatedChecks = (cfg: Record<string, any> = localConfig()): string[] =>
+  Array.isArray(cfg.approval_gated_checks) ? cfg.approval_gated_checks.map(String) : [];
 export const CURRENT_APPROVAL_VERIFICATIONS = new Set([
   "pending",
   "post-approval-threads-and-live-state",
@@ -269,7 +271,6 @@ export function normalizeChecks(items: Obj[] | null | undefined, fallbackSince =
   });
   const checks: Check[] = [];
   for (const [name, [, , item]] of latest) {
-    if (name === "check-approval") continue;
     let state: CheckState;
     if (item.__typename === "CheckRun" || "conclusion" in item) {
       if (item.status !== "COMPLETED") state = "pending";
@@ -885,6 +886,8 @@ export function evaluate(
     checks,
     current / 1000,
     reviewAgents(),
+    undefined,
+    approvalGatedChecks(),
   );
   let failedReason: string | null = null;
   const pendingReason = pending.length ? "pending checks: " + pending.join(", ") : null;

@@ -402,19 +402,20 @@ theorem requested_exhausted_revives (clean : Bool) (n m : Nat) (h : n < m) :
     revivable true false clean true n m = true := by
   cases clean <;> simp [revivable, h]
 
-/-- A check as the CI blocker reads it: whether it passes only after an approval (validate-review and kin), and whether it failed. -/
-structure CheckFact where
-  approvalGated : Bool
-  failed : Bool
-  deriving DecidableEq, Repr
+/-- `blockingChecks` failures for any host-configured predicate `gated` (which checks pass only after an approval):
+gated checks are dropped before failures are read. A check is a name with whether it failed. -/
+def ciFailures {α : Type} (gated : α → Bool) (cs : List (α × Bool)) : List (α × Bool) :=
+  (cs.filter fun c => !gated c.1).filter (·.2)
 
-/-- `blockingChecks` failures: approval-gated checks are dropped before the verdict. -/
-def ciFailures (cs : List CheckFact) : List CheckFact := (cs.filter fun c => !c.approvalGated).filter (·.failed)
+/-- Spec RQ23: whatever the host configures as approval-gated, a check is a CI failure to fix exactly when it is listed,
+failed, and not gated; so no configured check ever blocks a verdict, and every other failure still does. -/
+theorem ciFailures_iff {α : Type} (gated : α → Bool) (cs : List (α × Bool)) (c : α × Bool) :
+    c ∈ ciFailures gated cs ↔ c ∈ cs ∧ c.2 = true ∧ gated c.1 = false := by
+  simp [ciFailures, and_assoc, and_comm, and_left_comm]
 
-/-- Spec RQ23: a failing validate-review (or any approval-gated check) never becomes a CI failure to fix. -/
-theorem approval_gated_never_fails (cs : List CheckFact) (c : CheckFact) (h : c.approvalGated = true) :
-    c ∉ ciFailures cs := by
-  simp [ciFailures, h]
+theorem approval_gated_never_fails {α : Type} (gated : α → Bool) (cs : List (α × Bool)) (c : α × Bool)
+    (h : gated c.1 = true) : c ∉ ciFailures gated cs := by
+  simp [ciFailures_iff, h]
 
 /-! ## Review targets (`targetKind`). -/
 
