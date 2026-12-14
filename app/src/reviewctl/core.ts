@@ -1,6 +1,6 @@
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { localConfig, org } from "../lib/org.ts";
-import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
+import { APPROVAL_GATED_CHECKS, blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
 import { reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
 import * as store from "../lib/store.ts";
 import {
@@ -63,7 +63,7 @@ export const RECOVERY_HUMAN_REASON_CODES = new Set([
   "unresolved-business-tradeoff",
 ]);
 // Review-gate checks stay red until the agent's own commit-bound approval turns them green.
-export const PRE_APPROVAL_REVIEW_CHECKS = new Set(["validate-review", "require-approval"]);
+export const PRE_APPROVAL_REVIEW_CHECKS = new Set(APPROVAL_GATED_CHECKS);
 export const CURRENT_APPROVAL_VERIFICATIONS = new Set([
   "pending",
   "post-approval-threads-and-live-state",
@@ -878,17 +878,11 @@ export function evaluate(
   if (!["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(live.mergeStateStatus))
     reasons.push(`pull request merge state is ${live.mergeStateStatus || "unknown"}`);
   const checks: Check[] = live.checks || [];
-  const approval = row.approval || {};
-  const currentApproval =
-    sameValue(approval.base_sha, live.baseRefOid) &&
-    sameValue(approval.head_sha, live.headRefOid) &&
-    CURRENT_APPROVAL_VERIFICATIONS.has(approval.verification);
   const confirmedApproval = hasConfirmedApproval(row, live);
   // Confirmed evidence stays valid while refs, CI and review state are unchanged; it never expires by age.
-  const ignored = currentApproval ? new Set<string>() : PRE_APPROVAL_REVIEW_CHECKS;
   // A review agent (CodeRabbit, ...) is advisory: rate-limited, failed or timed-out, it never holds the verdict.
   const { failed, pending } = blockingChecks(
-    checks.filter((c) => !ignored.has(c.name)),
+    checks,
     current / 1000,
     reviewAgents(),
   );

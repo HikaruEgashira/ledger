@@ -62,9 +62,14 @@ export function checkGates(checks: CheckLike[], now: number, agents: string[] = 
   });
 }
 
+/** Checks that pass only after an approval (validate-review and kin): never a failure to fix before the verdict (Lean RQ23). */
+export const APPROVAL_GATED_CHECKS = ["validate-review", "validate-pr-review", "check-approval", "require-approval"];
+const GATED_RE = new RegExp(`(^|[\\s/:])(${APPROVAL_GATED_CHECKS.join("|")})$`, "i");
+export const approvalGated = (name: string | undefined): boolean => !!name && GATED_RE.test(name.trim());
+
 /** Checks that still hold the verdict, named as the evaluator reports them. */
 export function blockingChecks(checks: CheckLike[], now: number, agents: string[] = DEFAULT_REVIEW_AGENTS, timeout = ADVISORY_TIMEOUT_MIN): { failed: string[]; pending: string[] } {
-  const gates = checkGates(checks, now, agents);
+  const gates = checkGates(checks.filter((c) => !approvalGated(c.name)), now, agents);
   const failed: string[] = [], pending: string[] = [];
   for (const g of gates) {
     const s = effective(g, timeout);
