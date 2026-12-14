@@ -269,7 +269,7 @@ export function argv(root: string, job: Job): string[] {
   const focus = scope ? ` Read ${scope.profile} and check only those viewpoints.` : "";
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
-    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review."
+    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed."
     : " I am not a requested reviewer on this PR: approve when every gate passes, otherwise write nothing to the PR.";
   const edit = job.editable
     ? " A dependency bot opened this PR, so nobody else will act on it: fix its blockers yourself (see \"Dependency bot PRs\" in the skill) by pushing to its head branch, then review the new head."
