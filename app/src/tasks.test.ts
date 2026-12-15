@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -375,5 +375,28 @@ describe("owed replies (Group.lean)", () => {
   it("GR7: an owed reply whose timer fired wakes the primary", () => {
     const rows = [ticket, { ...thread, ball: "theirs" as const, owes: { to: "jira:SEC-1", since: at }, follow_up_at: "2026-12-01T00:00:00Z" }];
     expect(taskTargets(rows, Date.parse(at)).map((t) => t.url)).toEqual(["jira:SEC-1"]);
+  });
+});
+
+describe("slackInvolved", () => {
+  const ids = new Set(["UME", "S123"]), none = new Set<string>();
+  const msg = (author: string, text: string) => ({ author, at: "2026-12-14T00:00:00Z", text });
+  it("a thread that never names me is not mine", () => {
+    expect(slackInvolved("slack:C1:1.1", [msg("B06BZFGERLY", "重複課金を確認してください <@UOTHER>")], ids, none, none)).toBe(false);
+  });
+  it("a missing thread is not evidence", () => {
+    expect(slackInvolved("slack:C1:1.1", undefined, ids, none, none)).toBe(false);
+  });
+  it("a mention of me or my group, or my own message, makes it mine", () => {
+    expect(slackInvolved("slack:C1:1.1", [msg("U2", "<@UME> 見てください")], ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C1:1.1", [msg("U2", "<!subteam^S123|@sec> 見てください")], ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C1:1.1", [msg("hikae", "返信")], ids, none, new Set(["hikae"]))).toBe(true);
+  });
+  it("DMs and alert channels are mine without a mention", () => {
+    expect(slackInvolved("slack:D1:1.1", undefined, ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C9:1.1", undefined, ids, new Set(["C9"]), none)).toBe(true);
+  });
+  it("an uninvolved row leaves the inbox", () => {
+    expect(ignoreReason({ id: "slack:C1:1.1", source: "slack", axis: "review", url: "u", title: "t", counterpart: "bot", ball: "theirs", activity: "1", intake_at: "", synced_at: "", involved: false } as any, new Set(), () => false, 0)).toBe("not_involved");
   });
 });
