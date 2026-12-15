@@ -25,6 +25,14 @@ describe("logs", () => {
       ["info", "https://github.com/example-org/b/pull/2"],
     ]);
   });
+  it("attributes Codex messages to the thread's PR", () => {
+    const out = parseWorker([
+      JSON.stringify({ type: "system", subtype: "init", session_id: "thread-1", prompt: "https://github.com/example-org/c/pull/3" }),
+      JSON.stringify({ type: "item.completed", thread_id: "thread-1", item: { type: "agent_message", text: "review complete" } }),
+      JSON.stringify({ type: "turn.completed", thread_id: "thread-1" }),
+    ]);
+    expect(out.map((e) => [e.msg, e.links[0]])).toEqual([["review complete", "https://github.com/example-org/c/pull/3"]]);
+  });
   it("filters by minimum level, source and text", () => {
     const es = [
       { source: "a", level: "error" as const, ts: null, links: [], msg: "boom" },

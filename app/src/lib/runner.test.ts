@@ -1,0 +1,46 @@
+import { describe, expect, it } from "bun:test";
+import { claude, codex, events, runnerFor } from "./runner.ts";
+
+const CX = ["/opt/homebrew/bin/codex", "exec", "--json", "--approve-for-me", "old"];
+const CL = ["claude", "--output-format", "stream-json", "--verbose", "-p", "old"];
+
+describe("runnerFor", () => {
+  it("picks Codex for codex exec and Claude Code otherwise", () => {
+    expect(runnerFor(CX)).toBe(codex);
+    expect(runnerFor(CL)).toBe(claude);
+  });
+});
+
+describe("codex adapter", () => {
+  it("replaces the positional prompt, resumes by thread, assigns its own session", () => {
+    expect(codex.prompt(CX, "p", { model: "opus" })).toEqual([...CX.slice(0, -1), "p"]);
+    expect(codex.resume(CX, "t1", "go")).toEqual([...CX.slice(0, -1), "resume", "t1", "go"]);
+    expect(codex.resume([...CX.slice(0, -1), "resume", "t0", "x"], "t1", "go")).toEqual([...CX.slice(0, -1), "resume", "t1", "go"]);
+    expect(codex.pin(CX, "s")).toBeNull();
+    expect(codex.deny(CX, ["Edit"])).toBeNull();
+  });
+  it("reads session, turns, messages and rate limits from JSONL", () => {
+    const es = events([
+      '{"type":"thread.started","thread_id":"t1"}',
+      '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}',
+      '{"type":"turn.completed","usage":{}}',
+      '{"type":"turn.failed","error":{"message":"usage limit reached"}}',
+    ].join("\n"));
+    expect(es[0]).toEqual({ session: "t1", started: true });
+    expect(es[1]!.message).toBe("done");
+    expect(es[2]!.result).toEqual({ error: false, text: "" });
+    expect(es[3]!.rateLimit).toBe("usage limit reached");
+  });
+});
+
+describe("claude adapter", () => {
+  it("pins, resumes and denies tools around -p", () => {
+    expect(claude.pin(CL, "s")!.slice(-4)).toEqual(["--session-id", "s", "-p", "old"]);
+    expect(claude.resume(CL, "s", "go").slice(-4)).toEqual(["--resume", "s", "-p", "go"]);
+    expect(claude.deny(CL, ["Edit"])!.slice(-4)).toEqual(["--disallowedTools", "Edit", "-p", "old"]);
+  });
+  it("needs is_error to count a result as a finished turn", () => {
+    expect(claude.parse('{"type":"result","session_id":"s","result":"x"}')!.result).toBeUndefined();
+    expect(claude.parse('{"type":"result","session_id":"s","is_error":true,"result":"boom","api_error_status":429}')).toMatchObject({ result: { error: true, text: "boom" }, rateLimit: "boom" });
+  });
+});

@@ -28,6 +28,8 @@ export function reconcileJob<J extends Job>(job: J, t: Target | undefined, now: 
   // A new head, PR activity or a CI outcome change is new work with a fresh budget.
   if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) return { job: null, succeeded: false };
   const base = ownWrite ? { ...job, updated: t.updated } : job;
+  if (base.state === "running" && base.error === "worker_auth_unavailable")
+    return { job: { ...base, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, base.attempts - 1), next_at: undefined, error: undefined }, succeeded: false };
   if (base.state === "running" && base.exit_code !== 0 && base.rate_limited_until)
     return { job: { ...base, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, base.attempts - 1), next_at: base.rate_limited_until, rate_limited_until: undefined }, succeeded: false };
   if (base.state === "running" && base.exit_code !== 0 && base.nudge_session)

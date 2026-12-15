@@ -35,4 +35,8 @@ describe("judge", () => {
   test("the newest success clears it; model turns are ignored", () => {
     expect(judge({ failing_since: T0 }, rs(line(true), '{"type":"assistant"}', line(false)), T1)).toEqual({ failing_since: null });
   });
+  test("reads Codex completed and failed turns", () => {
+    expect(rs('{"type":"turn.completed"}', '{"type":"turn.failed","error":{"message":"quota"}}', '{"type":"error","message":"bad"}').map(({ error, text }) => ({ error, text })))
+      .toEqual([{ error: false, text: "" }, { error: true, text: "quota" }, { error: true, text: "bad" }]);
+  });
 });

@@ -3,6 +3,7 @@
 // Each open one becomes a read-only investigation job that runs ahead of every routine job; the lifecycle
 // (opened, closed, reopened, claimed, triaged, verified) is an append-only log, so reopen and time to verified closure are measured.
 // This module never closes, edits or relabels anything but the hand-off claim, and never trusts Issue content for privileges.
+import { runnerFor } from "./lib/runner.ts";
 import * as store from "./lib/store.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -341,10 +342,8 @@ export function workerEnv(env: Record<string, string | undefined>, c: Config | n
 }
 /** Tools the investigation worker never gets: file writes, closing or editing the Issue, assuming roles. */
 export const DENIED_TOOLS = ["Edit", "Write", "NotebookEdit", "Bash(gh issue close:*)", "Bash(gh issue edit:*)", "Bash(gh issue delete:*)", "Bash(gh issue transfer:*)", "Bash(aws sts assume-role:*)", "Bash(aws configure:*)"];
-export function workerArgs(oneShotArgs: string[]): string[] {
-  const i = oneShotArgs.lastIndexOf("-p");
-  return [...oneShotArgs.slice(0, i), "--disallowedTools", ...DENIED_TOOLS, ...oneShotArgs.slice(i)];
-}
+/** null when the configured runner cannot enforce DENIED_TOOLS: the investigation then never starts. */
+export const workerArgs = (oneShotArgs: string[]): string[] | null => runnerFor(oneShotArgs).deny(oneShotArgs, DENIED_TOOLS);
 export const workerPrompt = (url: string, cycle: string) => `Read ${SKILL} and follow it for exactly this escalation Issue (${cycle}): ${url}`;
 
 if (import.meta.main) {

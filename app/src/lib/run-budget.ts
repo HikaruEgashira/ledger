@@ -1,6 +1,7 @@
 // Run-count and Claude-usage brakes applied before a queued job may start.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { events } from "./runner.ts";
 
 export interface RunRecord {
   decision?: { at: string; by: "human" | "auto" };
@@ -16,6 +17,8 @@ export interface RunRecord {
   /** Signature of the human events (requests, mentions, replies, answers) the run was started for. */
   trigger?: string;
   kind?: string;
+  /** Runner adapter name (runner.ts). */
+  provider?: string;
   session_id?: string;
   model?: string;
   exit_code?: number | null;
@@ -82,16 +85,12 @@ export function appendRun(root: string, r: RunRecord) {
   appendFileSync(runsPath(root), JSON.stringify(r) + "\n");
 }
 
-/** The CLI's final result line for `sessionId` in stream-json output: cost and turns of that run. */
-export function runUsage(output: string, sessionId: string): { cost_usd?: number; turns?: number; model?: string } {
+/** Usage the runner reported for this session: cost and model of its last result, turns summed over results. */
+export function runUsage(output: string, sessionId?: string): { cost_usd?: number; turns?: number; model?: string } {
   let out: { cost_usd?: number; turns?: number; model?: string } = {};
-  for (const line of output.split("\n")) {
-    if (!line.includes('"type":"result"') || !line.includes(sessionId)) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r.type !== "result" || r.session_id !== sessionId) continue;
-      out = { cost_usd: r.total_cost_usd ?? undefined, turns: r.num_turns ?? undefined, model: Object.keys(r.modelUsage ?? {}).join(",") || undefined };
-    } catch {}
+  for (const e of events(output)) {
+    if ((sessionId && e.session !== sessionId) || !e.usage) continue;
+    out = e.usage.cost_usd !== undefined || e.usage.model ? { ...e.usage } : { turns: (out.turns ?? 0) + (e.usage.turns ?? 0) };
   }
   return out;
 }
@@ -115,7 +114,7 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
   let spent = 0;
   for (const r of runs) {
     if (r.event === "exit") {
-      spent += r.cost_usd ?? 0;
+      spent += r.cost_usd ?? 0; // runners that report no USD cost add nothing
       if (Date.parse(r.at) >= (exitAt.get(r.url) ?? 0)) exitClean.set(r.url, r.exit_code === 0);
       exitAt.set(r.url, Math.max(exitAt.get(r.url) ?? 0, Date.parse(r.at)));
     } else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
