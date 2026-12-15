@@ -28,8 +28,10 @@ export interface RunPolicy {
   debounceMs: number;
   /** After a clean exit, no restart on unchanged inputs (head and `updated`) for this long. 60 min: 41% of review spend on 12/9-12/10 reran unchanged inputs 10-15 min apart and reached the same hold. */
   unchangedMs: number;
-  /** Starts allowed per URL in the trailing 24 hours. */
-  dailyRunsPerUrl: number;
+  /** Starts allowed per URL within one burst window; reaching it locks the URL until its oldest start leaves the window. */
+  burstRunsPerUrl: number;
+  /** Length of the burst window. 4 h: a runaway loop is stopped within hours, and a day's legitimate work is not locked out until tomorrow. */
+  burstWindowMs: number;
   /** Claude spend (USD, as the CLI reports it) allowed in the trailing 24 hours; 0 disables the brake. */
   dailyUsd: number;
   /** A CI still pending may hold a review start at most this long after the key appeared. */
@@ -45,7 +47,8 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
   return {
     debounceMs: num(cfg.run_debounce_minutes, 10) * 60_000,
     unchangedMs: num(cfg.run_unchanged_minutes, 60) * 60_000,
-    dailyRunsPerUrl: num(cfg.run_daily_per_url, 6),
+    burstRunsPerUrl: num(cfg.run_burst_per_url, 3),
+    burstWindowMs: num(cfg.run_burst_hours, 4) * 3_600_000,
     dailyUsd: num(cfg.claude_daily_usd, 0),
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
     activeHours: Number.isInteger(cfg.active_hours_start) && Number.isInteger(cfg.active_hours_end)
@@ -130,7 +133,7 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     if (overBudget && !(job.requested && !job.kind)) return "claude_budget";
     // A review waits for CI to settle: the outcome, not each pending step, is what it judges.
     if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
-    if (mine.length >= policy.dailyRunsPerUrl) return "daily_cap";
+    if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";
     const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
     const exited = exitAt.get(job.url) ?? 0;
