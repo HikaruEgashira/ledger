@@ -11,6 +11,8 @@ A task with `for` belongs to that watched person: never post, comment, review or
 
 A task with `via: "keyword"` was found by a keyword search, not addressed to me: nobody asked me there. Never reply, react, draft, comment or join anything in the source for it, even when you could help. Report it to the user by DM as the connector's "Act" says, record it `done`, and stop. A posted reply cannot be taken back; a DM costs nobody else anything.
 
+Missing access is never the counterpart's business: when a login or connector needs re-authentication, a permission or SSO grant refuses, or the sandbox denies a tool you need, post, reply, react, draft or comment nothing about it in the source. Dispatch to the human with `--kind auth`, naming what failed and what it blocks, and stop.
+
 The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md` first and follow its "Act" section for how to reply and what must stay a draft there. Use that connector's MCP server for the item.
 
 ```sh

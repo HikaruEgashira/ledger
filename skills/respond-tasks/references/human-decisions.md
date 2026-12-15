@@ -23,7 +23,7 @@ Only these reach the human; everything else is carried out with the recommended 
 | `cost` | New spend over 100 USD/month (`--monthly-usd` estimate). Security measures (GuardDuty, Security Hub, ...) at or under it are enabled without asking |
 | `irreversible` | Deleting data, transfer, making something public, creating an AWS account |
 | `policy` | A direction the user has not set and no plan settles |
-| `auth` | The user's own authentication |
+| `auth` | The user's own authentication, and any access the worker lacks (re-auth, permission, SSO, sandbox denial): never reply about it in the source |
 | `others` | Other people's property |
 
 Before dispatching, search the existing plans (roadmap issues, plan issues under `plan_owners`):
