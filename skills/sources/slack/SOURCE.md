@@ -31,5 +31,5 @@ Skip my DM with myself, and relays of items another inbox owns (GitHub PR events
 - `via: "keyword"` tasks: never post, react, draft or join the channel for them. Record what it is about in one line and why it may matter to me: `record <ID> --ball done --note "<one line> <thread link>"`.
 - Reply in the thread, never in the channel root. No apology or agreement openers. Never write 催促 or リマインド about my own message.
 - Private conversations are draft-only: in a private channel, DM or group DM, never call `slack_send_message`; write the reply with `slack_send_message_draft` in the same thread, then `tasks.ts record <ID> --ball theirs --follow-up <next business day 10:00 JST> --note "下書き済み: <thread link>"`. The draft is visible in Slack's drafts; it is not a question. Public channels may be posted directly.
-- My reactions (✅, :done:, :ok: and the like) count as replies.
+- My reactions (✅, :done:, :ok: and the like) count as replies, and so does a bot button or status that already names me (`Approved by <me>`, 承認済み): the ask is done, record it `done` without posting.
 - Links in messages use `<url|label>` with short labels.
