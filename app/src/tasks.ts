@@ -47,6 +47,8 @@ export interface TaskRow {
   for?: string;
   /** "keyword": found only by a keyword search, not addressed to me; report by DM, never act in the thread. */
   via?: "keyword";
+  /** false: a Slack thread that names neither me nor a watched person; it never reaches a worker. */
+  involved?: boolean;
   ball: Ball;
   /** Source activity key (latest message time, issue updated); a change is new work. */
   activity: string;
@@ -115,6 +117,8 @@ export interface Incoming {
   summary?: string;
   /** GitHub PR URLs the request asks me to review. */
   prs?: string[];
+  /** Slack: whether the thread names me or a watched person; set by upsert from the thread, never by the model. */
+  involved?: boolean;
   /** The conversation as the source read it, for the preview; kept in the threads table, not in the ledger. */
   thread?: ThreadMessage[];
 }
@@ -409,6 +413,7 @@ const staleDays = () => {
 /** Why nobody needs to look at a row, by fixed rule on its fields; null = in the inbox. */
 export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCounterparts(), excluded = (id: string) => excludedScope(id), stale = staleDays(), now = Date.now(), latest = activityMs(r.activity)): string | null {
   if (excluded(r.id)) return "excluded_scope";
+  if (r.involved === false) return "not_involved";
   if (counterparts.has(r.counterpart.trim())) return "ignored_counterpart";
   // A watched person's item they hold: I only ever take one over when it reaches me, never chase it for them.
   if (r.for && r.ball === "theirs") return "watched_theirs";
@@ -449,6 +454,20 @@ const inScope = (rows: TaskRow[], now = Date.now()) => {
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
+/** Slack IDs that make a thread mine: me (config `task_slack_self_ids`, default `notify_slack_user`), watched people, and `task_slack_mention_ids` (my user groups). */
+export function slackInvolvedIds(): Set<string> {
+  const self = sourceList("slack", "self_ids");
+  const notify: unknown = localConfig().notify_slack_user;
+  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  return new Set([...self, ...sourcePeople("slack").map((p) => p.id), ...sourceList("slack", "mention_ids")]);
+}
+/** A Slack thread is mine only when it is a DM, an alert or own channel (`task_slack_own_channels`), or a message there names or is written by one of `ids`; a missing thread is not evidence. */
+export function slackInvolved(id: string, thread: ThreadMessage[] | undefined, ids: Set<string>, alerts: Set<string>, selfNames: Set<string>): boolean {
+  const scope = id.split(":")[1] ?? "";
+  if (/^[DG]/.test(scope) || alerts.has(scope)) return true; // alerts: alert_channels plus own_channels (my team's channels)
+  if (!thread?.length) return false;
+  return thread.some((m) => ids.has(m.author) || selfNames.has(m.author) || [...ids].some((x) => m.text.includes(`<@${x}`) || m.text.includes(`<!subteam^${x}`)));
+}
 
 /** Other people whose requests also enter this inbox (visibility only; workers never act as them). */
 /** Identity is per tool: `ids` maps a source name to that person's handle there, as its connector defines "me". */
@@ -464,7 +483,7 @@ export const sourcePeople = (name: string, people = taskPeople()) =>
 /** Open conversations of a source, newest first: replies that do not mention me reach no search, so the main sync re-reads them. */
 export const WATCH_LIMIT = 30;
 export function watchedThreads(rows: TaskRow[], source: string, limit = WATCH_LIMIT): string[] {
-  return rows.filter((r) => r.source === source && r.ball !== "done" && !r.via && !r.for)
+  return rows.filter((r) => r.source === source && r.ball !== "done" && !r.via && !r.for && r.involved !== false)
     .sort((a, b) => b.activity.localeCompare(a.activity)).slice(0, limit).map((r) => r.url);
 }
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
@@ -664,10 +683,16 @@ if (import.meta.main) {
     const self = selfAuthors();
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
       .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, self) }));
+    // Searches can ignore their filters (Codex's Slack search returned every channel for `<@me>`): only threads that involve me become tasks.
+    const ids = slackInvolvedIds(), alerts = new Set([...sourceAlertChannels("slack"), ...sourceList("slack", "own_channels")]);
+    for (const i of incoming) if (i.source === "slack" && !i.via) i.involved = slackInvolved(i.id, i.thread, ids, alerts, self);
+    const known = new Set(readTasks(path).map((r) => r.id));
+    for (const i of incoming) if (i.involved === false && !known.has(i.id)) console.error(`skip\tnot_involved\t${i.id}`);
     const db = store.dbFor(path);
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
-      const m = merge(readTasks(path), incoming.map(({ thread, ...i }) => i), now);
+      const rows = readTasks(path), have = new Set(rows.map((r) => r.id));
+      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => i), now);
       writeTasks(path, m.rows);
       return m;
     });
