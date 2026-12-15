@@ -20,6 +20,7 @@ import { CONCURRENCY, pausedUntil, readQueue, tick } from "./queue.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { runnerFor } from "./lib/runner.ts";
 import { readSummary } from "./session-summary.ts";
+import { tick as tickJobs } from "./scheduler.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
@@ -124,7 +125,7 @@ async function securityTick(): Promise<void> {
 const AUTO_MERGE_APP: unknown = localConfig().authored_auto_merge_app;
 // Responding to own PRs whose ball is with the author is opt-in: authored_respond = true.
 const RESPOND = localConfig().authored_respond === true;
-// Work-tool inbox (skills/sources): launchd review-task-sync fills tasks.jsonl; the queue runs workers for tasks whose ball is mine.
+// Work-tool inbox (skills/sources): the task-sync job (scheduler.ts) fills tasks.jsonl; the queue runs workers for tasks whose ball is mine.
 const TASKS = localConfig().tasks_respond === true;
 async function authoredTick(): Promise<void> {
   const script = join(ROOT, "app/src/authored-prs.ts");
@@ -474,7 +475,20 @@ Bun.serve({
 console.error(`http://${args.host}:${args.port}/`);
 const priorReadiness = readWorkerReadiness(ROOT);
 writeWorkerReadiness(ROOT, priorReadiness.ready ? ["preflight pending"] : priorReadiness.blockers);
+// Syncs and pollers run here (app/src/scheduler.ts); launchd only keeps serve itself alive.
+async function jobsLoop() {
+  for (;;) {
+    try {
+      const started = tickJobs(ROOT, localConfig(join(ROOT, "config/config.toml")));
+      if (started.length) console.log(JSON.stringify({ event: "JOBS_STARTED", jobs: started }));
+    } catch (e) {
+      console.error(`error: jobs: ${(e as Error).message}`);
+    }
+    await Bun.sleep(15_000);
+  }
+}
 void loop();
+void jobsLoop();
 void queueLoop();
 void ssoLoop();
 void authoredLoop();

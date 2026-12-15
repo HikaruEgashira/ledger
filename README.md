@@ -90,7 +90,7 @@ bun --no-install app/src/reviewctl/cli.ts list
 cd app && bun run start
 ```
 
-画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で同期と画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。
+画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。同期と poller は serve が `app/src/scheduler.ts` で回す。
 
 ## 詳細
 

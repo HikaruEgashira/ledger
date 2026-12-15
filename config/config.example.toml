@@ -72,7 +72,7 @@ launchd_label_prefix = "com.example"
 # task_stale_days = 7
 # Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.
 # task_theirs_done_days = 30
-# Run launchd jobs only in this hour window (start inclusive, end exclusive); omit to run always.
+# Run active_hours_only jobs and worker starts only in this hour window (start inclusive, end exclusive); omit to run always.
 # active_hours_start = 9
 # active_hours_end = 18
 # active_hours_tz = "Asia/Tokyo"
@@ -83,7 +83,7 @@ launchd_label_prefix = "com.example"
 # Optional: coexist with another reviewer of the same login (e.g. a remote ledger).
 # direct_requests = false skips intake of direct review requests; exclude_reviewers keeps the
 # scope poller off PRs that request or already have a review from these logins;
-# disabled_jobs (launchd/<job>.plist.in names) are unloaded and not rendered by scripts/install-launchd.sh.
+# disabled_jobs: legacy "review-<job>" names still turn a scheduled job off (prefer [jobs.<name>] enabled = false).
 # direct_requests = false
 # exclude_reviewers = ["your-github-login"]
 # A [[scopes]] entry with claim_reviewed = true ignores the global exclude_reviewers (this ledger owns those PRs).
@@ -103,7 +103,15 @@ launchd_label_prefix = "com.example"
 # exclude_repos = ["example-org/skip-repo"]
 # A [[scopes]] entry with exclude_repo_patterns = ["example-org/terraform-*"] drops matching repos after search (no 256-char query limit).
 # A [[scopes]] entry with max_age_days = N skips PRs not updated for N days (long-abandoned bulk PRs).
-# disabled_jobs = ["review-request-sync"]
+# Syncs and pollers run inside serve (app/src/scheduler.ts). Override or turn one off, or add your own:
+# [jobs.task-sync]
+# every_seconds = 300
+# [jobs.retro]
+# enabled = false
+# [jobs.my-sync]            # a name with no built-in adds a job; "bun:" runs a repo script with serve's bun
+# cmd = ["bun:app/src/my-sync.ts"]
+# every_seconds = 600
+# active_hours_only = true
 # gh binary for launchd jobs; set it when `gh` on PATH is a wrapper that swaps identity (it decides who @me is).
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]

@@ -9,9 +9,11 @@ import { localConfig, org } from "../../app/src/lib/org.ts";
 import { readText, updateText } from "../../app/src/lib/store.ts";
 import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { readTasks } from "../../app/src/tasks.ts";
+import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
 const root = resolve(import.meta.dir, "../..");
-const jobs = ["reviewctl-serve", "review-team-poller", "review-request-sync", "review-direct-sync", "review-task-sync", "review-mention-sync", "review-decide-gh"];
+// Only serve is a launchd agent; it runs the syncs and pollers (app/src/scheduler.ts), checked as `job_stalled`.
+const jobs = ["reviewctl-serve"];
 function serviceLabels() {
   const config = localConfig();
   if (!config.launchd_label_prefix) throw new Error("Set launchd_label_prefix in config/config.toml");
@@ -58,6 +60,7 @@ function scan(hours: number) {
     const state = serviceState(label);
     if (!["running","not running"].includes(state)) facts.push({ kind:"service", label, state });
   }
+  for (const j of stalledJobs(root, localConfig(), now)) facts.push({ kind:"job_stalled", job:j.name, last_start:j.last });
   const health = JSON.parse(readText(join(root,"logs/worker-health.json")) || "{}");
   if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
   const queue = readQueue(root);
