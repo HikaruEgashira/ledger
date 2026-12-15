@@ -37,7 +37,7 @@ export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 
 /** An unrequested clean exit was the worker's own hold; a requested one owes a verdict, so it revives like an outage (Lean RQ22). */
-export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number; requested?: boolean; kind?: string; revivals?: number }): boolean =>
+export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number | null; requested?: boolean; kind?: string; revivals?: number }): boolean =>
   j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && (j.exit_code !== 0 || (!j.kind && !!j.requested)) && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;

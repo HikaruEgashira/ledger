@@ -28,8 +28,9 @@ describe("runGate", () => {
     expect(runGate([seen, exit(61)], policy, NOW)(job)).toBeNull();
     expect(runGate([start(70), exit(20)], policy, NOW)(job)).toBeNull();
   });
-  it("caps starts per URL per day", () => {
-    expect(runGate([1, 2, 3, 4, 5, 6].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("daily_cap");
+  it("locks a URL after a burst of starts within the window, and frees it as they age out", () => {
+    expect(runGate([1, 2, 3].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("burst_cap");
+    expect(runGate([1, 2, 5].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBeNull();
   });
   it("holds a review while CI is pending, up to the hold limit", () => {
     const gate = runGate([], policy, NOW);
@@ -49,7 +50,7 @@ describe("runGate", () => {
     const gate = runGate(runs, policy, NOW);
     expect(gate({ ...job, trigger: "a" })).toBe("claude_budget");
     expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBeNull();
-    expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("daily_cap");
+    expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("burst_cap");
   });
   it("off hours only a human event starts a run", () => {
     const night = runPolicy({ active_hours_start: 9, active_hours_end: 21, active_hours_tz: "Asia/Tokyo" }); // NOW is 21:00 JST
