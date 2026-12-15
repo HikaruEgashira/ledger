@@ -13,9 +13,11 @@ describe("runnerFor", () => {
 
 describe("codex adapter", () => {
   it("replaces the positional prompt, resumes by thread, assigns its own session", () => {
-    expect(codex.prompt(CX, "p", { model: "opus" })).toEqual([...CX.slice(0, -1), "p"]);
-    expect(codex.resume(CX, "t1", "go")).toEqual([...CX.slice(0, -1), "resume", "t1", "go"]);
-    expect(codex.resume([...CX.slice(0, -1), "resume", "t0", "x"], "t1", "go")).toEqual([...CX.slice(0, -1), "resume", "t1", "go"]);
+    const NA = [CX[0]!, "exec", "--disable", "apps", ...CX.slice(2, -1)];
+    expect(codex.prompt(CX, "p", { model: "opus" })).toEqual([...NA, "p"]);
+    expect(codex.prompt([...NA, "old"], "p")).toEqual([...NA, "p"]);
+    expect(codex.resume(CX, "t1", "go")).toEqual([...NA, "resume", "t1", "go"]);
+    expect(codex.resume([...CX.slice(0, -1), "resume", "t0", "x"], "t1", "go")).toEqual([...NA, "resume", "t1", "go"]);
     expect(codex.pin(CX, "s")).toBeNull();
     expect(codex.deny(CX, ["Edit"])).toBeNull();
   });
