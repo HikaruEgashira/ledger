@@ -10,6 +10,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 - adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
 - セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
 - 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
+- Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
 - USD cost を報告しない runner の実行は `claude_daily_usd` に加算されない。
 - 新しい runner は adapter を 1 つ追加し、`RUNNERS` に登録する。
 

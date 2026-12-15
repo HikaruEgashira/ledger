@@ -19,9 +19,9 @@ describe("summaryCommand", () => {
   });
   it("resumes a Codex session with its positional prompt", () => {
     const cmd = ["codex", "exec", "--json", "--approve-for-me", "task"];
-    expect(summaryCommand(cmd, SID)).toEqual(["codex", "exec", "--json", "--approve-for-me", "resume", SID, SUMMARY_PROMPT]);
+    expect(summaryCommand(cmd, SID)).toEqual(["codex", "exec", "--disable", "apps", "--json", "--approve-for-me", "resume", SID, SUMMARY_PROMPT]);
     expect(summaryCommand([...cmd.slice(0, -1), "resume", SID, "continue"], SID))
-      .toEqual(["codex", "exec", "--json", "--approve-for-me", "resume", SID, SUMMARY_PROMPT]);
+      .toEqual(["codex", "exec", "--disable", "apps", "--json", "--approve-for-me", "resume", SID, SUMMARY_PROMPT]);
   });
 });
 

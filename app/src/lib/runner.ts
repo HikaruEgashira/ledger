@@ -103,17 +103,25 @@ export const claude: Runner = {
   preflight: () => null,
 };
 
+/** Codex's own app connectors (codex_apps: GitHub, Slack, Gmail, ...) act on the ChatGPT account, outside ledger's
+ * credential path (gh via ghtkn, configured MCP servers): every Codex run disables them. */
+const noApps = (base: string[]): string[] => {
+  if (base.some((x, i) => x === "--disable" && base[i + 1] === "apps")) return base;
+  const i = base.indexOf("exec");
+  return [...base.slice(0, i + 1), "--disable", "apps", ...base.slice(i + 1)];
+};
+
 /** Codex CLI: `codex exec --json ... <prompt>`, JSONL events, `exec resume <thread> <prompt>`; it assigns the thread id. */
 export const codex: Runner = {
   name: "codex",
   matches: (argv) => argv.some((x) => /(?:^|\/)codex$/.test(x)) && argv.includes("exec"),
   prompt(argv, prompt, opts = {}) {
-    const base = argv.slice(0, -1);
+    const base = noApps(argv.slice(0, -1));
     if (opts.json && !base.includes("--json")) base.push("--json");
     return [...base, prompt];
   },
   resume(argv, session, prompt) {
-    const base = argv.slice(0, -1);
+    const base = noApps(argv.slice(0, -1));
     const r = base.lastIndexOf("resume");
     return [...base.slice(0, r < 0 ? base.length : r), "resume", session, prompt];
   },
