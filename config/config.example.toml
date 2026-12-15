@@ -108,8 +108,8 @@ launchd_label_prefix = "com.example"
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
 # session_summary = true: right after a worker exits, resume its session (prompt cache still warm) and store the agent's own summary for the sidebar.
-# worker_command is the agent runner port (docs/agent-runner.md): any command that reads the prompt after -p and
-# prints stream-json results. Its credentials stay with the runner; ledger never reads or refreshes them.
+# worker_command is the agent runner port (docs/agent-runner.md); an adapter in app/src/lib/runner.ts handles each runner
+# (Claude Code below, or e.g. ["codex", "exec", "--json", "<prompt>"]). Credentials stay with the runner; ledger never reads them.
 worker_command = [
   "/usr/bin/env",
   "LANG=en_US.UTF-8",

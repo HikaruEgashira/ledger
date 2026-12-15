@@ -26,11 +26,15 @@ describe("cold-start queue ticks", () => {
     expect(existsSync(join(root, "logs/review-poller"))).toBe(false);
   });
 
-  it("runs the first worker with gh missing and reconciles its failed exit into backoff", async () => {
+  it("runs a worker after readiness and rate-limit preflight pass, then reconciles its failed exit", async () => {
     const root = mkdtempSync(join(tmpdir(), "queue-dispatch-"));
     mkdirSync(join(root, "config"));
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker-readiness.json"), JSON.stringify({ ready: true, checked_at: "", blockers: [] }));
+    const gh = join(root, "gh");
+    writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), [
-      `gh_path = ${JSON.stringify(join(root, "missing-gh"))}`,
+      `gh_path = ${JSON.stringify(gh)}`,
       'worker_command = ["/bin/sh", "-c", "echo local-worker; exit 1", "review"]',
     ].join("\n"));
     const url = T(1).url;
@@ -42,6 +46,14 @@ describe("cold-start queue ticks", () => {
     expect(readFileSync(exitPath(root, url), "utf8")).toBe("1\n");
     expect(tick(root, rows, 1)).toEqual([]);
     expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
+  });
+
+  it("returns ghtkn auth failures to waiting without spending an attempt", () => {
+    const url = T(1).url;
+    const job = { ...T(1), state: "running" as const, attempts: 1, enqueued_at: "", pid: 1, exit_code: 1, error: "worker_auth_unavailable" };
+    const { queue, start } = plan({ [url]: job }, [T(1)], 10, dead, 50, 5, () => 0);
+    expect(queue[url]).toMatchObject({ state: "waiting", attempts: 0, error: undefined });
+    expect(start).toEqual([]);
   });
 });
 
@@ -252,6 +264,13 @@ describe("queue outage recovery", () => {
     expect(r.start[0].attempts).toBe(1);
     expect(r.queue[T(1).url].revivals).toBe(1);
   });
+  it("does not revive an exhausted task because an unrelated worker succeeded", () => {
+    const t: Target = { ...T(1), kind: "task" };
+    const task = { ...t, state: "exhausted" as const, attempts: MAX_ATTEMPTS, enqueued_at: "" };
+    const r = plan({ [t.url]: task, ...finishing(0) }, [t], 1, dead);
+    expect(r.queue[t.url].state).toBe("exhausted");
+    expect(r.start).toEqual([]);
+  });
   it("keeps exhausted jobs while workers still fail or the revival budget is spent", () => {
     expect(plan({ ...exhausted(), ...finishing(1) }, [T(1), T(2)], 1, dead).queue[T(1).url].state).toBe("exhausted");
     expect(plan({ ...exhausted(MAX_REVIVALS), ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
@@ -391,6 +410,7 @@ describe("usage limit", () => {
   });
   it("falls back without a reset time and ignores other output", () => {
     expect(rateLimitUntil(line("rate limited"), 0)).toBe(RATE_LIMIT_FALLBACK_MS);
+    expect(rateLimitUntil(JSON.stringify({ type: "turn.failed", error: { message: "Codex usage limit reached" } }), 0)).toBe(RATE_LIMIT_FALLBACK_MS);
     expect(rateLimitUntil(JSON.stringify({ type: "result", api_error_status: 500 }), 0)).toBeNull();
     expect(rateLimitUntil("", 0)).toBeNull();
   });
@@ -453,6 +473,7 @@ describe("wait ending", () => {
   });
   test("resume swaps the prompt and keeps the session", () => {
     expect(resumeArgs(["claude", "-p", "task"], "s", "go")).toEqual(["claude", "--resume", "s", "-p", "go"]);
+    expect(resumeArgs(["/opt/homebrew/bin/codex", "exec", "--json", "task"], "s", "go")).toEqual(["/opt/homebrew/bin/codex", "exec", "--json", "resume", "s", "go"]);
   });
 });
 

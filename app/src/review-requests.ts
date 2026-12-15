@@ -293,9 +293,16 @@ function fetchSearchRange(
 function fetchCandidates(login: string, qualifier: string, match: Matcher): Obj[] {
   const today = Date.parse(new Date().toISOString().slice(0, 10));
   const requests = fetchSearchRange(login, qualifier, match, Date.UTC(2008, 0, 1), today);
-  const unique = new Map(requests.map((r) => [r.url, r]));
-  if (unique.size !== requests.length)
-    throw new ReviewRequestError("GraphQL search returned duplicate PR URLs");
+  return dedupeByUrl(requests);
+}
+
+/** A PR updated while the date-sliced search pages through lands in two slices: keep its latest observation. */
+export function dedupeByUrl(requests: Obj[]): Obj[] {
+  const unique = new Map<string, Obj>();
+  for (const r of requests) {
+    const prev = unique.get(r.url);
+    if (!prev || String(r.pr_updated_at ?? "") > String(prev.pr_updated_at ?? "")) unique.set(r.url, r);
+  }
   return [...unique.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
 }
 

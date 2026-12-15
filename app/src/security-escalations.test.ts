@@ -155,10 +155,13 @@ describe("worker", () => {
   it("runs with only the read-only profile and without write tools", () => {
     const env = workerEnv({ AWS_ACCESS_KEY_ID: "k", AWS_SECRET_ACCESS_KEY: "s", AWS_SESSION_TOKEN: "t", AWS_PROFILE: "admin", HOME: "/h" }, cfg);
     expect(env).toEqual({ HOME: "/h", AWS_PROFILE: "readonly" });
-    const args = workerArgs(["claude", "--x", "-p", "prompt"]);
+    const args = workerArgs(["claude", "--x", "-p", "prompt"])!;
     expect(args.slice(-2)).toEqual(["-p", "prompt"]);
     expect(args).toContain("Bash(gh issue close:*)");
     expect(args).toContain("Bash(aws sts assume-role:*)");
+  });
+  it("never starts on a runner that cannot enforce the deny list", () => {
+    expect(workerArgs(["codex", "exec", "--json", "prompt"])).toBeNull();
   });
 });
 

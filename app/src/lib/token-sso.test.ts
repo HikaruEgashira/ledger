@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as store from "./store.ts";
-import { applySso, revokedApps, ssoApps } from "./token-sso.ts";
+import { applySso, probeApps, revokedApps, ssoApps } from "./token-sso.ts";
 
 const NOW = Date.parse("2026-12-10T08:00:00Z");
 const path = () => join(mkdtempSync(join(tmpdir(), "sso-")), "rate-limit.json");
@@ -17,6 +17,8 @@ describe("token SSO probe", () => {
     const out: Record<string, string> = { "o/read": "HTTP/2.0 200 OK", "o/write": "HTTP/2.0 403 Forbidden\n{\"message\":\"Resource protected by organization SAML enforcement.\"}", "o/net": "dial tcp: timeout" };
     const r = await revokedApps(["o/read", "o/write", "o/net"], "o", async (_c, env) => ({ code: 0, out: out[env.GHTKN_APP!] }));
     expect(r).toEqual(["o/write"]);
+    expect(await probeApps(["o/read", "o/net"], "o", async (_c, env) => ({ code: 0, out: out[env.GHTKN_APP!] })))
+      .toEqual({ revoked: [], unavailable: ["o/net"] });
   });
   it("pauses while revoked and clears only its own pause", () => {
     const p = path();
@@ -29,5 +31,10 @@ describe("token SSO probe", () => {
     expect(applySso(p, [], NOW)).toBeNull();
     expect(applySso(p, ["o/read"], NOW)).toBeNull();
     expect(store.readJson<any>(p, {}).reason).toBe("rate");
+    store.writeJson(p, { until: new Date(NOW + 60_000).toISOString(), reason: "provider_rate_limit" });
+    expect(applySso(p, ["o/read"], NOW)).toBeNull();
+    expect(store.readJson<any>(p, {}).reason).toBe("provider_rate_limit");
+    store.writeJson(p, { until: new Date(NOW + 60_000).toISOString(), reason: "write_token_saml_revoked" });
+    expect(applySso(p, [], NOW)).toBe("resumed");
   });
 });
