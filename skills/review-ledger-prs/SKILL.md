@@ -8,6 +8,8 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 # Review ledger PRs
 
+Missing access (re-authentication, a permission or SSO refusal, a sandbox denial) is never posted to the PR or its author: dispatch it to the human and stop.
+
 Keep `pull_requests.jsonl` as the sole action-scope boundary. It is a key in SQLite, not a file: find a row with
 `bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a
 requested review is in scope even when a scope's `exclude_repo_patterns` matches its repo, so never skip it for that.
