@@ -10,7 +10,7 @@ test("oneShot swaps model/effort/output and the prompt", () => {
 
 test("oneShot keeps Codex JSON mode and uses its positional prompt without Claude tier flags", () => {
   const cmd = ["/opt/homebrew/bin/codex", "exec", "--json", "--approve-for-me", "old"];
-  expect(oneShot(cmd, "review", { model: "opus", effort: "low", json: true })).toEqual([...cmd.slice(0, -1), "review"]);
+  expect(oneShot(cmd, "review", { model: "opus", effort: "low", json: true })).toEqual([cmd[0], "exec", "--disable", "apps", ...cmd.slice(2, -1), "review"]);
   expect(oneShot(cmd.filter((x) => x !== "--json"), "review", { json: true })).toContain("--json");
 });
 

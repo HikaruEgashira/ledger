@@ -473,7 +473,7 @@ describe("wait ending", () => {
   });
   test("resume swaps the prompt and keeps the session", () => {
     expect(resumeArgs(["claude", "-p", "task"], "s", "go")).toEqual(["claude", "--resume", "s", "-p", "go"]);
-    expect(resumeArgs(["/opt/homebrew/bin/codex", "exec", "--json", "task"], "s", "go")).toEqual(["/opt/homebrew/bin/codex", "exec", "--json", "resume", "s", "go"]);
+    expect(resumeArgs(["/opt/homebrew/bin/codex", "exec", "--json", "task"], "s", "go")).toEqual(["/opt/homebrew/bin/codex", "exec", "--disable", "apps", "--json", "resume", "s", "go"]);
   });
 });
 
