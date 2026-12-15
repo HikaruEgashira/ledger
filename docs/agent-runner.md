@@ -4,11 +4,14 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## port: `worker_command`
 
-`config/config.toml` の `worker_command` が唯一の runner port である。
+`config/config.toml` の `worker_command` が唯一の runner port である。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
 
-- 末尾の 2 要素は `-p` と既定のプロンプトである。ledger はこの 2 要素を差し替えて実行する (`app/src/lib/worker.ts` の `oneShot`)。
-- `--model`、`--effort`、`--output-format` を受け付ける runner であれば、ledger はバッチ処理用にこれらを上書きする。
-- runner は標準出力に stream-json の `{"type":"result","is_error":...}` 行を出す。ledger はこの行だけを見て worker の健全性を判断する。
+- adapter は `worker_command` から選ばれる (`runnerFor`)。現在は Claude Code (`... -p <prompt>`, 既定) と Codex CLI (`codex exec --json ... <prompt>`)。
+- adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
+- セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
+- 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
+- USD cost を報告しない runner の実行は `claude_daily_usd` に加算されない。
+- 新しい runner は adapter を 1 つ追加し、`RUNNERS` に登録する。
 
 ## 資格情報 (credential provider)
 

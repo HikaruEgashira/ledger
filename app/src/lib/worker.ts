@@ -1,24 +1,15 @@
 #!/usr/bin/env bun
-// Build a one-shot claude call from config worker_command, overriding model/effort; CLI reads the prompt from stdin.
+// Build one configured runner call from config worker_command.
 import { join, resolve } from "node:path";
 import { localConfig } from "./org.ts";
+import { runnerFor } from "./runner.ts";
 
 const ROOT = resolve(import.meta.dir, "../../..");
-export function oneShot(command: string[], prompt: string, opts: { model?: string; effort?: string; json?: boolean } = {}): string[] {
-  const out: string[] = [];
-  const base = command.slice(0, -2);
-  for (let i = 0; i < base.length; i++) {
-    const a = base[i]!;
-    if ((a === "--model" && opts.model) || (a === "--effort" && opts.effort)) i++;
-    else if (a === "--output-format" && opts.json) i++;
-    else if (!(a === "--verbose" && opts.json)) out.push(a);
-  }
-  if (opts.model) out.push("--model", opts.model);
-  if (opts.effort) out.push("--effort", opts.effort);
-  if (opts.json) out.push("--output-format", "json");
-  return [...out, "-p", prompt];
-}
-// Daily batches (retro, auto-decide) use a strong model at low effort.
+
+/** One runner call with its prompt replaced (adapter in runner.ts decides the prompt slot and which overrides apply). */
+export const oneShot = (command: string[], prompt: string, opts: { model?: string; effort?: string; json?: boolean } = {}): string[] =>
+  runnerFor(command).prompt(command, prompt, opts);
+// Batch runs use a strong model at low effort where the runner accepts tier overrides.
 export const BATCH = { model: "opus", effort: "low" };
 // The runner authenticates itself (docs/agent-runner.md); ledger holds no credential.
 export const workerCommand = (): string[] => localConfig(join(ROOT, "config/config.toml")).worker_command;

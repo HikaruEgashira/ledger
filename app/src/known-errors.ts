@@ -44,6 +44,16 @@ export const KNOWN_ERRORS: KnownError[] = [
     match: (r) => /^commit-bound request-changes write was rejected \(HTTP 422\)/.test(err(r)),
   },
   {
+    id: "request-changes-integration-access-403",
+    handling: "GitHub rejected the request-changes write because the active integration token cannot access this repository or write reviews; after restoring the integration's repository access and permissions, sync the row to retry it.",
+    match: (r) => /^commit-bound request-changes write was rejected \(HTTP 403\): gh: Resource not accessible by integration \(HTTP 403\)$/.test(err(r)),
+  },
+  {
+    id: "withdrawal-started-marker",
+    handling: "This is the guarded withdrawal's persisted in-flight marker, written before the GitHub dismissal; the withdrawal command settles it to a verified result or replaces it with a specific unknown or rejected outcome, so the marker itself does not need a separate triage.",
+    match: (r) => err(r) === "guarded review withdrawal started; write outcome is not yet confirmed",
+  },
+  {
     id: "repo-unresolved-transient",
     handling: "GitHub answers a token or auth glitch with 'Could not resolve to a Repository' for an existing repo; sync retries these rows itself (REPO_UNRESOLVED_RE) and they return to queued.",
     match: (r) => REPO_UNRESOLVED_RE.test(err(r)),

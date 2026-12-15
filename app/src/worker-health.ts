@@ -3,6 +3,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
+import { parseLine } from "./lib/runner.ts";
 
 /** Consecutive failed results before flagging; one failure can be a blip. */
 export const FAIL_STREAK = 3;
@@ -15,17 +16,12 @@ export interface WorkerHealth {
   reason?: string;
 }
 
-/** Runner results newest last (stream-json `type: "result"` lines). */
+/** Finished turns of any runner, newest last; the digest identifies the line. */
 export function results(log: string): { error: boolean; text: string; digest: string }[] {
-  const out: { error: boolean; text: string; digest: string }[] = [];
-  for (const line of log.split("\n")) {
-    if (!line.includes('"result"')) continue;
-    try {
-      const o = JSON.parse(line);
-      if (o?.type === "result" && typeof o.is_error === "boolean") out.push({ error: o.is_error, text: o.is_error ? String(o.result ?? "").slice(0, 200) : "", digest: createHash("sha256").update(line).digest("hex") });
-    } catch {}
-  }
-  return out;
+  return log.split("\n").flatMap((line) => {
+    const r = parseLine(line)?.result;
+    return r ? [{ ...r, digest: createHash("sha256").update(line).digest("hex") }] : [];
+  });
 }
 
 /** Next state: failing after FAIL_STREAK failures in a row, healthy once the newest result succeeds. */

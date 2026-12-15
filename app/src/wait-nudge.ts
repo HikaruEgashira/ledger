@@ -1,5 +1,6 @@
 // A worker (or a delegate) that ends its turn declaring it will wait for a notification leaves work undone: nothing
 // wakes it again. This detects that ending and words the one push back.
+import { events } from "./lib/runner.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -32,22 +33,9 @@ export const hasDodEvidence = (text: string): boolean => PR_URL.test(text) && CI
 /** Push back only on a wait ending that carries no evidence of the work being finished. */
 export const needsNudge = (text: string): boolean => !!text.trim() && endsWaiting(text) && !hasDodEvidence(text);
 
-/** The final message of one Claude session in a stream-json log shared by many workers. */
-export function finalMessage(log: string, sessionId: string): string {
-  let last = "";
-  for (const line of log.split("\n")) {
-    if (!line.includes(sessionId)) continue;
-    try {
-      const e = JSON.parse(line);
-      if (e.session_id !== sessionId) continue;
-      if (e.type === "result" && typeof e.result === "string") last = e.result;
-      else if (e.type === "assistant") {
-        const text = (e.message?.content ?? []).filter((c: any) => c?.type === "text").map((c: any) => c.text).join("\n");
-        if (text.trim()) last = text;
-      }
-    } catch {}
-  }
-  return last;
+/** The final message of one session in a log shared by many workers; without a session, of the whole output. */
+export function finalMessage(log: string, sessionId?: string): string {
+  return events(log).findLast((e) => e.message?.trim() && (!sessionId || e.session === sessionId))?.message ?? "";
 }
 
 // Claude Code Stop hook (T3 delegates and any other Claude session): block the stop once when the last message ends

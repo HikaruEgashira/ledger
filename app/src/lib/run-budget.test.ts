@@ -72,3 +72,17 @@ it("runUsage reads the session's own result line", () => {
   ].join("\n");
   expect(runUsage(out, "s1")).toEqual({ cost_usd: 0.2, turns: 7, model: "claude-sonnet-5-5" });
 });
+
+it("runUsage counts Codex completed turns for its own session", () => {
+  const out = [
+    JSON.stringify({ type: "turn.completed", thread_id: "other" }),
+    JSON.stringify({ type: "turn.completed", thread_id: "s1" }),
+    JSON.stringify({ type: "turn.completed", thread_id: "s1" }),
+  ].join("\n");
+  expect(runUsage(out, "s1")).toEqual({ turns: 2 });
+});
+
+it("a runner that reports no USD cost never trips the USD cap", () => {
+  const gate = runGate([{ event: "exit", at: ago(1), url: "other", turns: 40, provider: "codex" }], runPolicy({ claude_daily_usd: 10 }), NOW);
+  expect(gate({ ...job, url: "new-pr" })).toBeNull();
+});
