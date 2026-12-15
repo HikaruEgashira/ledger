@@ -18,6 +18,11 @@ disabled=$(conf disabled_jobs)
 # The daily retro runs when the active window closes (default 18:00).
 retro_hour=$(conf active_hours_end); [ -n "$retro_hour" ] || retro_hour=18
 path="$(dirname "$gh"):$(dirname "$bun"):$(dirname "$claude"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Syncs, pollers and the retro moved into serve (app/src/scheduler.ts): unload their old agents.
+for job in review-decide-gh review-direct-sync review-mention-sync review-request-sync review-retro review-task-sync review-team-poller; do
+  launchctl bootout "gui/$(id -u)/$prefix.$job" 2>/dev/null && echo "unloaded $prefix.$job (now run by serve)" || true
+  rm -f "$dest/$prefix.$job.plist"
+done
 for tmpl in "$repo_root"/launchd/*.plist.in; do
   job=$(basename "$tmpl" .plist.in)
   label="$prefix.$job"
