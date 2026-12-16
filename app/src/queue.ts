@@ -241,6 +241,7 @@ function workerAlive(pid: number, q: Queue): boolean {
   return !!url && exec(["ps", "-o", "command=", "-p", String(pid)]).stdout.includes(url);
 }
 
+/** A store key, not a file: read it with `bun app/src/lib/store.ts cat logs/queue.json`. */
 export const queuePath = (root: string) => join(root, "logs/queue.json");
 
 export function readQueue(root: string): Queue {
