@@ -16,7 +16,7 @@ test("a request naming a PR waits on the review ledger, linked to it", () => {
   const r = row();
   expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(true);
   expect(r).toMatchObject({ ball: "theirs", reviews: [PR], links: [PR] });
-  expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(false);
+  expect(linkReviews(r, [], "2026-12-03T00:00:00Z")).toBe(false);
 });
 
 test("the task comes back once the ledger settles every PR", () => {
@@ -41,22 +41,20 @@ test("validate drops non-PR prs", () => {
   expect(v.prs).toBeUndefined();
 });
 
-test("only my open review requests owe an intake, until linked", async () => {
-  const { owedReviews } = await import("./tasks.ts");
-  expect(owedReviews(row({ prs: [PR] }))).toEqual([PR]);
-  expect(owedReviews(row({ prs: [PR], reviews: [PR] }))).toEqual([]);
-  expect(owedReviews(row({ prs: [PR], for: "x" }))).toEqual([]);
-  expect(owedReviews(row({ prs: [PR], via: "keyword" }))).toEqual([]);
+test("only a worker's hand-off owes an intake, never a PR the thread merely names", () => {
+  expect(owedReviews(row({ prs: [PR], ball: "mine" }))).toEqual([]);
+  expect(owedReviews(row({ review_asks: [PR] }))).toEqual([PR]);
+  expect(owedReviews(row({ review_asks: [PR], for: "x" }))).toEqual([]);
+  expect(owedReviews(row({ review_asks: [PR], via: "keyword" }))).toEqual([]);
 });
 
-test("a re-request naming an already-reviewed PR goes back to the ledger instead of reporting the old verdict", () => {
-  const r = row({ ball: "done", reviews: [PR], prs: [PR], activity: "1.2", reviews_activity: "1.2" });
+test("new thread activity on a reviewed PR is not a re-request until a worker hands it over again", () => {
+  const r = row({ ball: "done", reviews: [PR], prs: [PR], activity: "1.3", reviews_activity: "1.2" });
   expect(owedReviews(r)).toEqual([]);
-  r.activity = "1.3";
-  r.ball = "triage";
-  expect(owedReviews(r)).toEqual([PR]);
+  r.review_asks = [PR];
   expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(true);
   expect(r).toMatchObject({ ball: "theirs", reviews_activity: "1.3", note: "再レビュー依頼をレビュー台帳へ連携" });
+  expect(r.review_asks).toBeUndefined();
   expect(owedReviews(r)).toEqual([]);
 });
 
