@@ -95,6 +95,11 @@ describe("queue plan", () => {
 });
 
 describe("requested reviews", () => {
+  it("starts a requested judge ahead of an older backlog", () => {
+    const backlog = plan({}, [T(1), T(2)], 0, dead, 0).queue;
+    const asked = { ...T(3), kind: "judge" as const, requested: true };
+    expect(plan(backlog, [T(1), T(2), asked], 1, dead, 1).start.map((j) => j.url)).toEqual([asked.url]);
+  });
   const run = (t: Target) => {
     const r = plan({}, [t], 0, dead);
     r.start[0].pid = 9;
