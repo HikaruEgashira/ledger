@@ -37,10 +37,10 @@ function readFrom(path: string, offset: number): string {
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-export function retro(root = ROOT, now = new Date()): string {
+export function retro(root = ROOT, now = new Date()) {
   const log = join(root, "logs/reviewctl-serve.log");
-  const statePath = join(root, "logs/retro/state.json");
-  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offset: 0 };
+  const statePath = join(root, "retro_state");
+  const state = store.doc(statePath, { offset: 0 });
   const size = existsSync(log) ? statSync(log).size : 0;
   const offset = state.offset <= size ? state.offset : 0;
   const events = new Counter(), errors = new Counter(), perPr = new Counter();
@@ -58,9 +58,7 @@ export function retro(root = ROOT, now = new Date()): string {
       if (event.error) errors.add(`${event.event}: ${errorClass(event.error)}`);
     }
   const statuses = new Counter(), lastErrors = new Counter();
-  for (const line of (store.readText(join(root, "pull_requests.jsonl")) ?? "").split("\n")) {
-    if (!line) continue;
-    const row = JSON.parse(line);
+  for (const row of store.rows(join(root, "pull_requests"))) {
     statuses.add(row.status);
     if (row.last_error) lastErrors.add(errorClass(row.last_error));
   }
@@ -73,11 +71,9 @@ export function retro(root = ROOT, now = new Date()): string {
     ledger_status: statuses.top(),
     ledger_last_errors: lastErrors.top(20),
   };
-  const out = join(root, `logs/retro/${today}.json`);
-  mkdirSync(join(root, "logs/retro"), { recursive: true });
-  writeFileSync(out, JSON.stringify(summary, null, 2) + "\n");
-  writeFileSync(statePath, JSON.stringify({ offset: size }));
-  return out;
+  store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [today]: summary }));
+  store.setDoc(statePath, { offset: size });
+  return summary;
 }
 
-if (import.meta.main) console.log(retro());
+if (import.meta.main) console.log(JSON.stringify(retro(), null, 2));

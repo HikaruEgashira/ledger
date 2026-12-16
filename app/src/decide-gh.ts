@@ -2,6 +2,7 @@
 // The human's turn goes out on GitHub only: one notice Issue per open question in notify_repo, answered by an Issue comment.
 // ledger holds only the user's own token and GitHub never notifies a user of their own writes, so the notice is written by
 // github-actions[bot] through notify_repo's human-turn workflow (.github/workflows/human-turn.yml). Unset notify_repo/notify_user = off.
+import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { AUTHORED_LEDGER, decide, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
@@ -10,7 +11,7 @@ import { localConfig } from "./lib/org.ts";
 import { exec as run, type Exec } from "./lib/util.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const STATE = join(ROOT, "logs", "decide-gh.json");
+const STATE = join(ROOT, "decide_gh");
 export const WORKFLOW = "human-turn.yml";
 /** A question is due this long after it was first posted. */
 export const DUE_MS = 24 * 3_600_000;
@@ -35,7 +36,7 @@ export interface Posted {
 export type State = Record<string, Posted>;
 /** Where each ref's latest decision was asked, so the resumed worker can report back on that Issue. */
 export type Answered = Record<string, { repo: string; issue: number; choice: string; at: string }>;
-const ANSWERED = join(ROOT, "logs", "decide-gh-answered.json");
+const ANSWERED = join(ROOT, "decide_gh_answered");
 
 export function openDecisions(): Open[] {
   const authored = pendingDecisions(readAuthored(), readDispatched(), readDecisions())
@@ -98,20 +99,17 @@ export function plan(open: Open[], state: State, now = Date.now()): { upsert: (O
 
 export function readState(path = STATE): State {
   try {
-    return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    return store.doc<State>(path, {});
   } catch {
     return {};
   }
 }
-function writeJson(path: string, v: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(v, null, 1));
-  renameSync(tmp, path);
+function writeDoc(path: string, v: unknown): void {
+  store.setDoc(path, v);
 }
 const readAnswered = (): Answered => {
   try {
-    return existsSync(ANSWERED) ? JSON.parse(readFileSync(ANSWERED, "utf8")) : {};
+    return store.doc<Answered>(ANSWERED, {});
   } catch {
     return {};
   }
@@ -190,7 +188,7 @@ export function sync(only?: string, gh?: Run): number {
       answered.add(o.key);
       const a = readAnswered();
       a[o.ref] = { repo: c.repo, issue, choice, at: new Date().toISOString() };
-      writeJson(ANSWERED, a);
+      writeDoc(ANSWERED, a);
       console.log(`answered\t${o.key}\t${choice}`);
     } catch (e) {
       failed++;
@@ -224,7 +222,7 @@ export function sync(only?: string, gh?: Run): number {
       console.error(`error: ${(e as Error).message}`);
     }
   }
-  writeJson(STATE, state);
+  writeDoc(STATE, state);
   return failed ? 1 : 0;
 }
 

@@ -40,7 +40,7 @@ export function writeMemory(ledger: string, rules: string[]): void {
   writeFileSync(tmp, body);
   renameSync(tmp, memoryPath(ledger));
 }
-const statePath = (ledger: string) => join(dirname(ledger), "logs", "auto-decide-state.json");
+const statePath = (ledger: string) => join(dirname(ledger), "auto_decide_state");
 
 export interface Example {
   question: string;
@@ -49,16 +49,13 @@ export interface Example {
   /** "pr" for own PRs, "task:<source>" for work-tool tasks; a precedent only transfers within the same kind. */
   kind?: string;
 }
-/** Human answers only (auto answers would reinforce themselves); legacy decisions.json seeds the log. */
+/** Human answers only (auto answers would reinforce themselves); the legacy decision state seeds the log. */
 export function examples(ledger = AUTHORED_LEDGER): { examples: Example[]; last: string | null } {
   const seen = new Set<string>();
   const out: (Example & { at: string })[] = [];
   const legacy = Object.entries(readDecisions(ledger)).map(([url, d]) => ({ ...d, url, options: [] as string[] }));
   // Work-tool task answers teach the same memory as own-PR answers.
-  const tasks = (store.readText(taskHistoryPath(ledger === AUTHORED_LEDGER ? TASK_LEDGER : ledger)) ?? "")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l))
+  const tasks = store.rows(taskHistoryPath(ledger === AUTHORED_LEDGER ? TASK_LEDGER : ledger))
     .map((h: any) => ({ ...h, url: h.id, kind: `task:${String(h.id).split(":")[0]}` }));
   for (const h of [...readHistory(ledger), ...legacy, ...tasks]) {
     if (h.by === "auto" || h.choice === HOLD || seen.has(h.url + h.at)) continue;
@@ -78,13 +75,13 @@ export function watch(last: string | null, handled: string | null, now: number):
 }
 export function readHandled(ledger = AUTHORED_LEDGER): string | null {
   try {
-    return store.readJson<{ handled?: string }>(statePath(ledger), {}).handled ?? null;
+    return store.doc<{ handled?: string }>(statePath(ledger), {}).handled ?? null;
   } catch {
     return null;
   }
 }
 export function writeHandled(ledger: string, handled: string): void {
-  store.writeJson(statePath(ledger), { handled });
+  store.setDoc(statePath(ledger), { handled });
 }
 
 export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): string {
@@ -182,7 +179,7 @@ function closePr(url: string): void {
 
 // Work-tool task questions ride along under a prefixed url so one model call answers both kinds.
 export const TASK_REF = "task:";
-const taskLedgerFor = (ledger: string) => (ledger === AUTHORED_LEDGER ? TASK_LEDGER : join(dirname(ledger), "tasks.jsonl"));
+const taskLedgerFor = (ledger: string) => (ledger === AUTHORED_LEDGER ? TASK_LEDGER : join(dirname(ledger), "tasks"));
 function pendingAll(ledger: string): PendingDecision[] {
   const prs = pendingDecisions(readAuthored(ledger), readDispatched(ledger), readDecisions(ledger));
   let tasks: PendingDecision[] = [];

@@ -136,26 +136,24 @@ const sinceStamp = (cursor: string) =>
   new Date(Date.parse(cursor.trim().replace(/(\.\d{3})\d+/, "$1")) - OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 const ledgerUrls = (root: string): Set<string> => {
-  const p = join(root, "pull_requests.jsonl");
-  return new Set((store.readText(p) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l).url));
+  const p = join(root, "pull_requests");
+  return new Set(store.rows<{ url: string }>(p).map((r) => r.url));
 };
 
 export type PollOpts = { root?: string; dryRun?: boolean; full?: boolean; gh?: Gh; enqueue?: Enqueue; now?: Date; config?: Record<string, any>; orgName?: string };
 
 export function poll(opts: PollOpts = {}): string {
   const root = opts.root ?? ROOT;
-  const dir = join(root, "logs/review-poller");
-  const state = join(dir, "heads.json");
-  const cursor = join(dir, "last_poll.txt");
-  const sweep = join(dir, "last_full_sweep.txt");
+  const state = join(root, "poller_heads");
+  const cursor = join(root, "poller_last_poll");
+  const sweep = join(root, "poller_last_full_sweep");
   const orgName = opts.orgName ?? org();
-  mkdirSync(dir, { recursive: true });
-  const previous: Record<string, string> = store.readJson(state, {});
+  const previous = store.map<string>(state);
   const started = opts.now ?? new Date();
-  const lastFull = store.exists(sweep) ? Date.parse(store.readText(sweep)!.trim().replace(/(\.\d{3})\d+/, "$1")) : NaN;
+  const lastFull = store.hasDoc(sweep) ? Date.parse(store.doc(sweep, "").trim().replace(/(\.\d{3})\d+/, "$1")) : NaN;
   // Full sweeps catch PRs never updated since a scope was added or the poller was down.
-  const full = opts.full || opts.dryRun || !store.exists(cursor) || !(started.getTime() - lastFull < FULL_SWEEP_MS);
-  const since = full ? null : sinceStamp(store.readText(cursor)!);
+  const full = opts.full || opts.dryRun || !store.hasDoc(cursor) || !(started.getTime() - lastFull < FULL_SWEEP_MS);
+  const since = full ? null : sinceStamp(store.doc(cursor, ""));
   const config = opts.config ?? localConfig(join(root, "config/config.toml"));
   const scopes = loadScopes(config, root, orgName, join(root, "config/config.toml"));
   const current = fetchOpenPrs(scopes, since, opts.gh, orgName);
@@ -170,10 +168,10 @@ export function poll(opts: PollOpts = {}): string {
   const queued = changed.filter((u) => enqueue(u, current.get(u)![1]));
   // Failed intakes stay out of state so the next poll retries them.
   const failed = new Set(changed.filter((u) => !queued.includes(u)));
-  store.writeJson(state, { ...previous, ...heads(failed) }, 2);
+  store.setMap(state, { ...previous, ...heads(failed) });
   if (!failed.size) {
-    store.writeText(cursor, isoUtc(started));
-    if (full) store.writeText(sweep, isoUtc(started));
+    store.setDoc(cursor, isoUtc(started));
+    if (full) store.setDoc(sweep, isoUtc(started));
   }
   // Worker dispatch, retries and concurrency live in reviewctl serve (app/src/queue.ts).
   return stableStringify({ full, open: current.size, queued });

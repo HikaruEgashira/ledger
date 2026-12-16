@@ -1,6 +1,6 @@
 ---
 name: sync-tasks
-description: Collect items from work tools (Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into the tasks.jsonl key in SQLite. Use when `bun app/src/tasks.ts sync` starts a run. Read-only toward every tool.
+description: Collect items from work tools (Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into the `tasks` table. Use when `bun app/src/tasks.ts sync` starts a run. Read-only toward every tool.
 ---
 
 # Sync work-tool tasks (event inbox)
@@ -28,7 +28,9 @@ Write one JSON object per line to stdin of `bun app/src/tasks.ts upsert`, all so
 ```
 
 ```sh
-bun app/src/tasks.ts upsert --covered-until <name>=<ISO> --recent-covered-until <name>=<ISO> --keywords-searched <name>='<JSON array>' < lines.jsonl
+bun app/src/tasks.ts upsert --covered-until <name>=<ISO> --recent-covered-until <name>=<ISO> --keywords-searched <name>='<JSON array>' <<'EOF'
+<one item per line>
+EOF
 ```
 
 - `url` must be one the connector recognizes; `tasks.ts` derives the dedupe id from it.

@@ -95,9 +95,8 @@ if (import.meta.main) {
     if (out) {
       // Same metric file as the queue's: wait endings per day, whichever runner caught them.
       try {
-        const logs = join(resolve(import.meta.dir, "../.."), "logs");
-        mkdirSync(logs, { recursive: true });
-        appendFileSync(join(logs, "wait-declared.jsonl"), JSON.stringify({ event: "WAIT_DECLARED", source: "stop-hook", outcome: "resumed", session: input.session_id, cwd: input.cwd, at: new Date().toISOString() }) + "\n");
+        const { append } = await import("./lib/store.ts");
+        append(join(resolve(import.meta.dir, "../.."), "wait_declared"), { event: "WAIT_DECLARED", source: "stop-hook", outcome: "resumed", session: input.session_id, cwd: input.cwd, at: new Date().toISOString() });
       } catch {}
       console.log(JSON.stringify(out));
     }

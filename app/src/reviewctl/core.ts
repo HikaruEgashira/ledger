@@ -34,7 +34,7 @@ import {
 
 export const SCHEMA_VERSION = 1;
 export const ROOT = resolve(import.meta.dir, "../../..");
-export const DEFAULT_LEDGER = join(ROOT, "pull_requests.jsonl");
+export const DEFAULT_LEDGER = join(ROOT, "pull_requests");
 export const THREAD_METHODS = new Set(["gh", "unavailable"]);
 // Hash-locked artifacts recorded before thread verification moved to gh.
 export const LEGACY_THREAD_METHODS = new Set(["github-connector", "browser"]);
@@ -106,59 +106,31 @@ export function parsePrUrl(url: unknown): [string, number] {
 }
 
 export function readLedger(path: string): Obj[] {
-  const text = store.readText(path);
-  if (text === null) return [];
-  const rows: Obj[] = [];
-  text
-    .split(/\r\n|\r|\n/)
-    .forEach((raw, i) => {
-      if (!raw.trim()) return;
-      let row: unknown;
-      try {
-        row = JSON.parse(raw);
-      } catch (e) {
-        if (!(e instanceof SyntaxError)) throw e;
-        throw new ReviewCtlError(`${path}:${i + 1}: invalid JSON: ${e.message}`);
-      }
-      validateRow(row, `${path}:${i + 1}`);
-      rows.push(row as Obj);
-    });
-  if (new Set(rows.map((r) => r.url)).size !== rows.length)
+  const rows = store.rows<unknown>(path);
+  rows.forEach((row, i) => validateRow(row, `${path}#${i + 1}`));
+  if (new Set((rows as Obj[]).map((r) => r.url)).size !== rows.length)
     throw new ReviewCtlError(`${path}: duplicate pull request URL`);
-  return rows;
+  return rows as Obj[];
 }
 
-export function serializeLedger(rows: Obj[]): string {
-  return [...rows]
-    .sort(
-      (a, b) =>
-        a.priority - b.priority || compareStrings(a.added_at, b.added_at) || compareStrings(a.url, b.url),
-    )
-    .map((row) => stableStringify(row) + "\n")
-    .join("");
-}
+/** Ledger order: priority, then added_at, then URL. */
+export const sortLedger = (rows: Obj[]): Obj[] =>
+  [...rows].sort((a, b) => a.priority - b.priority || compareStrings(a.added_at, b.added_at) || compareStrings(a.url, b.url));
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /** Strips terminal colour from last_error and stamps last_error_at whenever the error text changes. */
 export function writeLedger(path: string, rows: Obj[]): void {
-  store.updateText(path, (body) => {
-    const before = new Map<string, unknown>();
-    for (const line of (body ?? "").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const r = JSON.parse(line);
-        before.set(r.url, r.last_error ?? null);
-      } catch {}
-    }
+  store.updateRows<Obj>(path, (stored) => {
+    const before = new Map<string, unknown>(stored.map((r) => [r.url, r.last_error ?? null]));
     const now = timestamp();
     for (const row of rows) {
       if (typeof row.last_error === "string") row.last_error = row.last_error.replace(ANSI, "");
       if (!row.last_error) delete row.last_error_at;
       else if (before.get(row.url) !== row.last_error || !row.last_error_at) row.last_error_at = now;
     }
-    return serializeLedger(rows);
-  });
+    return sortLedger(rows);
+  }, (r) => r.url);
 }
 
 export function validateRow(row: unknown, where = "ledger row"): void {

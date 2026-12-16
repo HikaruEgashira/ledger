@@ -38,16 +38,16 @@ export async function revokedApps(apps: string[], org: string, exec: Exec): Prom
 }
 
 export interface WorkerReadiness { ready: boolean; checked_at: string; blockers: string[] }
-export const workerReadinessPath = (root: string) => join(root, "logs/review-poller/worker-readiness.json");
+export const workerReadinessPath = (root: string) => join(root, "worker_readiness");
 
 export function readWorkerReadiness(root: string): WorkerReadiness {
-  return store.readJson(workerReadinessPath(root), { ready: false, checked_at: "", blockers: ["preflight pending"] });
+  return store.doc(workerReadinessPath(root), { ready: false, checked_at: "", blockers: ["preflight pending"] });
 }
 
 export function writeWorkerReadiness(root: string, blockers: string[], now = Date.now()): { previous: WorkerReadiness; current: WorkerReadiness } {
   const previous = readWorkerReadiness(root);
   const current = { ready: blockers.length === 0, checked_at: new Date(now).toISOString(), blockers: [...new Set(blockers)] };
-  store.writeJson(workerReadinessPath(root), current, 2);
+  store.setDoc(workerReadinessPath(root), current);
   return { previous, current };
 }
 
@@ -58,17 +58,17 @@ export function blockWorkerReadiness(root: string, blocker: string, now = Date.n
 
 /** Update auth pauses without replacing a live provider or GitHub rate-limit pause. */
 export function applySso(path: string, revoked: string[], now: number): "paused" | "resumed" | null {
-  const cur = store.readJson<{ until?: string; reason?: string }>(path, {});
+  const cur = store.doc<{ until?: string; reason?: string }>(path, {});
   const mine = cur.reason?.startsWith(SSO_PAUSE_REASON) ?? false;
   if (revoked.length) {
     const until = now + SSO_PAUSE_MS;
     if (!mine && cur.reason !== "write_token_saml_revoked" && Date.parse(cur.until ?? "") > now) return null;
-    store.writeJson(path, { until: new Date(until).toISOString(), at: new Date(now).toISOString(), reason: `${SSO_PAUSE_REASON}:${revoked.join(",")}` }, 2);
+    store.setDoc(path, { until: new Date(until).toISOString(), at: new Date(now).toISOString(), reason: `${SSO_PAUSE_REASON}:${revoked.join(",")}` });
     return mine ? null : "paused";
   }
   if (!mine && cur.reason !== "write_token_saml_revoked") return null;
-  store.writeJson(path, {}, 2);
+  store.setDoc(path, {});
   return "resumed";
 }
 
-export const pausePath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
+export const pausePath = (root: string) => join(root, "poller_rate_limit");

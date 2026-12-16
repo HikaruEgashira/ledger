@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { approvalGated } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks } from "./reviewctl/core.ts";
-// Sync the authenticated user's own open PRs into authored_prs.jsonl (separate from the review ledger).
+// Sync the authenticated user's own open PRs into the authored_prs table (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
@@ -11,7 +11,7 @@ import { localConfig, org } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
 import type { Queue } from "./queue.ts";
 
-export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs.jsonl");
+export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
 const PR_FIELDS = `
   url number title isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
   author { login }
@@ -75,10 +75,10 @@ export function reviewers(n: any): Reviewers {
 }
 
 // Heads whose failing checks the human accepted as unfixable from the PR; a new push re-arms ci_failed.
-const ciSuppressPath = (ledger: string) => join(dirname(ledger), "logs", "authored-ci-suppressed.json");
+const ciSuppressPath = (ledger: string) => join(dirname(ledger), "authored_ci_suppressed");
 export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string> {
   try {
-    return store.readJson(ciSuppressPath(path), {});
+    return store.map(ciSuppressPath(path));
   } catch {
     return {};
   }
@@ -181,11 +181,11 @@ export function assertOrgReadable(res: any): void {
 }
 
 export function readAuthored(path = AUTHORED_LEDGER): AuthoredRow[] {
-  return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<AuthoredRow>(path);
 }
 
 export function writeAuthored(path: string, rows: AuthoredRow[]): void {
-  store.writeText(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+  store.setRows(path, rows, (r) => r.url);
 }
 
 function sync(path: string): AuthoredRow[] {
@@ -214,7 +214,7 @@ function sync(path: string): AuthoredRow[] {
 }
 
 // Heads a worker handed to a human (intent change); the PR waits for the human, not the queue.
-const dispatchPath = (ledger: string) => join(dirname(ledger), "logs", "authored-dispatched.json");
+const dispatchPath = (ledger: string) => join(dirname(ledger), "authored_dispatched");
 export interface Dispatch {
   head: string;
   reason: string;
@@ -222,7 +222,7 @@ export interface Dispatch {
   options?: string[];
 }
 export function readDispatched(path = AUTHORED_LEDGER): Record<string, Dispatch> {
-  return store.readJson(dispatchPath(path), {});
+  return store.map(dispatchPath(path));
 }
 
 // Parked heads wait on others after a decision was carried out; a push or new reviewer activity unparks them.
@@ -232,10 +232,10 @@ export interface Park {
   note: string;
   at: string;
 }
-const parkPath = (ledger: string) => join(dirname(ledger), "logs", "authored-parked.json");
+const parkPath = (ledger: string) => join(dirname(ledger), "authored_parked");
 export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
   try {
-    return store.readJson(parkPath(path), {});
+    return store.map(parkPath(path));
   } catch {
     return {};
   }
@@ -280,29 +280,29 @@ export type Decisions = Record<string, Decision>;
 export const HOLD = "Hold";
 export const CLOSE = "Close PR";
 export const RETRY = "Retry";
-const decisionPath = (ledger: string) => join(dirname(ledger), "logs", "authored-decisions.json");
+const decisionPath = (ledger: string) => join(dirname(ledger), "authored_decision_state");
 export function readDecisions(path = AUTHORED_LEDGER): Decisions {
   try {
-    return store.readJson(decisionPath(path), {});
+    return store.map(decisionPath(path));
   } catch {
     return {};
   }
 }
 // Append-only answer history; the auto-decider learns from the human rows.
-export const historyPath = (ledger: string) => join(dirname(ledger), "logs", "authored-decisions.jsonl");
+export const historyPath = (ledger: string) => join(dirname(ledger), "authored_decisions");
 export interface HistoryEntry extends Decision {
   url: string;
   options: string[];
 }
 export function readHistory(path = AUTHORED_LEDGER): HistoryEntry[] {
   try {
-    return (store.readText(historyPath(path)) ?? "").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return store.rows<HistoryEntry>(historyPath(path));
   } catch {
     return [];
   }
 }
-function writeJson(file: string, body: unknown): void {
-  store.writeJson(file, body, 1);
+function writeMap(file: string, body: Record<string, unknown>): void {
+  store.setMap(file, body);
 }
 
 export interface PendingDecision {
@@ -354,10 +354,10 @@ export function decide(path: string, url: string, head: string, choice: string, 
   const dec = readDecisions(path);
   const a: Decision = { head, question: q.reason, choice, at: new Date().toISOString(), by };
   dec[url] = a;
-  writeJson(decisionPath(path), dec);
-  store.appendText(historyPath(path), JSON.stringify({ ...a, url, options: allowed }) + "\n");
+  writeMap(decisionPath(path), dec);
+  store.append(historyPath(path), { ...a, url, options: allowed });
   delete d[url];
-  writeJson(dispatchPath(path), d);
+  writeMap(dispatchPath(path), d);
   // Hold means "wait on others at this head": park it so it leaves the decide tab and comes back on a push or review.
   if (choice === HOLD) park(path, url, `Hold: ${q.reason}`);
   return a;
@@ -389,7 +389,7 @@ function suppressCi(path: string, url: string): void {
   if (!FAILED.has(row.checks ?? "")) throw new Error(`checks are not failing: ${row.checks}`);
   const s = readCiSuppressed(path);
   s[url] = row.head_sha;
-  writeJson(ciSuppressPath(path), s);
+  writeMap(ciSuppressPath(path), s);
   console.log(`ci-suppressed\t${url}\t${row.head_sha}`);
 }
 
@@ -400,11 +400,11 @@ export function park(path: string, url: string, note: string): Park {
   if (!note.trim()) throw new Error("--note is required");
   const p = readParked(path);
   p[url] = { head: row.head_sha, activity: activityKey(row), note: note.trim().slice(0, 500), at: new Date().toISOString() };
-  writeJson(parkPath(path), p);
+  writeMap(parkPath(path), p);
   const d = readDispatched(path);
   if (d[url]) {
     delete d[url];
-    writeJson(dispatchPath(path), d);
+    writeMap(dispatchPath(path), d);
   }
   return p[url]!;
 }
@@ -414,7 +414,7 @@ function dispatch(path: string, url: string, reason: string, options: string[]):
   if (!row) throw new Error(`not in authored list: ${url}`);
   const d = readDispatched(path);
   d[url] = { head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
-  writeJson(dispatchPath(path), d);
+  writeMap(dispatchPath(path), d);
   console.log(`dispatched\t${url}`);
 }
 
@@ -532,9 +532,9 @@ export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
 }
 
 // Heads whose enable attempt failed (e.g. auto-merge disallowed); retried only after a new push.
-const failedPath = (ledger: string) => join(dirname(ledger), "logs", "authored-auto-merge-failed.json");
+const failedPath = (ledger: string) => join(dirname(ledger), "authored_auto_merge_failed");
 function readFailed(ledger: string): Record<string, string> {
-  return store.readJson(failedPath(ledger), {});
+  return store.map(failedPath(ledger));
 }
 
 function gh(args: string[]): string {
@@ -639,7 +639,7 @@ function merge(path: string, urls: string[], yes: boolean): number {
     }
   }
   if (yes) {
-    store.writeJson(failedPath(path), failedHeads, 1);
+    store.setMap(failedPath(path), failedHeads);
   }
   return failed ? 1 : 0;
 }

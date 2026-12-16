@@ -37,7 +37,7 @@ const CSP =
 
 const { values: args } = parseArgs({
   options: {
-    ledger: { type: "string", default: join(ROOT, "pull_requests.jsonl") },
+    ledger: { type: "string", default: join(ROOT, "pull_requests") },
     host: { type: "string", default: "127.0.0.1" },
     port: { type: "string", default: "8765" },
     interval: { type: "string", default: "60" },
@@ -126,7 +126,7 @@ async function securityTick(): Promise<void> {
 const AUTO_MERGE_APP: unknown = localConfig().authored_auto_merge_app;
 // Responding to own PRs whose ball is with the author is opt-in: authored_respond = true.
 const RESPOND = localConfig().authored_respond === true;
-// Work-tool inbox (skills/sources): the task-sync job (scheduler.ts) fills tasks.jsonl; the queue runs workers for tasks whose ball is mine.
+// Work-tool inbox (skills/sources): the task-sync job (scheduler.ts) fills the tasks table; the queue runs workers for tasks whose ball is mine.
 const TASKS = localConfig().tasks_respond === true;
 async function authoredTick(): Promise<void> {
   const script = join(ROOT, "app/src/authored-prs.ts");
@@ -199,7 +199,7 @@ async function queueLoop() {
   }
 }
 // Worker health: a failure streak of the agent runner shows a dashboard banner; credentials are the runner's concern.
-let health: WorkerHealth = readHealth(join(ROOT, "logs", "worker-health.json"));
+let health: WorkerHealth = readHealth(join(ROOT, "worker_health"));
 function healthCheck() {
   try {
     const r = healthTick(ROOT);

@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import * as store from "../lib/store.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
@@ -1134,10 +1135,10 @@ export function commandRecover(args: Args): void {
 }
 
 export function monitorTick(ledger: string): Event[] {
-  const marker = join(dirname(resolve(ledger)), "logs", "sync-outage.json");
-  const prior = existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : null;
+  const marker = join(dirname(resolve(ledger)), "sync_outage");
+  const prior = store.doc<any>(marker, null);
   const now = Date.now();
-  const cachePath = join(dirname(resolve(ledger)), "logs", "monitor-view-cache.json");
+  const cachePath = join(dirname(resolve(ledger)), "monitor_view_cache");
   const viewed: Cache = {};
   let apply: (rows: Obj[]) => Event[] = () => [];
   if (outageProbeDue(prior, now)) {
@@ -1151,9 +1152,8 @@ export function monitorTick(ledger: string): Event[] {
     const rows = readLedger(ledger);
     const { events, outage } = monitorWithOutage(prior, now, () => apply(rows));
     if (outage) {
-      mkdirSync(dirname(marker), { recursive: true });
-      writeFileSync(marker, JSON.stringify(outage));
-    } else if (prior) rmSync(marker, { force: true });
+      store.setDoc(marker, outage);
+    } else if (prior) store.deleteDoc(marker);
     writeLedger(ledger, rows);
     return events;
   });

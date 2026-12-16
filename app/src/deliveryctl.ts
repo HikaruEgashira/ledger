@@ -78,7 +78,7 @@ let defaultLedger = DEFAULT_LEDGER;
 /** Test hook: relocate the workspace root (artifacts, repositories, default ledger). */
 export function setRoot(path: string): void {
   root = path;
-  defaultLedger = join(path, "pull_requests.jsonl");
+  defaultLedger = join(path, "pull_requests");
 }
 
 const fail = (message: string): never => {

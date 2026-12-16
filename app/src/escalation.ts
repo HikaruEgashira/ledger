@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 // What may reach the human: only cost over the monthly threshold, irreversible actions, policy,
 // the user's own authentication and other people's property, and only after the existing plans were searched.
+import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { localConfig } from "./lib/org.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const LOG = join(ROOT, "logs", "escalation.jsonl");
+export const LOG = join(ROOT, "escalations");
 /** Security measures and other spend at or under this per month are carried out without asking (user decision, 2026-12). */
 export const COST_THRESHOLD_USD = 100;
 /** A plan search proves the check for this long; an older one is searched again. */
@@ -34,12 +35,10 @@ export type Event =
   | { event: "refused"; at: string; ref: string; why: string };
 
 export function readLog(path = LOG): Event[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  return store.rows<Event>(path);
 }
 export function log(e: Event, path = LOG): void {
-  mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, JSON.stringify(e) + "\n");
+  store.append(path, e);
 }
 
 export interface Gate {

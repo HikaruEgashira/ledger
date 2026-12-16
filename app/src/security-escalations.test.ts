@@ -16,7 +16,7 @@ const closed = (at: string, x: Partial<Extract<Event, { event: "closed" }>> = {}
 const strong = (at: string, x: Partial<Extract<Event, { event: "triaged" }>> = {}): Event => ({
   event: "triaged", url: URL, at, cycle: 1, attribution: "strong", note: "n", basis: "own-credential", issuance: "a85105f0", record: "https://github.com/o/r/pull/358", ...x,
 });
-const tmp = () => `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/sec-`)}/security-escalations.jsonl`;
+const tmp = () => `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/sec-`)}/security_escalations`;
 const DAY = 86_400_000;
 const T0 = Date.parse("2026-12-01T00:00:00Z");
 
@@ -139,12 +139,12 @@ describe("sync", () => {
       if (a[0] === "api") return JSON.stringify([[{ event: "labeled" }]]);
       return "";
     };
-    sync(cfg, T0, run, p, p.replace(/\.jsonl$/, "-seen.json"));
+    sync(cfg, T0, run, p, `${p}_seen`);
     expect(securityTargets(fold(readEvents(p), T0), cfg)[0]?.origin).toEqual({ checked_at: new Date(T0).toISOString(), label: true, author: true, marker: true });
     expect(calls.filter((a) => a[0] === "api").length).toBe(2);
     expect(calls.filter((a) => a[1] === "edit")).toEqual([["issue", "edit", "7", "--repo", "o/r", "--add-label", "factory:paused"]]);
     calls.length = 0;
-    const again = sync(cfg, T0, run, p, p.replace(/\.jsonl$/, "-seen.json"));
+    const again = sync(cfg, T0, run, p, `${p}_seen`);
     expect(again.fresh).toEqual([]);
     expect(calls.filter((a) => a[0] === "api" || a[1] === "edit")).toEqual([]);
     expect(stats(fold(readEvents(p), T0))).toMatchObject({ trusted: 1, untrusted: 1, unresolved: 1, verified: 0 });

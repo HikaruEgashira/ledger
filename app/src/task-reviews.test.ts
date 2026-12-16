@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { askReviews, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
 import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
@@ -29,7 +30,7 @@ test("the task comes back once the ledger settles every PR", () => {
 
 test("mention phase searches only the recent window", () => {
   const { mkdtempSync } = require("node:fs");
-  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
   const p = syncPrompt(ledger, loadSources().filter((s) => s.name === "slack"), Date.now(), "mention")!;
   const run = JSON.parse(p.slice(p.indexOf("[")));
   expect(Object.keys(run[0]).sort()).toEqual(["connector", "mcp", "recent_from", "source"]);
@@ -61,9 +62,9 @@ test("a re-request naming an already-reviewed PR goes back to the ledger instead
 
 test("a re-request reopens a changes_requested row in the review ledger", () => {
   const { mkdtempSync, writeFileSync } = require("node:fs");
-  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/rr-`)}/pull_requests.jsonl`;
+  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/rr-`)}/pull_requests`;
   const PR = "https://github.com/example-org/x/pull/105";
-  writeFileSync(ledger, "");
+  store.setRows(ledger, []);
   const view = () => ({ url: PR, state: "OPEN", isDraft: false, checks: [], baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), updatedAt: "2026-12-03T00:00:00Z" });
   expect(askReviews([PR], "t1", ledger, view as any).added).toEqual([PR]);
   const { readLedger, writeLedger } = require("./reviewctl/core.ts");

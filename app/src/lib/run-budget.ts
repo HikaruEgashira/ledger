@@ -1,4 +1,5 @@
 // Run-count and Claude-usage brakes applied before a queued job may start.
+import * as store from "./store.ts";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { events } from "./runner.ts";
@@ -57,29 +58,14 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
   };
 }
 
-export const runsPath = (root: string) => join(root, "logs/runs.jsonl");
+export const runsPath = (root: string) => join(root, "runs");
 
 export function readRuns(root: string, now: number): RunRecord[] {
-  let text = "";
-  try {
-    text = readFileSync(runsPath(root), "utf8");
-  } catch {
-    return [];
-  }
-  const out: RunRecord[] = [];
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    try {
-      const r = JSON.parse(line) as RunRecord;
-      if (now - Date.parse(r.at) < DAY) out.push(r);
-    } catch {}
-  }
-  return out;
+  return store.rows<RunRecord>(runsPath(root)).filter((r) => now - Date.parse(r.at) < DAY);
 }
 
 export function appendRun(root: string, r: RunRecord) {
-  mkdirSync(dirname(runsPath(root)), { recursive: true });
-  appendFileSync(runsPath(root), JSON.stringify(r) + "\n");
+  store.append(runsPath(root), r);
 }
 
 /** Usage the runner reported for this session: cost and model of its last result, turns summed over results. */

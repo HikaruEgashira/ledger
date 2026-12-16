@@ -26,19 +26,6 @@ function readFrom(path: string, offset: number): { text: string; end: number } {
   return { text: text.slice(0, cut), end: offset + Buffer.byteLength(text.slice(0, cut)) };
 }
 
-// Before the DB, first-seen times per byte range lived in logs/.logview-seen.json; reuse them on the first ingest.
-function legacySeen(root: string): (rel: string, off: number) => string | null {
-  let seen: Record<string, { segs: [number, string][] }> = {};
-  try {
-    seen = JSON.parse(readFileSync(join(root, "logs/.logview-seen.json"), "utf8"));
-  } catch {}
-  return (rel, off) => {
-    const segs = seen[rel]?.segs ?? [];
-    for (let i = segs.length - 1; i >= 0; i--) if (segs[i][0] <= off) return segs[i][1];
-    return null;
-  };
-}
-
 export function ingestLogs(db: Database, root: string, now = new Date().toISOString()): number {
   const getCur = db.query<{ offset: number }, [string]>("SELECT offset FROM log_cursor WHERE path = ?");
   const setCur = db.query("INSERT INTO log_cursor (path, offset) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET offset = excluded.offset");
@@ -47,7 +34,6 @@ export function ingestLogs(db: Database, root: string, now = new Date().toISOStr
   const getSess = db.query<{ session_id: string; links: string }, []>("SELECT session_id, links FROM worker_sessions");
   const setSess = db.query("INSERT OR REPLACE INTO worker_sessions (session_id, links) VALUES (?, ?)");
   let added = 0;
-  const legacy = legacySeen(root);
   db.transaction(() => {
     for (const [name, rel] of Object.entries(SOURCES)) {
       const path = join(root, rel);
@@ -65,7 +51,7 @@ export function ingestLogs(db: Database, root: string, now = new Date().toISOStr
         if (raw.trim() && !(first && offset > 0 && off === offset)) (lines.push(raw), offs.push(off)); // first line of a cut tail is partial
         off += Buffer.byteLength(raw) + 1;
       }
-      const ts = (i: number) => (first ? legacy(rel, offs[i]) : null) ?? now;
+      const ts = () => now;
       let entries: LogEntry[];
       if (name === "worker") {
         const started = new Map(getSess.all().map((s) => [s.session_id, JSON.parse(s.links) as string[]]));

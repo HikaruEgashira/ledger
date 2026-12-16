@@ -37,7 +37,7 @@ Check `references/causes.md` for causes seen before. When the cause is new, appe
 
 ## 3. Recover
 
-- Queue job stuck (exhausted, dead pid): `bun skills/doctor/doctor.ts revive --execute URL ...`. The queue's source of truth is the `files` row `logs/queue.json` (`records` is a mirror) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
+- Queue job stuck (exhausted, dead pid): `bun skills/doctor/doctor.ts revive --execute URL ...`. The queue's source of truth is the `queue` table (one row per URL) and the server keeps it in memory, so the script stops `reviewctl-serve`, edits it, and starts it again. Never edit the DB while the server runs.
 - Service down: `launchctl kickstart -k gui/$(id -u)/<label>`.
 - `worker_failing`: fix the runner (worker_command) first, see `reason`; reviving before that only burns attempts.
 - Upstream gap (intake, targeting, verdict): fix the cause rather than forcing the item in.
