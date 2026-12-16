@@ -236,6 +236,15 @@ describe("queue targets", () => {
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-11-20T00:00:00Z")).toBe(false);
     expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, evidence_sha256: "e" })], none)[0].evidence).toBe("e");
   });
+  it("leaves an unrequested PR to its author while my change request stands on the head", () => {
+    const me = new Set(["me"]);
+    const cr = (head: string, state = "CHANGES_REQUESTED", extra = {}) =>
+      row({ status: "queued", relevance: { verdict: "relevant" }, change_request: { head_sha: "h", write_outcome: "confirmed" }, live: { headRefOid: head, latestReviews: [{ author: { login: "me" }, state }] }, ...extra });
+    expect(targets([cr("h")], none, me)).toEqual([]);
+    expect(targets([cr("new")], none, me).length).toBe(1);
+    expect(targets([cr("h", "DISMISSED")], none, me).length).toBe(1);
+    expect(targets([cr("h", "CHANGES_REQUESTED", { review_request: { active: true } })], none, me)[0].requested).toBe(true);
+  });
 });
 
 describe("queue exit files", () => {
