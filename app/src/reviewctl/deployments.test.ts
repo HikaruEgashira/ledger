@@ -54,7 +54,7 @@ describe("deploymentRows", () => {
   });
 
   it("opens a gate for a waiting_ci row whose diff was reviewed on the live head", () => {
-    const waiting = { url, status: "waiting_ci", decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
+    const waiting = { url, status: "waiting_ci", relevance: { verdict: "relevant" }, decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
     const { api, posts } = fakeApi([{ id: 1, head_sha: HEAD, event: "pull_request", html_url: "run1" }], { 1: [env("review-gate", 10)] });
     expect(deploymentRows([waiting], ENVS, viewOf(live()), api)).toEqual([{ url, result: "deployment-approved", run: "run1", environments: ["review-gate"], stage: "reviewed" }]);
     expect(posts[0].body.comment).toBe(`ledger reviewed the diff of ${HEAD}; only CI is outstanding`);
@@ -73,7 +73,7 @@ describe("deploymentRows", () => {
   });
 
   it("re-runs a run cancelled before any job started, once", () => {
-    const waiting = { url, status: "waiting_ci", decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
+    const waiting = { url, status: "waiting_ci", relevance: { verdict: "relevant" }, decision: { action: "wait_ci" }, live: { headRefOid: HEAD } };
     const posts: string[] = [];
     const api: Api = (args, input) => {
       const path = args.at(-1)!;
