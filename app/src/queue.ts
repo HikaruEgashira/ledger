@@ -10,7 +10,7 @@ import { commandFor, oneShot } from "./lib/worker.ts";
 import { events, runnerFor } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
-import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
+import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
@@ -64,6 +64,8 @@ export interface Job {
   model?: string;
   /** Runner adapter name (runner.ts). */
   provider?: string;
+  /** A worker handed this job to the escalate runner (worker_commands.escalate). */
+  escalate?: boolean;
   /** Runner session for this attempt, resumed afterwards for nudges and summaries. */
   session_id?: string;
   /** worker.log size when this attempt started, so its exit can read only its own output. */
@@ -256,9 +258,13 @@ const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
+/** The escalate runner takes a job a worker handed off, and every job's last attempt. */
+export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || job.attempts >= MAX_ATTEMPTS);
 export function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
-  const command = commandFor(config, job.kind ?? "review");
+  const esc = escalated(job, config);
+  const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
+  const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
   if (job.kind === "security") {
     const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
@@ -363,6 +369,11 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     job.error = "worker_auth_unavailable";
     blockWorkerReadiness(root, "ghtkn authentication unavailable");
   }
+  // A handed-off question reruns on the escalate runner without spending an attempt.
+  if (!job.escalate && store.rows<{ url: string; at: string }>(join(root, "ai_escalations")).some((h) => h.url === url && h.at >= (job.started_at ?? ""))) {
+    Object.assign(job, { escalate: true, exit_code: 1, attempts: Math.max(0, job.attempts - 1) });
+    console.log(JSON.stringify({ event: "AI_ESCALATED", url, at: new Date().toISOString() }));
+  }
   if (WRITE_REVOKED_RE.test(output)) {
     // Pause only: the job itself settles as usual, so the paused review reruns once the token is re-authorized.
     const until = Date.now() + CONFIG_PAUSE_MS;
@@ -400,7 +411,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       ...runUsage(output, session) });
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.error === "worker_auth_unavailable") return;
-  if (job.kind && GATED_KINDS.has(job.kind) && !launchFailed(code))
+  if (job.kind && GATED_KINDS.has(job.kind) && job.model !== "escalate" && !launchFailed(code))
     record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "tier_outcomes"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
 }
@@ -520,6 +531,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           LEDGER_JOB: "1",
+          ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}),
           QUEUE_EXIT_FILE: exit,
           QUEUE_URL: job.url,
           QUEUE_BUN: process.execPath,
@@ -547,7 +559,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         child.unref();
         job.pid = child.pid;
         job.provider = runner.name;
-        job.model = runner.tiered ? tierFor(job.scope)?.model ?? "default" : "default";
+        job.model = escalated(job, cfg) ? "escalate" : runner.tiered ? tierOf(job.scope)?.model ?? "default" : "default";
         if (!resume) {
           const target: Target | undefined = wanted.find((item) => item.url === job.url && item.kind === job.kind && item.head === job.head && item.updated === job.updated);
           const security = job.kind === "security";

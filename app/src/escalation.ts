@@ -41,6 +41,15 @@ export function log(e: Event, path = LOG): void {
   store.append(path, e);
 }
 
+/** Hand-offs from a worker to the escalate runner (config worker_commands.escalate), one row per refused human dispatch. */
+export const HANDOFFS = join(ROOT, "ai_escalations");
+/** Only the escalate runner may reach the human: a worker on any other runner hands the question to it instead. */
+export function handOff(ref: string, reason: string, env = process.env, cfg = localConfig(), path = HANDOFFS): void {
+  if (env.LEDGER_JOB !== "1" || env.QUEUE_ESCALATED === "1" || !env.QUEUE_URL || !cfg.worker_commands?.escalate) return;
+  store.append(path, { url: env.QUEUE_URL, ref, reason, at: new Date().toISOString() });
+  throw new Error("強いモデルに引き継いだ。人に上げず、ここで何も書かずに終了する。");
+}
+
 export interface Gate {
   kind?: string;
   monthlyUsd?: string;
@@ -51,6 +60,7 @@ export interface Gate {
  * Outside the scope means: carry it out with the recommended option and name the reason in the note.
  */
 export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
+  handOff(ref, reason);
   const refuse = (why: string): never => {
     log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);
     throw new Error(`${why} 人に上げず、推奨案で進めて note に理由を 1 行残す。`);
