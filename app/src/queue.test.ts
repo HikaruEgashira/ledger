@@ -280,10 +280,14 @@ describe("queue outage recovery", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0 } };
     expect(plan({ ...held, ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
   });
-  it("revives a requested review whose clean exits left no verdict (e.g. auth locked)", () => {
+  it("does not revive an exhausted requested hold after an unrelated worker succeeds", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0, requested: true } };
     const r = plan({ ...held, ...finishing(0) }, [{ ...T(1), requested: true }], 1, dead);
-    expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
+    expect(r.queue[T(1).url].state).toBe("exhausted");
+    expect(r.start).toEqual([]);
+
+    const changed = plan(r.queue, [{ ...T(1), updated: "u2", requested: true }], 2, dead);
+    expect(changed.start.map((j) => j.url)).toEqual([T(1).url]);
   });
   it("does not revive a job that already failed while other workers succeeded", () => {
     const failed: Queue = { [T(1).url]: { ...T(1), state: "waiting", attempts: 1, enqueued_at: "", next_at: new Date(Date.now() + BACKOFF_MS).toISOString() } };
