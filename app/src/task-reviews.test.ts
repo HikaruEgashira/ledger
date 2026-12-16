@@ -72,6 +72,12 @@ test("a re-request reopens a changes_requested row in the review ledger", () => 
   writeLedger(ledger, rows);
   askReviews([PR], "t1", ledger, view as any);
   expect(readLedger(ledger)[0].status).toBe("queued");
+  expect(readLedger(ledger)[0].priority).toBe(10);
+  const poller = readLedger(ledger);
+  poller[0].priority = 50;
+  writeLedger(ledger, poller);
+  askReviews([PR], "t1", ledger, view as any);
+  expect(readLedger(ledger)[0].priority).toBe(10);
 });
 
 test("a task tied to a PR card folds into it instead of showing twice", () => {
