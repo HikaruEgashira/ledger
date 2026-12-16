@@ -1,0 +1,19 @@
+# Judge whether a PR is mine to review
+
+A ledger row in `candidate` (or `queued` without a `relevance` record) came in mechanically: a review-poller scope, a GitHub review request, or a row older than this gate. Nothing about it is reviewed, approved, merged or nudged until you judge it. This run only judges; it never writes to the PR.
+
+1. Read the row: `bun app/src/lib/store.ts rows pull_requests | rg '<URL>'` (intake, review_requests, scope).
+2. Read the PR live with `gh pr view <URL> --json author,title,body,reviewRequests,latestReviews,files` and the CODEOWNERS of the paths it touches.
+3. It is mine (`relevant`) only when the context shows the review is asked of me as a person or falls to me by role:
+   - GitHub requests me by login, or CODEOWNERS names me for a touched path and no other owner has reviewed it.
+   - A team request or scope match counts only when the PR's paths are ones I own in that team (CODEOWNERS, the scope profile) and no other team member is assigned or has reviewed it.
+   - Otherwise it is not mine: a request to a group I belong to where someone else owns the change, a PR another reviewer is already handling, a repository outside my role, or a PR merely mentioned somewhere.
+4. When unsure, it is not mine: dismissing loses nothing, a wrong review acts as me.
+5. Record exactly one judgment, citing the evidence in one line:
+
+```sh
+bun app/src/reviewctl/cli.ts judge <URL> --verdict relevant --reason "<who asked me / which path I own>"
+bun app/src/reviewctl/cli.ts judge <URL> --verdict dismissed --reason "<whose review it is>"
+```
+
+Then exit. A `relevant` row is reviewed by a later run under the review skill.

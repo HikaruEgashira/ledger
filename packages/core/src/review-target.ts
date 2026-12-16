@@ -75,7 +75,7 @@ export const verificationOf = (v: unknown): Verification =>
 
 /** Facts `targetKind` decides on (Lean `TargetFacts`). */
 export interface TargetFacts {
-  status: "queued" | "approval_pending_verification" | "other";
+  status: "candidate" | "queued" | "approval_pending_verification" | "other";
   excluded: boolean;
   draft: boolean;
   /** Lean `admitted`: requested, or no peer owns it. */
@@ -84,14 +84,21 @@ export interface TargetFacts {
   approvedSame: boolean;
   evidence: boolean;
   verification: Verification;
+  /** An agent judged this PR mine to review (`relevance.verdict === "relevant"`). */
+  relevant: boolean;
 }
 
-/** Lean `targetKind`: review a queued PR unless its current head is already approved with evidence; verify a pending approval. */
-export function targetKind(f: TargetFacts): "review" | "verify" | null {
+/** An agent's judgment, from the context, that this PR is mine to review: the only way out of `candidate`. */
+export const isRelevant = (r: Row): boolean => r.relevance?.verdict === "relevant";
+
+/** Lean `targetKind`: an unjudged row goes to an agent to judge (triage); review a judged queued PR unless its current head is already approved with evidence; verify a pending approval. */
+export function targetKind(f: TargetFacts): "triage" | "review" | "verify" | null {
   if (f.excluded || f.draft) return null;
+  if (f.status === "candidate") return "triage";
   const verifying = f.verification === "pending";
   const landed = f.verification !== "rejected" && f.verification !== "unknown";
   if (f.status === "queued") {
+    if (!f.relevant) return "triage";
     if (!f.admitted) return null;
     return f.approvedSame && landed && f.evidence && !verifying ? null : "review";
   }
@@ -107,12 +114,13 @@ export function targetFacts(r: Row, excluded: (url: string, scope: string, updat
   const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
   const approvedHead = r.approval?.head_sha;
   return {
-    status: r.status === "queued" || r.status === "approval_pending_verification" ? r.status : "other",
+    status: r.status === "candidate" || r.status === "queued" || r.status === "approval_pending_verification" ? r.status : "other",
     excluded: requestedExcluded(isRequested(reqs), excluded(r.url, scopeOf(reqs), r.live?.updatedAt)),
     draft: !!r.live?.isDraft,
     admitted: admitted(reqs, peers(r.live ?? {}, selves)),
     approvedSame: !!approvedHead && approvedHead === head,
     evidence: !!(r.evidence_sha256 ?? null),
     verification: verificationOf(r.approval?.verification),
+    relevant: isRelevant(r),
   };
 }

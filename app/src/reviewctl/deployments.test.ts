@@ -8,6 +8,7 @@ const url = "https://github.com/example-org/r/pull/1";
 const row = (head = HEAD, status = "approved") => ({
   url,
   status,
+  relevance: { verdict: "relevant" },
   evidence_sha256: "d",
   approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d", review_url: "rv" },
 });

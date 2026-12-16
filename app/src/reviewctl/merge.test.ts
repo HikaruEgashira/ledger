@@ -7,6 +7,7 @@ const url = "https://github.com/example-org/r/pull/1";
 const row = (head = HEAD) => ({
   url,
   status: "approved",
+  relevance: { verdict: "relevant" },
   evidence_sha256: "d",
   approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
 });
@@ -27,6 +28,12 @@ describe("mergeCandidate", () => {
 });
 
 describe("mergeRows", () => {
+  it("never lands a row no agent judged relevant", () => {
+    const calls: unknown[][] = [];
+    const { relevance, ...unjudged } = row();
+    expect(mergeRows([unjudged], viewOf(live()), (...a) => void calls.push(a))).toEqual([]);
+    expect(calls).toEqual([]);
+  });
   it("merges a ready approved PR now, pinned to the approved head", () => {
     const calls: unknown[][] = [];
     const out = mergeRows([row(), { url: "x", status: "queued" }], viewOf(live()), (...a) => void calls.push(a));

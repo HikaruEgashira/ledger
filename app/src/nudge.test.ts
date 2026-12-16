@@ -6,6 +6,7 @@ const now = Date.parse("2026-11-26T00:00:00Z");
 const row = (o: Record<string, any> = {}) => ({
   url: "https://github.com/o/r/pull/1",
   status: "changes_requested",
+  relevance: { verdict: "relevant" },
   ...o,
   live: { state: "OPEN", isDraft: false, author: { login: "luckylat" }, updatedAt: new Date(now - 48 * H).toISOString(), checks: [], ...o.live },
 });

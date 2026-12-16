@@ -419,7 +419,7 @@ theorem approval_gated_never_fails {α : Type} (gated : α → Bool) (cs : List 
 
 /-! ## Review targets (`targetKind`). -/
 
-inductive Status | queued | approvalPending | other
+inductive Status | candidate | queued | approvalPending | other
   deriving DecidableEq, Repr, Inhabited
 inductive Verification | none | pending | rejected | unknown | landed
   deriving DecidableEq, Repr, Inhabited
@@ -432,9 +432,11 @@ structure TargetFacts where
   approvedSame : Bool
   evidence : Bool
   verification : Verification
+  /-- An agent judged, from the context, that this PR is mine to review (`relevance.verdict = relevant`). -/
+  relevant : Bool
   deriving DecidableEq, Repr
 
-inductive Kind | review | verify
+inductive Kind | triage | review | verify
   deriving DecidableEq, Repr
 
 def landed : Verification → Bool
@@ -448,7 +450,8 @@ def settled (f : TargetFacts) : Bool :=
 def targetKind (f : TargetFacts) : Option Kind :=
   if f.excluded || f.draft then none
   else match f.status with
-    | .queued => if !f.admitted then none else if settled f then none else some .review
+    | .candidate => some .triage
+    | .queued => if !f.relevant then some .triage else if !f.admitted then none else if settled f then none else some .review
     | .approvalPending => if f.verification = .pending then some .verify else none
     | .other => none
 
@@ -463,15 +466,26 @@ theorem ready_same_as_nondraft (f : TargetFacts) :
 /-- Spec T2: review happens exactly for a queued, in-scope, ready, admitted PR whose head is not already settled. -/
 theorem review_iff (f : TargetFacts) :
     targetKind f = some .review ↔ f.status = .queued ∧ f.excluded = false ∧ f.draft = false ∧
-      f.admitted = true ∧ settled f = false := by
-  obtain ⟨st, e, d, a, ap, ev, v⟩ := f
-  cases st <;> cases e <;> cases d <;> cases a <;> simp [targetKind] <;> split <;> simp_all
+      f.relevant = true ∧ f.admitted = true ∧ settled f = false := by
+  obtain ⟨st, e, d, a, ap, ev, v, r⟩ := f
+  cases st <;> cases e <;> cases d <;> cases a <;> cases r <;> simp [targetKind] <;> (try split) <;> simp_all
+
+/-- Spec T0: nothing is reviewed until an agent judged it relevant; mechanical intake (poller, request, scope) only ever yields triage. -/
+theorem review_needs_relevance (f : TargetFacts) (h : targetKind f = some .review) : f.relevant = true :=
+  ((review_iff f).1 h).2.2.2.1
+
+/-- Spec T0': an unjudged candidate or queued row in scope is handed to an agent to judge, never reviewed directly. -/
+theorem unjudged_triaged (f : TargetFacts) (he : f.excluded = false) (hd : f.draft = false)
+    (hs : f.status = .candidate ∨ (f.status = .queued ∧ f.relevant = false)) : targetKind f = some .triage := by
+  rcases hs with h | ⟨h, hr⟩
+  · simp [targetKind, he, hd, h]
+  · simp [targetKind, he, hd, h, hr]
 
 /-- Spec T3: verification happens exactly for an in-scope, ready row whose approval is pending verification. -/
 theorem verify_iff (f : TargetFacts) :
     targetKind f = some .verify ↔ f.status = .approvalPending ∧ f.excluded = false ∧ f.draft = false ∧
       f.verification = .pending := by
-  obtain ⟨st, e, d, a, ap, ev, v⟩ := f
+  obtain ⟨st, e, d, a, ap, ev, v, r⟩ := f
   cases st <;> cases e <;> cases d <;> cases a <;> simp [targetKind] <;> (try split) <;> simp_all
 
 /-- Spec T4: an approval write that was rejected or whose outcome is unknown never suppresses the review. -/
@@ -479,11 +493,11 @@ theorem unlanded_reviewed (f : TargetFacts) (hv : f.verification = .rejected ∨
     settled f = false := by
   rcases hv with h | h <;> simp [settled, h, landed]
 
-/-- Spec T5: a queued, in-scope, ready PR that any tool asked me to review is reviewed unless its head is settled,
+/-- Spec T5: a queued, in-scope, ready PR that any tool asked me to review and an agent judged relevant is reviewed unless its head is settled,
 whatever peers did (RQ1 at the queue). -/
 theorem requested_reviewed (rs : List Request) (p : Peers) (f : TargetFacts) (hq : f.status = .queued)
     (he : f.excluded = false) (hd : f.draft = false) (ha : f.admitted = admitted rs p) (hr : requested rs = true)
-    (hs : settled f = false) : targetKind f = some .review := by
-  rw [review_iff]; exact ⟨hq, he, hd, by simp [ha, admitted, hr], hs⟩
+    (hj : f.relevant = true) (hs : settled f = false) : targetKind f = some .review := by
+  rw [review_iff]; exact ⟨hq, he, hd, hj, by simp [ha, admitted, hr], hs⟩
 
 end Formal.Review
