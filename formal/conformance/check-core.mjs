@@ -107,22 +107,22 @@ for (let m = 0; m < 128; m++)
   scopes += scopeExcluded({ known: !!(m & 1), direct: !!(m & 2), anyScopes: !!(m & 4), repoExcluded: !!(m & 8), restricted: !!(m & 16), allowed: !!(m & 32), tooOld: !!(m & 64) }) ? "1" : "0";
 assert.equal(scopes, model.scope_table, "scopeExcluded vs Review.scopeExcluded");
 // Targets: the decision on facts, and the facts read off a real ledger row.
-const STATUS = ["queued", "approval_pending_verification", "other"];
+const STATUS = ["candidate", "queued", "approval_pending_verification", "other"];
 const VERIF = ["none", "pending", "rejected", "unknown", "landed"];
 const RAW_VERIF = [undefined, "pending", "write-rejected", "write-outcome-unknown", "verified"];
-const K = (k) => (k === "review" ? "r" : k === "verify" ? "v" : "-");
+const K = (k) => (k === "triage" ? "t" : k === "review" ? "r" : k === "verify" ? "v" : "-");
 let facts = "", fromRows = "";
-for (let k = 0; k < 3 * 5 * 32; k++) {
-  const m = Math.floor(k / 15);
-  const f = { status: STATUS[k % 3], verification: VERIF[Math.floor(k / 3) % 5], excluded: !!(m & 1), draft: !!(m & 2),
-    admitted: !!(m & 4), approvedSame: !!(m & 8), evidence: !!(m & 16) };
+for (let k = 0; k < 4 * 5 * 64; k++) {
+  const m = Math.floor(k / 20);
+  const f = { status: STATUS[k % 4], verification: VERIF[Math.floor(k / 4) % 5], excluded: !!(m & 1), draft: !!(m & 2),
+    admitted: !!(m & 4), approvedSame: !!(m & 8), evidence: !!(m & 16), relevant: !!(m & 32) };
   facts += K(targetKind(f));
   const head = "a".repeat(40);
   const row = { url: "u", status: f.status === "other" ? "approved" : f.status,
     live: { headRefOid: head, isDraft: f.draft, author: { login: "dev" },
       latestReviews: f.admitted ? [] : [{ author: { login: "peer" }, state: "COMMENTED" }] },
-    approval: { head_sha: f.approvedSame ? head : "b".repeat(40), verification: RAW_VERIF[Math.floor(k / 3) % 5] },
-    evidence_sha256: f.evidence ? "e" : null };
+    approval: { head_sha: f.approvedSame ? head : "b".repeat(40), verification: RAW_VERIF[Math.floor(k / 4) % 5] },
+    evidence_sha256: f.evidence ? "e" : null, ...(f.relevant ? { relevance: { verdict: "relevant" } } : {}) };
   fromRows += K(targetKind(targetFacts(row, () => f.excluded, new Set(["me"]))));
 }
 assert.equal(facts, model.target_table, "targetKind vs Review.targetKind");

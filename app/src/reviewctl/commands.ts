@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import * as store from "../lib/store.ts";
+import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
@@ -588,6 +589,24 @@ export function commandRequestChanges(args: Args): void {
     return { action: "changes_requested", head_sha: headSha, url: row.url };
   });
   if (out) printJson(out);
+}
+
+/** The agent's relevance judgment: the only way a row leaves `candidate` (Lean Pr.judge); a queued row judged before this gate existed gets its record. */
+export function commandJudge(args: Args): void {
+  if (isBlank(args.reason)) throw new ReviewCtlError("--reason is required: why this PR is or is not mine to review");
+  const relevant = args.verdict === "relevant";
+  const out = withLedgerLock(args.ledger, () => {
+    const rows = readLedger(args.ledger);
+    const row = findRow(rows, args.url);
+    if (row.status !== "candidate" && !(row.status === "queued" && row.relevance?.verdict !== "relevant"))
+      throw new ReviewCtlError(`only a candidate or an unjudged queued row can be judged (status ${row.status})`);
+    const from = row.status;
+    row.relevance = { verdict: relevant ? "relevant" : "dismissed", reason: String(args.reason).slice(0, 500), by: "agent", at: timestamp() };
+    row.status = from === "candidate" ? judge(from, relevant) : relevant ? "queued" : "dismissed";
+    writeLedger(args.ledger, rows);
+    return { action: "judged", url: row.url, from, status: row.status };
+  });
+  printJson(out);
 }
 
 export function commandWithdraw(args: Args): void {

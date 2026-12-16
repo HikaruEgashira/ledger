@@ -1,4 +1,5 @@
 // Deterministic review for PRs fully covered by an operator-defined rule in config/deterministic-review.json.
+import { isRelevant } from "../../../packages/core/src/review-target.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, matchesGlob } from "node:path";
 import {
@@ -137,7 +138,7 @@ export function commandAutoReview(args: Args): void {
   const rules = loadRules();
   if (!rules.length) return;
   for (const row of readLedger(args.ledger)) {
-    if (!["queued", "waiting_ci", "ready_to_approve"].includes(row.status) || !row.live) continue;
+    if (!isRelevant(row) || !["queued", "waiting_ci", "ready_to_approve"].includes(row.status) || !row.live) continue;
     try {
       if (reviewOne(args, row.url, rules)) printJson({ action: "deterministic", url: row.url });
     } catch (e) {

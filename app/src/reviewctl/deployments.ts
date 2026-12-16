@@ -5,6 +5,7 @@
 // The first stage is what lets a gate that precedes the CI results (a terraform plan) open at all; the PR itself
 // is approved only after those results exist.
 // Opt-in with deployment_environments = [...]; reviewctl-serve runs it with GHTKN_APP = deployment_app (a user token).
+import { isRelevant } from "../../../packages/core/src/review-target.ts";
 import { mergeView } from "../authored-prs.ts";
 import { localConfig } from "../lib/org.ts";
 import { exec } from "../lib/util.ts";
@@ -87,7 +88,7 @@ export function approveDeployments(row: Obj, live: Obj, environments: Set<string
 
 export function deploymentRows(rows: Obj[], environments: Set<string>, viewer: View = (r, n) => mergeView(r, n), api: Api = ghApi): Obj[] {
   const out: Obj[] = [];
-  for (const row of rows.filter((r) => r.status === "approved" || r.status === "waiting_ci" || (r.status === "queued" && r.approval))) {
+  for (const row of rows.filter((r) => isRelevant(r) && (r.status === "approved" || r.status === "waiting_ci" || (r.status === "queued" && r.approval)))) {
     try {
       const [repository, number] = parsePrUrl(row.url);
       const { live } = viewer(repository, number);
