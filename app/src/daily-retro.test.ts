@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { errorClass, retro } from "./daily-retro.ts";
+import { errorClass, retro, runnerStats } from "./daily-retro.ts";
 
 describe("daily retro", () => {
   it("normalizes error classes", () => {
@@ -30,6 +30,18 @@ describe("daily retro", () => {
       noisiest_prs: { u1: 2 },
       ledger_status: { queued: 2, completed: 1 },
       ledger_last_errors: { "boom #": 1 },
+      runners: {},
     });
+  });
+
+  it("counts starts per item by kind and runner", () => {
+    const s = runnerStats([
+      { event: "start", url: "a", kind: "task", provider: "codex" },
+      { event: "start", url: "a", kind: "task", provider: "codex" },
+      { event: "exit", url: "a", kind: "task", provider: "codex", exit_code: 0 },
+      { event: "start", url: "b" },
+    ]);
+    expect(s["task/codex"]).toEqual({ starts: 2, items: 1, starts_per_item: 2, ok: 1, exits: 1 });
+    expect(s["review/unknown"]!.starts).toBe(1);
   });
 });

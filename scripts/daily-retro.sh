@@ -31,6 +31,7 @@ review-artifacts/ 配下は読まないこと。
 
 制約: 作成者向けレビューコメントに決定的ロジックの詳細を出さない。完全に決定的に承認する場合の本文は「LGTM!」のみ。
 モデル振り分け: \`bun app/src/lib/store.ts rows tier_learned\` と \`rows tier_outcomes\` を見て、default のまま失敗が少ない作業を独立 scope に切り出す（例: authored-<reason>, task の axis）と app/src/lib/tiers.ts の evolve が成績で haiku へ昇格・降格させる。昇降格の判定を手で書き換えないこと。
+runner の振り分け: 統計の runners（kind/runner ごとの starts_per_item・ok/exits）から、ある kind の判断の質が下流の再起動や品質に大きく効いている（テコが効く）と示せるなら、config/config.toml の [worker_commands] でその kind を retro と同じ runner に移す。回数の多さだけを理由に移さない。根拠は history.md に書く。
 改善余地がなければ history.md に「変更なし」と理由を1行書いて終える。"
 
 print -r -- "$prompt" | bun app/src/lib/worker.ts >> "$log" 2>&1
