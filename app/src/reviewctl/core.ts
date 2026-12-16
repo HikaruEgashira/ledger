@@ -1,3 +1,4 @@
+import { handOff } from "../escalation.ts";
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { localConfig, org } from "../lib/org.ts";
 import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
@@ -744,6 +745,7 @@ export function validateArtifact(
       throw new ReviewCtlError("human_required needs an allowed human reason code");
     if (!nonEmptyString(dispatch.detail))
       throw new ReviewCtlError("human_required needs dispatch detail");
+    if (!opts.recorded) handOff("review", dispatch.detail);
   } else if (requiredHuman)
     throw new ReviewCtlError("human_dispatch.required conflicts with verdict");
   if (verdict === "approve") {
