@@ -90,7 +90,6 @@ launchd_label_prefix = "com.example"
 # A [[scopes]] entry with review_required = true (and no repo/authors) selects every org PR blocked on a required review.
 # A [[scopes]] entry with stale_hours = N selects only PRs not updated for N hours and not draft, on every poll; stale_hours alone (no repo/authors) covers the whole org.
 # concurrency = 50   # review workers running at once
-# claude_daily_usd = 0          # Claude spend (USD as the CLI reports) per trailing 24 h; above it only requested reviews start. 0 = off
 # run_debounce_minutes = 10     # no restart on the same URL and head within this gap after the last exit
 # run_burst_per_url = 3         # starts per URL per burst window
 # run_burst_hours = 4           # burst window length
@@ -128,6 +127,9 @@ worker_command = [
   "-p",
   "/review-ledger-prs Process the ledger targets exactly once, then exit.",
 ]
+# Per-kind runner overrides (review, authored, task, triage, security, retro); unlisted kinds use worker_command.
+# [worker_commands]
+# retro = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
 
 # Team scopes polled by app/src/review-poller.ts. Use exactly one of repo or authors (+ repos); optional title narrows by PR title.
 [[scopes]]

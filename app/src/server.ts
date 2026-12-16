@@ -19,6 +19,7 @@ import { readThread } from "./threads.ts";
 import { CONCURRENCY, pausedUntil, readQueue, tick } from "./queue.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { runnerFor } from "./lib/runner.ts";
+import { allCommands } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
@@ -229,12 +230,12 @@ async function ssoLoop() {
           ...(probe.revoked.length ? [`ghtkn SSO revoked: ${probe.revoked.join(",")}`] : []),
           ...(probe.unavailable.length ? [`ghtkn unavailable: ${probe.unavailable.join(",")}`] : []),
         ];
-        const command: string[] = cfg.worker_command ?? [];
-        const runner = runnerFor(command), check = runner.preflight(command);
-        if (check) {
+        for (const command of allCommands(cfg)) {
+          const runner = runnerFor(command), check = runner.preflight(command);
+          if (!check) continue;
           const p = Bun.spawn(check.cmd, { cwd: ROOT, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
           const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-          if (!check.ok(o + e, code)) blockers.push(`${runner.name} runner unavailable`);
+          if (!check.ok(o + e, code)) blockers.push(`${runner.name} runner unavailable (${command[0]})`);
         }
         const budget = githubBudget(0, now, cfg);
         if (budget.starts === 0) blockers.push(budget.reason ?? "GitHub rate limit unavailable");

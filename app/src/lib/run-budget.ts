@@ -35,8 +35,6 @@ export interface RunPolicy {
   burstRunsPerUrl: number;
   /** Length of the burst window. 4 h: a runaway loop is stopped within hours, and a day's legitimate work is not locked out until tomorrow. */
   burstWindowMs: number;
-  /** Claude spend (USD, as the CLI reports it) allowed in the trailing 24 hours; 0 disables the brake. */
-  dailyUsd: number;
   /** A CI still pending may hold a review start at most this long after the key appeared. */
   pendingHoldMs: number;
   /** Outside these hours only human events start runs; null means always on. */
@@ -52,7 +50,6 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
     unchangedMs: num(cfg.run_unchanged_minutes, 60) * 60_000,
     burstRunsPerUrl: num(cfg.run_burst_per_url, 3),
     burstWindowMs: num(cfg.run_burst_hours, 4) * 3_600_000,
-    dailyUsd: num(cfg.claude_daily_usd, 0),
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
     activeHours: Number.isInteger(cfg.active_hours_start) && Number.isInteger(cfg.active_hours_end)
       ? { start: cfg.active_hours_start, end: cfg.active_hours_end, tz: cfg.active_hours_tz || "UTC" }
@@ -111,15 +108,12 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
   const byUrl = new Map<string, RunRecord[]>();
   const exitAt = new Map<string, number>();
   const exitClean = new Map<string, boolean>();
-  let spent = 0;
   for (const r of runs) {
     if (r.event === "exit") {
-      spent += r.cost_usd ?? 0; // runners that report no USD cost add nothing
       if (Date.parse(r.at) >= (exitAt.get(r.url) ?? 0)) exitClean.set(r.url, r.exit_code === 0);
       exitAt.set(r.url, Math.max(exitAt.get(r.url) ?? 0, Date.parse(r.at)));
     } else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
   }
-  const overBudget = policy.dailyUsd > 0 && spent >= policy.dailyUsd;
   return (job) => {
     if (job.nudge_session) return null;
     const mine = byUrl.get(job.url) ?? [];
@@ -128,8 +122,6 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     if (job.trigger && (latest ? latest.trigger !== undefined && latest.trigger !== job.trigger : true)) return null;
     // Off hours the host stays up for human events only.
     if (!inActiveHours(policy.activeHours, now)) return "off_hours";
-    // Over the day's Claude budget only a review someone asked me for may start.
-    if (overBudget && !(job.requested && !job.kind)) return "claude_budget";
     // A review waits for CI to settle: the outcome, not each pending step, is what it judges.
     if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
     if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";

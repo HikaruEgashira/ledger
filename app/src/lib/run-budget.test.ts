@@ -3,7 +3,7 @@ import { runGate, runPolicy, runUsage, type RunRecord } from "./run-budget.ts";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
-const policy = runPolicy({ claude_daily_usd: 10 });
+const policy = runPolicy({});
 const job = { url: "u", head: "h1", updated: "t|ci:green", enqueued_at: ago(1) };
 const start = (m: number, head = "h1"): RunRecord => ({ event: "start", at: ago(m), url: "u", head });
 
@@ -38,17 +38,10 @@ describe("runGate", () => {
     expect(gate({ ...job, updated: "t|ci:pending", enqueued_at: ago(121) })).toBeNull();
     expect(gate({ ...job, kind: "authored", updated: "t|ci:pending" })).toBeNull();
   });
-  it("over the Claude budget only requested reviews start", () => {
-    const gate = runGate([{ event: "exit", at: ago(5), url: "x", cost_usd: 11 }], policy, NOW);
-    expect(gate(job)).toBe("claude_budget");
-    expect(gate({ ...job, requested: true })).toBeNull();
-    expect(gate({ ...job, requested: true, kind: "task" })).toBe("claude_budget");
-    expect(runGate([{ event: "exit", at: ago(5), url: "x", cost_usd: 11 }], runPolicy({}), NOW)(job)).toBeNull();
-  });
-  it("a new human event since the last start jumps the cap, debounce, CI hold and budget", () => {
+  it("a new human event since the last start jumps the cap, debounce, CI hold and burst cap", () => {
     const runs: RunRecord[] = [...[1, 2, 3, 4, 5, 6].map((i) => ({ ...start(60 * i), trigger: "a" })), { event: "exit", at: ago(1), url: "u", cost_usd: 99 }];
     const gate = runGate(runs, policy, NOW);
-    expect(gate({ ...job, trigger: "a" })).toBe("claude_budget");
+    expect(gate({ ...job, trigger: "a" })).toBe("burst_cap");
     expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBeNull();
     expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("burst_cap");
   });
@@ -82,7 +75,3 @@ it("runUsage counts Codex completed turns for its own session", () => {
   expect(runUsage(out, "s1")).toEqual({ turns: 2 });
 });
 
-it("a runner that reports no USD cost never trips the USD cap", () => {
-  const gate = runGate([{ event: "exit", at: ago(1), url: "other", turns: 40, provider: "codex" }], runPolicy({ claude_daily_usd: 10 }), NOW);
-  expect(gate({ ...job, url: "new-pr" })).toBeNull();
-});
