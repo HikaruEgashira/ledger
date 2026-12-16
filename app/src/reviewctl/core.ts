@@ -195,7 +195,8 @@ export function newRow(url: string, priority: number, now?: Micros): Obj {
     repository,
     pr_number: number,
     url: rstripSlash(url),
-    status: "queued",
+    // Mechanical intake never starts a review: an agent judges relevance first (reviewctl judge).
+    status: "candidate",
     priority,
     added_at: timestamp(now),
     last_synced_at: null,

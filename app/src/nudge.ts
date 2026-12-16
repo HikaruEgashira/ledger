@@ -1,4 +1,5 @@
 // Periodically tell authors what they need to do on PRs whose ball is with them (conflicts, red CI, change requests, open threads).
+import { isRelevant } from "../../packages/core/src/review-target.ts";
 import { join, resolve } from "node:path";
 import * as store from "./lib/store.ts";
 import { localConfig, org } from "./lib/org.ts";
@@ -24,7 +25,7 @@ export function nudgeConfig(cfg = localConfig()): { authors: Set<string>; interv
 export function candidates(rows: Row[], state: NudgeState, authors: Set<string>, now: number, intervalMs: number): Row[] {
   return rows.filter((r) => {
     const live = r.live ?? {};
-    if (!WATCHED.has(r.status) || live.state !== "OPEN" || live.isDraft || !authors.has(live.author?.login)) return false;
+    if (!isRelevant(r) || !WATCHED.has(r.status) || live.state !== "OPEN" || live.isDraft || !authors.has(live.author?.login)) return false;
     const idle = now - Date.parse(live.updatedAt ?? "") >= intervalMs;
     const last = state[r.url];
     return idle && (!last || now - Date.parse(last.at) >= intervalMs);

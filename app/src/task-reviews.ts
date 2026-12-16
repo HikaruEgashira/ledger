@@ -51,10 +51,16 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
         const l = live.get(url);
         if (!l) continue;
         row = newRow(url, 50);
+        // The task worker already judged, from the conversation, that this PR was asked of me (tasks.ts review).
+        row.status = "queued";
+        row.relevance = { verdict: "relevant", reason: `handed over by the worker of task ${task}`, by: "agent", at };
         row.intake = { mode: "task-request", reason: `requested in task ${task}`, source: TASK_SOURCE, scope: task, observed_at: at, base_sha: l.baseRefOid, head_sha: l.headRefOid, pr_updated_at: l.updatedAt };
         applyLive(row, l);
         rows.push(row);
         added.push(url);
+      } else if (row.relevance?.verdict !== "relevant") {
+        row.relevance = { verdict: "relevant", reason: `handed over by the worker of task ${task}`, by: "agent", at };
+        if (row.status === "candidate" || row.status === "dismissed") row.status = "queued";
       }
       // A re-request after a verdict: the head may be unchanged (threads resolved, replies), so review it again.
       row.status = reopenOnRequest(row.status);

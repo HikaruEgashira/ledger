@@ -48,6 +48,11 @@ export const PROGRAM: Program<c.Args> = {
       },
       run: c.commandWithdraw,
     },
+    judge: {
+      positionals: [{ name: "url" }],
+      options: { verdict: { kind: "string", required: true, choices: ["relevant", "dismissed"] }, reason: { kind: "string", required: true } },
+      run: c.commandJudge,
+    },
     dispatch: {
       positionals: [{ name: "url" }],
       options: { reviewer: { kind: "string", required: true }, execute: { kind: "flag" } },

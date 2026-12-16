@@ -123,15 +123,15 @@ def scopeTable : String := String.join <| (List.range 128).map fun m =>
   b (Review.scopeExcluded (Review.ScopeFacts.mk (m % 2 == 1) ((m / 2) % 2 == 1) ((m / 4) % 2 == 1)
     ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) ((m / 32) % 2 == 1) ((m / 64) % 2 == 1)))
 
-def TSTATUS : List Review.Status := [.queued, .approvalPending, .other]
+def TSTATUS : List Review.Status := [.candidate, .queued, .approvalPending, .other]
 def TVERIF : List Review.Verification := [.none, .pending, .rejected, .unknown, .landed]
 def kchar : Option Review.Kind → String
-  | none => "-" | some .review => "r" | some .verify => "v"
-/-- Row k: status = k % 3, verification = (k / 3) % 5, then bits excluded, draft, admitted, approvedSame, evidence. -/
-def targetTable : String := String.join <| (List.range (3 * 5 * 32)).map fun k =>
-  let m := k / 15
-  kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 3]! (m % 2 == 1) ((m / 2) % 2 == 1)
-    ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 3) % 5]!))
+  | none => "-" | some .triage => "t" | some .review => "r" | some .verify => "v"
+/-- Row k: status = k % 4, verification = (k / 4) % 5, then bits excluded, draft, admitted, approvedSame, evidence, relevant. -/
+def targetTable : String := String.join <| (List.range (4 * 5 * 64)).map fun k =>
+  let m := k / 20
+  kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 4]! (m % 2 == 1) ((m / 2) % 2 == 1)
+    ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 4) % 5]! ((m / 32) % 2 == 1)))
 
 /-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
 def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]

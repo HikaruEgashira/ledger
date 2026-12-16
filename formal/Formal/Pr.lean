@@ -6,10 +6,10 @@ The status vocabularies are compared with the code by the conformance check.
 namespace Formal.Pr
 
 def ACTIVE_STATUSES : List String :=
-  ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
+  ["candidate", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
    "approved", "human_required", "merged_waiting_release", "release_in_progress", "post_release_monitoring",
    "recovering", "recovered_monitoring", "error"]
-def TERMINAL_STATUSES : List String := ["completed", "closed", "delivery_abandoned"]
+def TERMINAL_STATUSES : List String := ["completed", "closed", "delivery_abandoned", "dismissed"]
 def ALL_STATUSES : List String := ACTIVE_STATUSES ++ TERMINAL_STATUSES
 def PRE_MERGE : List String :=
   ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
@@ -64,5 +64,18 @@ theorem release_completes (st : String) (c : Bool) (w : Nat) (sg : Bool) (h : st
 theorem release_not_early (st : String) (w : Nat) (sg : Bool) (hw : w ≤ RELEASE_TIMEOUT_HOURS) :
     releaseAction st false w sg = none := by
   unfold releaseAction; split <;> simp [hw]
+
+/-- app/src/reviewctl `judge`: the agent's relevance judgment is the only edge out of `candidate`. -/
+def judge (status : String) (relevant : Bool) : String :=
+  if status = "candidate" then (if relevant then "queued" else "dismissed") else status
+
+/-- J1: a candidate leaves only by judgment: relevant enters review, not relevant ends without any outward act. -/
+theorem judge_candidate (r : Bool) : judge "candidate" r = (if r then "queued" else "dismissed") := by simp [judge]
+
+/-- J2: a head change or draft never skips the judgment: an unjudged candidate stays a candidate. -/
+theorem candidate_survives_invalidation : onInvalidation "candidate" = "candidate" := by decide
+
+/-- J3: dismissed is terminal. -/
+theorem dismissed_terminal : "dismissed" ∈ TERMINAL_STATUSES ∧ "dismissed" ∉ ACTIVE_STATUSES := by decide
 
 end Formal.Pr

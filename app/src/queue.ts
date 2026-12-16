@@ -43,7 +43,7 @@ export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: num
   j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && j.exit_code !== 0 && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;
-  kind?: "authored" | "task" | "triage" | "security";
+  kind?: "authored" | "task" | "triage" | "security" | "judge";
   scope: string;
   head: string;
   updated: string;
@@ -93,7 +93,7 @@ export interface Target {
   origin?: import("./security-escalations.ts").OriginCheck;
   url: string;
   /** "authored": the user's own PR, answered by the respond prompt instead of a review. */
-  kind?: "authored" | "task" | "triage" | "security";
+  kind?: "authored" | "task" | "triage" | "security" | "judge";
   scope: string;
   head: string;
   updated: string;
@@ -164,6 +164,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const evidence = r.evidence_sha256 ?? null;
     const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
     if (kind === "verify") { out.push(base); continue; }
+    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "" }); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
@@ -201,7 +202,8 @@ export function plan(
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
-    if (!next[t.url]) next[t.url] = freshJob(t, iso);
+    // A judged row turns from a judge job into a review job (or back): the old job's outcome says nothing about the new kind.
+    if (!next[t.url] || (next[t.url].kind !== t.kind && next[t.url].state !== "running")) next[t.url] = freshJob(t, iso);
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
@@ -256,6 +258,7 @@ function writeQueue(root: string, q: Queue) {
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
+const JUDGE_SKILL = "skills/review-ledger-prs/references/judge.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt. */
@@ -266,6 +269,7 @@ export function argv(root: string, job: Job): string[] {
   const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
   const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
+  if (job.kind === "judge") return oneShot(command, `Read ${JUDGE_SKILL} and follow it for exactly this pull request: ${job.url}`, tierFor("judge"));
   if (job.kind === "security") {
     const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
     if (!a) throw new Error("runner cannot enforce the security deny list");

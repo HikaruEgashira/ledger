@@ -37,12 +37,16 @@ flowchart LR
   worker --> done["完了"]
 ```
 
-レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。
+レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認・nudge に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
 
 ```mermaid
 stateDiagram-v2
   direction LR
-  [*] --> queued
+  [*] --> candidate: poller・GitHub のレビュー依頼から機械的に取り込む
+  [*] --> queued: task の worker が会話から担当と判断して渡す（tasks.ts review）
+  candidate --> queued: agent が文脈から自分の担当と判断（reviewctl judge）
+  candidate --> dismissed: agent が担当外と判断
+  dismissed --> [*]
   queued --> ready_to_approve: レビューで承認可
   queued --> waiting_ci: CI 待ちだけが残る
   queued --> changes_requested: 変更要求

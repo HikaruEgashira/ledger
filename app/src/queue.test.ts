@@ -39,7 +39,7 @@ describe("cold-start queue ticks", () => {
       'worker_command = ["/bin/sh", "-c", "echo local-worker; exit 1", "review"]',
     ].join("\n"));
     const url = T(1).url;
-    const rows = [{ url, status: "queued", intake: { scope: "s", head_sha: "h" } }];
+    const rows = [{ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }];
     expect(tick(root, rows, 0).map((j) => j.url)).toEqual([url]);
     const deadline = Date.now() + 3000;
     while (readQueue(root)[url]?.exit_code == null && Date.now() < deadline) await Bun.sleep(10);
@@ -113,7 +113,7 @@ describe("requested reviews", () => {
     expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
   });
   it("treats dependency bot PRs as editable and reopens their silent holds", () => {
-    const row = { url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, live: { author: { login: "app/dependabot" } } };
+    const row = { url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, live: { author: { login: "app/dependabot" } } };
     const t = targets([row], none)[0];
     expect(t.editable).toBe(true);
     const done: Queue = { [t.url]: { ...t, state: "done", attempts: 1, enqueued_at: "", exit_code: 0 } };
@@ -123,7 +123,7 @@ describe("requested reviews", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });
   it("marks requested only for queued rows with an active request", () => {
-    const row = (active: boolean) => ({ url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, review_request: { active } });
+    const row = (active: boolean) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, review_request: { active } });
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false)], none)[0].requested).toBeUndefined();
     // A scope that excludes the repo still keeps a PR GitHub asked me to review.
@@ -133,7 +133,7 @@ describe("requested reviews", () => {
   });
   it("keeps a PR another tool asked me to review even when a peer already reviewed it", () => {
     const live = { author: { login: "dev" }, latestReviews: [{ author: { login: "peer" }, state: "COMMENTED" }] };
-    const row = (extra: object) => ({ url: T(1).url, status: "queued", intake: { head_sha: "h" }, live, ...extra });
+    const row = (extra: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { head_sha: "h" }, live, ...extra });
     expect(targets([row({})], none, new Set())).toEqual([]);
     const asked = targets([row({ review_requests: [{ source: "jira", from: "OPS-1", strength: "required" }] })], none, new Set());
     expect(asked.map((t) => [t.scope, t.requested])).toEqual([["direct", true]]);
@@ -185,17 +185,17 @@ describe("takenByOther", () => {
     expect(takenByOther(r("dev", [rv("peer", "APPROVED")]), me)).toBe(false);
   });
   it("drops unrequested queued rows only", () => {
-    const row = (o: object) => ({ url: T(1).url, status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
+    const row = (o: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
     expect(targets([row({})], none, me).length).toBe(0);
     expect(targets([row({ review_request: { active: true } })], none, me).length).toBe(1);
   });
   it("skips a head I already approved on GitHub, even without ledger evidence", () => {
-    const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
+    const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
     expect(targets([mine("h")], none, me).length).toBe(0);
     expect(targets([mine("old")], none, me).length).toBe(1);
     expect(targets([mine("h", "peer")], none, me).length).toBe(1);
     // gh pr view: latestReviews carries an empty commit.oid; the head is in reviews.
-    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
+    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
     const rev = (state: string, oid: string, login = "me") => ({ author: { login }, state, commit: { oid } });
     expect(targets([gh([rev("APPROVED", "h")])], none, me).length).toBe(0);
     expect(targets([gh([rev("APPROVED", "h"), rev("COMMENTED", "h")])], none, me).length).toBe(0);
@@ -208,15 +208,21 @@ describe("takenByOther", () => {
 
 describe("queue targets", () => {
   const row = (o: object) => ({ url: "https://github.com/example-org/r/pull/1", priority: 50, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h" }, ...o });
+  it("hands unjudged rows to a judge run, never to review", () => {
+    expect(targets([row({ status: "candidate" })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "candidate", review_request: { active: true } })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "queued" })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "dismissed" })], none)).toEqual([]);
+  });
   it("picks queued rows (unscoped ones as direct) and pending verifications, skipping approved heads", () => {
     expect(targets([row({ status: "queued" })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
     expect(targets([row({ status: "approval_pending_verification", approval: { head_sha: "h", verification: "pending" } })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", intake: {} })], none)[0].scope).toBe("direct");
-    expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
-    expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, intake: {} })], none)[0].scope).toBe("direct");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
     const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(true);
@@ -228,7 +234,7 @@ describe("queue targets", () => {
     const aged = scopeExcluder([{ name: "s", max_age_days: 30 }], Date.parse("2026-12-01T00:00:00Z"));
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-10-01T00:00:00Z")).toBe(true);
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-11-20T00:00:00Z")).toBe(false);
-    expect(targets([row({ status: "queued", evidence_sha256: "e" })], none)[0].evidence).toBe("e");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, evidence_sha256: "e" })], none)[0].evidence).toBe("e");
   });
 });
 
@@ -327,7 +333,7 @@ describe("authored concurrency", () => {
 });
 
 describe("queue CI key", () => {
-  const row = (checks: any) => ({ url: "u", status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", updatedAt: "t", checks } });
+  const row = (checks: any) => ({ url: "u", status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", updatedAt: "t", checks } });
   it("re-enqueues a held job once CI finishes without a PR update", () => {
     const [pending] = targets([row([{ name: "Pytest", state: "pending" }])], none);
     const r = plan({}, [pending], 0, dead);
