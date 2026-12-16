@@ -125,6 +125,10 @@ describe("taskTargets quiet window", () => {
     expect(taskTargets([row({})], t0 + QUIET_MS - 1)).toEqual([]);
     expect(taskTargets([row({})], t0 + QUIET_MS).length).toBe(1);
   });
+  it("does not delay a review ask that names its PR", () => {
+    expect(taskTargets([row({ prs: ["https://github.com/o/r/pull/1"] })], t0 + 1).length).toBe(1);
+    expect(taskTargets([row({ prs: ["https://github.com/o/r/pull/1"], for: "someone" })], t0 + 1)).toEqual([]);
+  });
   it("does not delay my ball", () => {
     expect(taskTargets([row({ ball: "mine" })], t0 + 1).length).toBe(1);
   });
