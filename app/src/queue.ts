@@ -6,7 +6,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rm
 import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
-import { oneShot } from "./lib/worker.ts";
+import { commandFor, oneShot } from "./lib/worker.ts";
 import { events, runnerFor } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
@@ -60,7 +60,7 @@ export interface Job {
   revivals?: number;
   /** Another worker succeeded since this job's latest failure, so that failure is the PR's own and an outage revival does not apply. */
   peer_ok?: boolean;
-  /** Model override this attempt ran on; "default" means worker_command as configured. */
+  /** Model override this attempt ran on; "default" means the kind's configured command. */
   model?: string;
   /** Runner adapter name (runner.ts). */
   provider?: string;
@@ -259,7 +259,7 @@ const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
 export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 export function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
-  const command: string[] = config.worker_command;
+  const command = commandFor(config, job.kind ?? "review");
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
   if (job.kind === "security") {
     const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
@@ -490,7 +490,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     ...authored.map((t) => ({ ...t, kind: "authored" as const })),
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
     // An investigation only runs on a runner that enforces its tool deny list.
-    ...(securityArgs(oneShot(localConfig(join(root, "config/config.toml")).worker_command ?? [], "")) ? security : []).map((t) => ({ ...t, kind: "security" as const })),
+    ...(securityArgs(oneShot(commandFor(localConfig(join(root, "config/config.toml")), "security"), "")) ? security : []).map((t) => ({ ...t, kind: "security" as const })),
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
