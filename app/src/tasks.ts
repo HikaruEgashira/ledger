@@ -72,6 +72,8 @@ export interface TaskRow {
   replied?: { url: string; at: string; prs: string[] };
   intake_at: string;
   synced_at: string;
+  /** When a worker last recorded the ball: unthreaded activity up to then is the worker's own edit. */
+  recorded_at?: string;
 }
 
 
@@ -398,6 +400,11 @@ export function counterpartActivity(activity: string, thread: { author: string; 
   const last = thread.findLast((m) => !self.has(m.author))?.at;
   return last && activityMs(last) < activityMs(activity) ? last : activity;
 }
+/** Without a thread to tell authors apart, activity no later than the worker's last record is its own edit, not the counterpart moving. */
+export function ownEditCapped(activity: string, hasThread: boolean, old: Pick<TaskRow, "activity" | "recorded_at"> | undefined): string {
+  if (hasThread || !old?.recorded_at || !newer(activity, old.activity)) return activity;
+  return activityMs(activity) <= Date.parse(old.recorded_at) ? old.activity : activity;
+}
 /** Source activity as epoch ms: ISO (Jira) or epoch-seconds ts (Slack); NaN when unknown. */
 export function activityMs(a: string): number {
   const t = Date.parse(a);
@@ -691,8 +698,8 @@ if (import.meta.main) {
     const db = store.dbFor(path);
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
-      const rows = readTasks(path), have = new Set(rows.map((r) => r.id));
-      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => i), now);
+      const rows = readTasks(path), have = new Set(rows.map((r) => r.id)), prev = new Map(rows.map((r) => [r.id, r]));
+      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.length, prev.get(i.id)) })), now);
       writeTasks(path, m.rows);
       return m;
     });
@@ -743,7 +750,7 @@ if (import.meta.main) {
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
     const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
     if (blocked) throw new Error(blocked);
-    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined }));
+    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);
