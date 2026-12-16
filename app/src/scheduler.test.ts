@@ -26,11 +26,18 @@ describe("due", () => {
     expect(due(poller!, noon - 60_000, noon, cfg)).toBe(true);
     expect(due(poller!, 0, at("2026-12-15T13:00:00Z"), cfg)).toBe(false); // 22:00 JST
   });
-  it("runs the daily job once in its hour", () => {
+  it("runs the retro after every 100 worker runs, any hour", () => {
+    const t = at("2026-12-15T15:00:00Z"); // 00:00 JST
+    expect(due(retro, 0, t, cfg, 99)).toBe(false);
+    expect(due(retro, 0, t, cfg, 100)).toBe(true);
+    expect(jobs({ jobs: { retro: { every_runs: 20 } } }).find((j) => j.name === "retro")!.everyRuns).toBe(20);
+  });
+  it("runs a daily job once in its hour", () => {
+    const daily = jobs({ ...cfg, jobs: { retro: { at_hour: 21 } } }).find((j) => j.name === "retro")!;
     const t = at("2026-12-15T12:05:00Z"); // 21:05 JST
-    expect(due(retro, 0, t, cfg)).toBe(true);
-    expect(due(retro, at("2026-12-15T12:00:30Z"), t, cfg)).toBe(false);
-    expect(due(retro, at("2026-12-14T12:00:30Z"), t, cfg)).toBe(true);
-    expect(due(retro, 0, at("2026-12-15T11:05:00Z"), cfg)).toBe(false);
+    expect(due(daily, 0, t, cfg)).toBe(true);
+    expect(due(daily, at("2026-12-15T12:00:30Z"), t, cfg)).toBe(false);
+    expect(due(daily, at("2026-12-14T12:00:30Z"), t, cfg)).toBe(true);
+    expect(due(daily, 0, at("2026-12-15T11:05:00Z"), cfg)).toBe(false);
   });
 });

@@ -1,22 +1,23 @@
 #!/bin/zsh
-# End-of-day closed loop: auto-decide batch, aggregate stats -> worker_commands.retro or worker_command (opus, low effort where tiered) implements one improvement -> restore on failed verification.
+# Closed loop every RETRO_EVERY_RUNS worker runs (app/src/scheduler.ts): auto-decide batch, aggregate stats -> worker_commands.retro or worker_command (opus, low effort where tiered) implements one improvement -> restore on failed verification.
 set -u
 root=${0:A:h:h}
 cd "$root"
 day=$(date +%F)
-log="$root/logs/retro/$day.log"
+id=$(date +%F-%H%M)
+log="$root/logs/retro/$id.log"
 mkdir -p "$root/logs/retro"
 bun app/src/auto-decide.ts >> "$log" 2>&1 || echo "auto-decide failed" >> "$log"
 bun app/src/lib/tiers.ts >> "$log" 2>&1 || echo "tiers failed" >> "$log"
 summary=$(bun app/src/daily-retro.ts) || exit 1
-backup="$root/logs/retro/$day.tar.gz"
+backup="$root/logs/retro/$id.tar.gz"
 tar -czf "$backup" app/src skills config scripts launchd README.md
 
 # GitHub App that may open PRs on this repo (config retro_pr_app), passed to gh as GHTKN_APP.
 pr_app=$(bun -e 'import { localConfig } from "./app/src/lib/org.ts"; console.log(localConfig("config/config.toml").retro_pr_app ?? "")')
 pr_env=${pr_app:+GHTKN_APP=$pr_app }
 
-prompt="ledger の毎日の自動振り返りです。人間の介入なしで、提案から実装まで完了させてください。
+prompt="ledger の自動振り返り（worker 100 回ごと）です。人間の介入なしで、提案から実装まで完了させてください。
 
 入力: 次の統計（ローカル集計。過去分は \`bun app/src/lib/store.ts rows retro_summaries\`）と logs/retro/history.md（過去の改善履歴）。
 $summary
@@ -27,7 +28,7 @@ review-artifacts/ 配下は読まないこと。
 2. それを決定的ロジックで解消する最小の変更を app/src・skills・config・scripts に実装し、テストを追加する
 3. cd app && bun test と bun run typecheck を通す
 4. logs/retro/history.md に「日付 / 要因 / 変更 / 期待効果」を1行追記する
-5. retro/$day-<要旨> ブランチに commit・push し、${pr_env}gh pr create と ${pr_env}gh pr merge --squash --auto まで行う。main には直接 push しない
+5. retro/$id-<要旨> ブランチに commit・push し、${pr_env}gh pr create と ${pr_env}gh pr merge --squash --auto まで行う。main には直接 push しない
 
 制約: 作成者向けレビューコメントに決定的ロジックの詳細を出さない。完全に決定的に承認する場合の本文は「LGTM!」のみ。
 モデル振り分け: \`bun app/src/lib/store.ts rows tier_learned\` と \`rows tier_outcomes\` を見て、default のまま失敗が少ない作業を独立 scope に切り出す（例: authored-<reason>, task の axis）と app/src/lib/tiers.ts の evolve が成績で haiku へ昇格・降格させる。昇降格の判定を手で書き換えないこと。

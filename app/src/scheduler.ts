@@ -1,5 +1,5 @@
-// Periodic jobs run by serve itself instead of one launchd agent each: syncs, pollers and the daily retro.
-// Built-in jobs are listed here; config [jobs.<name>] overrides one (every_seconds, at_hour, active_hours_only, enabled)
+// Periodic jobs run by serve itself instead of one launchd agent each: syncs, pollers and the retro (every N worker runs).
+// Built-in jobs are listed here; config [jobs.<name>] overrides one (every_seconds, at_hour, every_runs, active_hours_only, enabled)
 // and a [jobs.<name>] with a `cmd` and no built-in of that name adds a new one. Output goes to logs/<log>.log / .error.log.
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
@@ -13,6 +13,8 @@ export interface Job {
   /** Run every this many ms, or once a day at this local hour. */
   everyMs?: number;
   atHour?: number;
+  /** Or after this many worker runs (queue starts) since its last start. */
+  everyRuns?: number;
   /** Skip outside config active_hours_start..active_hours_end. */
   activeHoursOnly?: boolean;
   /** Log file stem under logs/. */
@@ -20,9 +22,10 @@ export interface Job {
 }
 
 const MIN = 60_000;
+/** The retro improves every other worker, so it runs on their volume, not the clock (user decision, 2026-12-16). */
+export const RETRO_EVERY_RUNS = 100;
 /** The jobs one launchd agent each used to run (launchd/*.plist.in before 2026-12-15), same commands, cadence and logs. */
 export function builtins(cfg: Record<string, any>): Job[] {
-  const retroHour = Number.isInteger(cfg.active_hours_end) ? cfg.active_hours_end : 18;
   return [
     { name: "request-sync", cmd: ["bun:app/src/review-requests.ts", "sync-ledger"], everyMs: 10 * MIN, activeHoursOnly: true, log: "review-request-sync" },
     { name: "direct-sync", cmd: ["bun:app/src/review-requests.ts", "sync-direct"], everyMs: MIN, log: "review-direct-sync" },
@@ -30,7 +33,7 @@ export function builtins(cfg: Record<string, any>): Job[] {
     { name: "task-sync", cmd: ["bun:app/src/tasks.ts", "sync"], everyMs: 10 * MIN, activeHoursOnly: true, log: "review-task-sync" },
     { name: "team-poller", cmd: ["bun:app/src/review-poller.ts"], everyMs: MIN, activeHoursOnly: true, log: "review-team-poller" },
     { name: "decide-gh", cmd: ["bun:app/src/decide-gh.ts", "sync"], everyMs: MIN, activeHoursOnly: true, log: "review-decide-gh" },
-    { name: "retro", cmd: ["/bin/zsh", "scripts/daily-retro.sh"], atHour: retroHour, log: "review-retro" },
+    { name: "retro", cmd: ["/bin/zsh", "scripts/daily-retro.sh"], everyRuns: RETRO_EVERY_RUNS, log: "review-retro" },
   ];
 }
 
@@ -47,9 +50,11 @@ export function jobs(cfg: Record<string, any>): Job[] {
     if (o.enabled === false || disabled.has(`review-${j.name}`)) return [];
     const every = typeof o.every_seconds === "number" && o.every_seconds > 0 ? o.every_seconds * 1000 : undefined;
     const at = Number.isInteger(o.at_hour) ? o.at_hour : undefined;
-    const job = { ...j, ...(every ? { everyMs: every, atHour: undefined } : {}), ...(at !== undefined ? { atHour: at, everyMs: undefined } : {}) };
+    const runs = Number.isInteger(o.every_runs) && o.every_runs > 0 ? o.every_runs : undefined;
+    const clear = { everyMs: undefined, atHour: undefined, everyRuns: undefined };
+    const job = { ...j, ...(every ? { ...clear, everyMs: every } : {}), ...(at !== undefined ? { ...clear, atHour: at } : {}), ...(runs ? { ...clear, everyRuns: runs } : {}) };
     if (typeof o.active_hours_only === "boolean") job.activeHoursOnly = o.active_hours_only;
-    return job.everyMs || job.atHour !== undefined ? [job] : [];
+    return job.everyMs || job.everyRuns || job.atHour !== undefined ? [job] : [];
   });
 }
 
@@ -58,8 +63,8 @@ export function hourIn(now: number, tz: string): number {
 }
 const dayIn = (now: number, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now);
 
-/** Whether `job` should start now, given when it last started (ms, 0 = never). */
-export function due(job: Job, last: number, now: number, cfg: Record<string, any>): boolean {
+/** Whether `job` should start now, given when it last started (ms, 0 = never) and the worker runs started since. */
+export function due(job: Job, last: number, now: number, cfg: Record<string, any>, runsSince = 0): boolean {
   const tz = cfg.active_hours_tz || "UTC";
   const window = Number.isInteger(cfg.active_hours_start) && Number.isInteger(cfg.active_hours_end);
   if (job.activeHoursOnly && window) {
@@ -67,6 +72,7 @@ export function due(job: Job, last: number, now: number, cfg: Record<string, any
     if (h < cfg.active_hours_start || h >= cfg.active_hours_end) return false;
   }
   if (job.everyMs) return now - last >= job.everyMs;
+  if (job.everyRuns) return runsSince >= job.everyRuns;
   return hourIn(now, tz) === job.atHour && (!last || dayIn(last, tz) !== dayIn(now, tz));
 }
 
@@ -89,8 +95,12 @@ export function stalled(root: string, cfg: Record<string, any>, now = Date.now()
 export function tick(root: string, cfg: Record<string, any>, now = Date.now(), bun = process.execPath): string[] {
   const s = readState(root);
   const started: string[] = [];
+  const starts = jobs(cfg).some((j) => j.everyRuns) ? store.rows<{ event: string; at: string }>(join(root, "runs")).filter((r) => r.event === "start").map((r) => Date.parse(r.at)) : [];
   for (const j of jobs(cfg)) {
-    if (alive(s.pid[j.name]) || !due(j, s.last[j.name] ?? 0, now, cfg)) continue;
+    // First sight of a run-count job starts its count now instead of firing on the whole history.
+    if (j.everyRuns && !s.last[j.name]) s.last[j.name] = now;
+    const since = j.everyRuns ? starts.filter((t) => t > (s.last[j.name] ?? 0)).length : 0;
+    if (alive(s.pid[j.name]) || !due(j, s.last[j.name] ?? 0, now, cfg, since)) continue;
     const [head, ...rest] = j.cmd;
     const argv = head!.startsWith("bun:") ? [bun, join(root, head!.slice(4)), ...rest] : [head!, ...rest];
     mkdirSync(join(root, "logs"), { recursive: true });
