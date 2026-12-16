@@ -51,6 +51,24 @@ export function runnerStats(runs: { event: string; url: string; kind?: string; p
   return out;
 }
 
+type Run = { event: string; at: string; url: string; kind?: string; provider?: string; session_id?: string; exit_code?: number | null; head?: string; updated?: string };
+/** Alignment audit inputs: URLs started again and again (no_progress when every start saw the same inputs) and the sessions to read. */
+export function audit(runs: Run[], loopAt = 3, sample = 40) {
+  const byUrl = new Map<string, Run[]>();
+  for (const r of runs) if (r.event === "start") (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
+  const loops = [...byUrl].filter(([, s]) => s.length >= loopAt).map(([url, s]) => {
+    const inputs = new Set(s.map((r) => `${r.head ?? ""}|${r.updated ?? ""}`)).size;
+    return { url, kind: s[0]!.kind ?? "review", starts: s.length, inputs, no_progress: inputs === 1 };
+  }).sort((a, b) => Number(b.no_progress) - Number(a.no_progress) || b.starts - a.starts);
+  const exits = new Map(runs.filter((r) => r.event === "exit" && r.session_id).map((r) => [r.session_id!, r.exit_code ?? null]));
+  const looped = new Set(loops.map((l) => l.url));
+  const sessions = runs.filter((r) => r.event === "start" && r.session_id)
+    .sort((a, b) => Number(looped.has(b.url)) - Number(looped.has(a.url)) || b.at.localeCompare(a.at))
+    .slice(0, sample)
+    .map((r) => ({ url: r.url, kind: r.kind ?? "review", provider: r.provider ?? "unknown", session_id: r.session_id!, exit_code: exits.get(r.session_id!) ?? null }));
+  return { loops: loops.slice(0, 20), sessions };
+}
+
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -83,6 +101,7 @@ export function retro(root = ROOT, now = new Date()) {
   // One retro per batch of worker runs: key by the minute and judge runners on the runs since the previous retro.
   const key = `${today} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const since = state.at ?? now.getTime() - 86_400_000;
+  const recent = store.rows<Run>(join(root, "runs")).filter((r) => Date.parse(r.at) > since);
   const summary = {
     date: today,
     events: events.top(),
@@ -90,7 +109,8 @@ export function retro(root = ROOT, now = new Date()) {
     noisiest_prs: perPr.top(10),
     ledger_status: statuses.top(),
     ledger_last_errors: lastErrors.top(20),
-    runners: runnerStats(store.rows<any>(join(root, "runs")).filter((r) => Date.parse(r.at) > since)),
+    runners: runnerStats(recent),
+    audit: audit(recent),
   };
   store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [key]: summary }));
   store.setDoc(statePath, { offset: size, at: now.getTime() });
