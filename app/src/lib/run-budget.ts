@@ -94,15 +94,19 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
   const byUrl = new Map<string, RunRecord[]>();
   const exitAt = new Map<string, number>();
   const exitClean = new Map<string, boolean>();
+  // Brakes count runs of the same kind only: a judge that just finished is not a review to debounce.
+  const key = (url: string, kind?: string) => `${kind ?? "review"}|${url}`;
   for (const r of runs) {
+    const k = key(r.url, r.kind);
     if (r.event === "exit") {
-      if (Date.parse(r.at) >= (exitAt.get(r.url) ?? 0)) exitClean.set(r.url, r.exit_code === 0);
-      exitAt.set(r.url, Math.max(exitAt.get(r.url) ?? 0, Date.parse(r.at)));
-    } else (byUrl.get(r.url) ?? byUrl.set(r.url, []).get(r.url)!).push(r);
+      if (Date.parse(r.at) >= (exitAt.get(k) ?? 0)) exitClean.set(k, r.exit_code === 0);
+      exitAt.set(k, Math.max(exitAt.get(k) ?? 0, Date.parse(r.at)));
+    } else (byUrl.get(k) ?? byUrl.set(k, []).get(k)!).push(r);
   }
   return (job) => {
     if (job.nudge_session) return null;
-    const mine = byUrl.get(job.url) ?? [];
+    const k = key(job.url, job.kind);
+    const mine = byUrl.get(k) ?? [];
     const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);
     // A human event since the last start (mention, new request, reply, answer) jumps every brake: someone is waiting.
     if (job.trigger && (latest ? latest.trigger !== undefined && latest.trigger !== job.trigger : true)) return null;
@@ -113,13 +117,13 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";
     const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
-    const exited = exitAt.get(job.url) ?? 0;
+    const exited = exitAt.get(k) ?? 0;
     if (sameHead && exited >= last && now - exited < policy.debounceMs) return "debounce";
     // A clean exit on the same inputs reaches the same hold again: wait for the PR or CI to move.
     // An unrequested review answers no one: comments or peers' reviews only move updatedAt, so head + CI is its input.
     const inputs = (u: string) => (!job.kind && !job.requested ? u.slice(u.indexOf("|")) : u);
     const unchanged = latest?.head === job.head && latest.updated !== undefined && inputs(latest.updated) === inputs(job.updated);
-    if (unchanged && exited >= last && exitClean.get(job.url) && now - exited < policy.unchangedMs) return "unchanged";
+    if (unchanged && exited >= last && exitClean.get(k) && now - exited < policy.unchangedMs) return "unchanged";
     return null;
   };
 }
