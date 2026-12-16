@@ -78,13 +78,13 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 2. Axis = who originated the request, judged from the substance. Who posted, who is mentioned, or which tool relayed it does not decide it; a message posted by a bot or tool on someone's behalf is that person's.
 3. One request is one task: link the places it lives (see "One request, one group") instead of closing them separately.
 4. Acknowledgements count as replies (the connector says what counts, such as reactions). Before treating anything as open, check whether it was already settled elsewhere (linked PR merged, LGTM written in the doc, reply or button pressed in the source).
-5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive draft, see "Proactive draft pull requests".
+5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive PR, see "Proactive pull requests". The same holds when the thread raises a problem a PR would fix, even after I already replied.
 6. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
-- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
+- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Drive an owned ticket
 
@@ -138,15 +138,17 @@ When the request is a code or configuration change (add an allowlist entry, fix 
 4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the labels and reviewers the repository and the user's instructions require.
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
-The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle (which range, which repo, whether at all), dispatch with concrete options instead, except for proactive drafts below.
+The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle, handle it as in "Proactive pull requests" below.
 
-## Proactive draft pull requests
+## Proactive pull requests
 
-When nobody asked for a change but the thread shows one would unblock what the counterpart wants next (an inference profile or model entry for their account, an allowlist entry, a config they would otherwise hunt for), make it yourself instead of closing the task:
+When a thread raises a problem that a code or config change within the user's reach would fix (a complaint such as 「多すぎない？」, a noisy notification, an error, something the counterpart wants next, a 「検討します」 I wrote), open the PR instead of replying with an offer or a plan. Nobody needs to ask, and taking it on is not a precondition: 「PR出しました」 beats 「PR出しましょうか？」 or 「検討します」.
 
-1. Follow "Changes as pull requests" steps 1-3, finding the repository and path from the thread, linked files and recent similar PRs.
-2. Open it as a draft (`gh pr create --draft`), with no reviewer assigned. Where the thread left a choice open, take the option most consistent with existing code, and list the open choices under `## Scope` for the counterpart to confirm.
-3. Reply in the thread with one line (what the draft enables) and the PR link, `link` the PR, and record `theirs` with a follow-up. The counterpart or the user decides whether to mark it ready.
+1. Follow "Changes as pull requests" steps 1-4, finding the repository and path from the thread, the system's code (see "Read the system's code") and recent similar PRs.
+2. Where the thread left a choice open, take the option most consistent with existing code and list the open choices under `## Scope`. Ready, not draft; reviewer = the person who raised it when they have a GitHub login, else whoever reviewed recent PRs on the same path.
+3. Reply in the thread with a mention of who raised it, one line on what the PR changes, and the link; `link` the PR and record `theirs` with a follow-up.
+
+Dispatch only when the fix is outside the user's role, irreversible, or no repository can be identified after searching; a reply without a PR is the fallback, not the default.
 
 ## Defer to the human
 
