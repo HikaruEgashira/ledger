@@ -34,6 +34,23 @@ function readFrom(path: string, offset: number): string {
   return buf.toString("utf8");
 }
 
+/** Per kind/runner over the given runs: starts per item is the downstream rerun cost the runner's verdicts cause. */
+export function runnerStats(runs: { event: string; url: string; kind?: string; provider?: string; exit_code?: number | null }[]) {
+  const out: Record<string, { starts: number; items: number; starts_per_item: number; ok: number; exits: number }> = {};
+  const items = new Map<string, Set<string>>();
+  for (const r of runs) {
+    const k = `${r.kind ?? "review"}/${r.provider ?? "unknown"}`;
+    const s = (out[k] ??= { starts: 0, items: 0, starts_per_item: 0, ok: 0, exits: 0 });
+    if (r.event === "start") (s.starts++, (items.get(k) ?? items.set(k, new Set()).get(k)!).add(r.url));
+    else (s.exits++, (s.ok += r.exit_code === 0 ? 1 : 0));
+  }
+  for (const [k, s] of Object.entries(out)) {
+    s.items = items.get(k)?.size ?? 0;
+    s.starts_per_item = s.items ? Math.round((s.starts / s.items) * 10) / 10 : 0;
+  }
+  return out;
+}
+
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -70,6 +87,7 @@ export function retro(root = ROOT, now = new Date()) {
     noisiest_prs: perPr.top(10),
     ledger_status: statuses.top(),
     ledger_last_errors: lastErrors.top(20),
+    runners: runnerStats(store.rows<any>(join(root, "runs")).filter((r) => now.getTime() - Date.parse(r.at) < 86_400_000)),
   };
   store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [today]: summary }));
   store.setDoc(statePath, { offset: size });
