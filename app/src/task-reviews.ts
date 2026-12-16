@@ -26,8 +26,6 @@ const REREVIEW = new Set(["changes_requested", "human_required"]);
 export const reopenOnRequest = (status: string): string => (REREVIEW.has(status) ? "queued" : status);
 
 /** Put the PRs a task asks me to review into the review ledger as requested reviews. */
-/** A person waiting in a conversation outranks poller-found PRs (default 50; lower runs first). */
-export const TASK_REVIEW_PRIORITY = 10;
 export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER, view: (url: string) => Obj = ghView): { added: string[]; asked: string[]; failed: string[] } {
   const listed = withLedgerLock(ledger, () => new Set(readLedger(ledger).map((r) => r.url as string)));
   const live = new Map<string, Obj>();
@@ -52,7 +50,7 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
       if (!row) {
         const l = live.get(url);
         if (!l) continue;
-        row = newRow(url, TASK_REVIEW_PRIORITY);
+        row = newRow(url, 50);
         row.intake = { mode: "task-request", reason: `requested in task ${task}`, source: TASK_SOURCE, scope: task, observed_at: at, base_sha: l.baseRefOid, head_sha: l.headRefOid, pr_updated_at: l.updatedAt };
         applyLive(row, l);
         rows.push(row);
@@ -60,7 +58,6 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
       }
       // A re-request after a verdict: the head may be unchanged (threads resolved, replies), so review it again.
       row.status = reopenOnRequest(row.status);
-      row.priority = Math.min(Number(row.priority), TASK_REVIEW_PRIORITY);
       row.ask = { task, at };
       asked.push(url);
     }
