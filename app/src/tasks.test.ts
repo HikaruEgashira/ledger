@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -398,5 +398,19 @@ describe("slackInvolved", () => { const test = it;
   });
   test("an uninvolved row leaves the inbox", () => {
     expect(ignoreReason({ id: "slack:C1:1.1", source: "slack", axis: "review", url: "u", title: "t", counterpart: "bot", ball: "theirs", activity: "1", intake_at: "", synced_at: "", involved: false } as any, new Set(), () => false, 0)).toBe("not_involved");
+  });
+});
+
+describe("ownEditCapped", () => {
+  const old = { activity: "2026-12-16T03:03:00Z", recorded_at: "2026-12-16T03:21:00Z" };
+  it("keeps an unthreaded edit made before the worker's record from waking the task", () => {
+    expect(ownEditCapped("2026-12-16T12:20+0900", false, old)).toBe(old.activity);
+  });
+  it("wakes on unthreaded activity after the record", () => {
+    expect(ownEditCapped("2026-12-16T03:30:00Z", false, old)).toBe("2026-12-16T03:30:00Z");
+  });
+  it("leaves threaded activity to counterpartActivity and rows never recorded", () => {
+    expect(ownEditCapped("2026-12-16T03:20:00Z", true, old)).toBe("2026-12-16T03:20:00Z");
+    expect(ownEditCapped("2026-12-16T03:20:00Z", false, { activity: old.activity })).toBe("2026-12-16T03:20:00Z");
   });
 });
