@@ -173,9 +173,9 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const evidence = r.evidence_sha256 ?? null;
     const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
     if (kind === "verify") { out.push(base); continue; }
-    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "" }); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
+    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
     const trigger = asks.length ? JSON.stringify(asks) : undefined;
@@ -217,7 +217,8 @@ export function plan(
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
-    .sort((a, b) => a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
+    // Someone waits on a requested job, so it starts before any backlog (e.g. a mass re-judge).
+    .sort((a, b) => Number(!!b.requested) - Number(!!a.requested) || a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
   // Own-PR responders and work-tool task workers each get their own cap.
   const busy: Record<string, number> = {};
   for (const j of Object.values(next)) if (j.state === "running" && j.kind) busy[j.kind] = (busy[j.kind] ?? 0) + 1;

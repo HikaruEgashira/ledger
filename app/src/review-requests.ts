@@ -415,6 +415,9 @@ function syncDirectRequests(
       else if (reopenOnRequest(row.status) !== row.status) event = "REQUEST_READDED";
       // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
       else continue;
+      // observed_at is the queue's human-event trigger: activity on the same head must not re-run a review.
+      if (event === "REQUEST_UPDATED" && sameValue(previous.head_sha, meta.head_sha) && sameValue(previous.reviewer, meta.reviewer))
+        meta.observed_at = previous.observed_at;
       row.review_request = meta;
       row.status = reopenOnRequest(row.status);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
