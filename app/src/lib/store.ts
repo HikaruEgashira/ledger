@@ -126,3 +126,20 @@ export function readJson<T>(path: string, fallback: T): T {
   }
 }
 export const writeJson = (path: string, v: unknown, indent?: number): void => writeText(path, JSON.stringify(v, null, indent));
+
+// Paths are keys, not files on disk: this is the way to read them.
+if (import.meta.main) {
+  const [cmd, key] = process.argv.slice(2);
+  const db = storeDb();
+  if (cmd === "keys")
+    for (const r of db.query<{ name: string; n: number }, []>("SELECT f.name, COUNT(r.key) n FROM files f LEFT JOIN records r ON r.file = f.name GROUP BY f.name ORDER BY f.name").all())
+      console.log(`${r.name}\t${r.n}`);
+  else if (cmd === "cat" && key) {
+    const t = readText(join(ROOT, key));
+    if (t === null) throw new Error(`no key ${key} in ${DB_FILE}; list keys with: bun app/src/lib/store.ts keys`);
+    process.stdout.write(t);
+  } else {
+    console.error("usage: bun app/src/lib/store.ts keys | cat <key>   (keys look like file paths but live in SQLite)");
+    process.exit(2);
+  }
+}

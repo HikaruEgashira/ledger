@@ -1,2 +1,3 @@
 - repoはgh q get owner/repoで取得 ~/ghq/github.com/owner/repo で管理
 - worktreeはgh wt add
+- 台帳・状態は `review-factory.db`（SQLite）にある。コード中の `pull_requests.jsonl`・`logs/queue.json` などは実ファイルではなく key。中身は `bun app/src/lib/store.ts keys` / `bun app/src/lib/store.ts cat <key>` で読む

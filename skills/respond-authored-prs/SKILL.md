@@ -6,7 +6,7 @@ description: Respond to one pull request authored by the authenticated user whos
 # Respond to an authored PR
 
 You act for the PR author on exactly one PR URL given in the prompt. Do not touch
-any other PR outside its stack (see Stacks), and do not use the review ledger (`pull_requests.jsonl`).
+any other PR outside its stack (see Stacks), and do not use the review ledger (the `pull_requests.jsonl` key in SQLite).
 
 ## Progress todos
 
