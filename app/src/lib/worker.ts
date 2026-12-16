@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Build one configured runner call from config worker_command.
+// Build one configured runner call from config worker_commands.<kind>, falling back to worker_command.
 import { join, resolve } from "node:path";
 import { localConfig } from "./org.ts";
 import { runnerFor } from "./runner.ts";
@@ -12,7 +12,15 @@ export const oneShot = (command: string[], prompt: string, opts: { model?: strin
 // Batch runs use a strong model at low effort where the runner accepts tier overrides.
 export const BATCH = { model: "opus", effort: "low" };
 // The runner authenticates itself (docs/agent-runner.md); ledger holds no credential.
-export const workerCommand = (): string[] => localConfig(join(ROOT, "config/config.toml")).worker_command;
+/** Runner argv for one kind of work: [worker_commands] overrides per kind, worker_command covers the rest. */
+export const commandFor = (cfg: Record<string, any>, kind: string): string[] => cfg.worker_commands?.[kind] ?? cfg.worker_command ?? [];
+/** Every distinct runner argv the config can start, for preflight. */
+export const allCommands = (cfg: Record<string, any>): string[][] => {
+  const seen = new Map<string, string[]>();
+  for (const c of [cfg.worker_command, ...Object.values(cfg.worker_commands ?? {})] as string[][]) if (c?.length) seen.set(JSON.stringify(c), c);
+  return [...seen.values()];
+};
+export const workerCommand = (kind = "retro"): string[] => commandFor(localConfig(join(ROOT, "config/config.toml")), kind);
 
 if (import.meta.main) {
   const prompt = await Bun.stdin.text();

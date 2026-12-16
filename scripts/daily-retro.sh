@@ -1,5 +1,5 @@
 #!/bin/zsh
-# End-of-day closed loop: auto-decide batch, aggregate stats -> worker_command (opus, low effort) implements one improvement -> restore on failed verification.
+# End-of-day closed loop: auto-decide batch, aggregate stats -> worker_commands.retro or worker_command (opus, low effort where tiered) implements one improvement -> restore on failed verification.
 set -u
 root=${0:A:h:h}
 cd "$root"
