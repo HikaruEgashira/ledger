@@ -16,8 +16,8 @@
 
 ## 指標
 
-予算超過は `logs/gh-budget.jsonl` に 1 行ずつ記録する。
+予算超過は SQLite の `gh_budget` テーブルに 1 行ずつ記録する。
 
 ```sh
-jq -r '[.at[:13], .agent] | @tsv' logs/gh-budget.jsonl | sort | uniq -c
+sqlite3 review-factory.db "select substr(at, 1, 13), data ->> '$.agent', count(*) from gh_budget group by 1, 2"
 ```

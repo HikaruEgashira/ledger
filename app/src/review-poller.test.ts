@@ -125,21 +125,21 @@ describe("poll", () => {
 
   it("first run is a full sweep that enqueues in-scope PRs missing from the ledger", () => {
     const root = workspace();
-    writeFileSync(join(root, "pull_requests.jsonl"), JSON.stringify({ url: url(1) }) + "\n");
+    store.setRows(join(root, "pull_requests"), [{ url: url(1) }]);
     const { gh, calls } = fakeGh([{ a: [[url(1), "h1"], [url(2), "h2"]] }]);
     const out = poll({ ...base(root), gh, enqueue: () => true, now: new Date("2026-11-03T00:00:00Z") });
     expect(out).toBe(`{"full":true,"open":2,"queued":["${url(2)}"]}`);
     expect(calls[0].some((a) => a.includes("updated:"))).toBe(false);
-    expect(store.readText(join(root, "logs/review-poller/last_full_sweep.txt"))).toBe("2026-11-03T00:00:00.000+00:00");
+    expect(store.doc(join(root, "poller_last_full_sweep"), "")).toBe("2026-11-03T00:00:00.000+00:00");
   });
 
   it("full sweep re-enqueues stale PRs known to state but absent from the ledger", () => {
     const root = workspace();
     const dir = join(root, "logs/review-poller");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "heads.json"), JSON.stringify({ [url(1)]: "h1" }));
-    writeFileSync(join(dir, "last_poll.txt"), "2026-11-03T00:10:00+00:00");
-    writeFileSync(join(dir, "last_full_sweep.txt"), "2026-11-02T00:00:00+00:00");
+    store.setMap(join(root, "poller_heads"), { [url(1)]: "h1" });
+    store.setDoc(join(root, "poller_last_poll"), "2026-11-03T00:10:00+00:00");
+    store.setDoc(join(root, "poller_last_full_sweep"), "2026-11-02T00:00:00+00:00");
     const { gh } = fakeGh([{ a: [[url(1), "h1"]] }]);
     const out = poll({ ...base(root), gh, enqueue: () => true, now: new Date("2026-11-03T00:20:00Z") });
     expect(out).toBe(`{"full":true,"open":1,"queued":["${url(1)}"]}`);
@@ -149,16 +149,16 @@ describe("poll", () => {
     const root = workspace();
     const dir = join(root, "logs/review-poller");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "heads.json"), JSON.stringify({ [url(1)]: "h1", [url(9)]: "h9" }));
-    writeFileSync(join(dir, "last_poll.txt"), "2026-11-03T00:10:00.123456+00:00");
-    writeFileSync(join(dir, "last_full_sweep.txt"), "2026-11-03T00:00:00+00:00");
+    store.setMap(join(root, "poller_heads"), { [url(1)]: "h1", [url(9)]: "h9" });
+    store.setDoc(join(root, "poller_last_poll"), "2026-11-03T00:10:00.123456+00:00");
+    store.setDoc(join(root, "poller_last_full_sweep"), "2026-11-03T00:00:00+00:00");
     const { gh, calls } = fakeGh([{ a: [[url(1), "h1"], [url(2), "h2"]] }, { a: [[url(3), "h3"]] }]);
     const out = poll({ ...base(root), gh, enqueue: (u) => u !== url(3), now: new Date("2026-11-03T00:20:00Z") });
     expect(out).toBe(`{"full":false,"open":3,"queued":["${url(2)}"]}`);
     expect(calls[0]).toContain(`q=repo:${ORG}/repo -author:me is:pr is:open archived:false updated:>=2026-11-03T00:05:00Z`);
     expect(calls[1].slice(-2)).toEqual(["-f", "cursor=c1"]);
-    expect(JSON.parse(store.readText(join(dir, "heads.json"))!)).toEqual({ [url(1)]: "h1", [url(9)]: "h9", [url(2)]: "h2" });
-    expect(store.readText(join(dir, "last_poll.txt"))).toBe("2026-11-03T00:10:00.123456+00:00");
+    expect(store.map(join(root, "poller_heads"))).toEqual({ [url(1)]: "h1", [url(9)]: "h9", [url(2)]: "h2" });
+    expect(store.doc(join(root, "poller_last_poll"), "")).toBe("2026-11-03T00:10:00.123456+00:00");
   });
 
   it("dry-run reports changes without writing state", () => {
@@ -167,7 +167,7 @@ describe("poll", () => {
     const out = poll({ ...base(root), gh, dryRun: true });
     expect(JSON.parse(out)).toEqual({ open: 1, changed: { [url(1)]: "team" } });
     expect(calls[0].some((a) => a.includes("updated:"))).toBe(false);
-    expect(existsSync(join(root, "logs/review-poller/heads.json"))).toBe(false);
+    expect(existsSync(join(root, "poller_heads"))).toBe(false);
   });
 
   it("stops when GraphQL rate limit is low", () => {

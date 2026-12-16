@@ -1,4 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ describe("cold-start queue ticks", () => {
     writeFileSync(gh, '#!/bin/sh\necho called > "$0.called"\n', { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), `gh_path = ${JSON.stringify(gh)}`);
     mkdirSync(join(root, "logs"));
-    writeFileSync(queuePath(root), JSON.stringify(plan({}, [T(1)], 0, dead).queue));
+    store.setMap(queuePath(root), plan({}, [T(1)], 0, dead).queue);
     for (let i = 0; i < 6; i++) expect(tick(root, [], i * 15_000)).toEqual([]);
     expect(readQueue(root)).toEqual({});
     expect(existsSync(gh + ".called")).toBe(false);
@@ -30,7 +31,7 @@ describe("cold-start queue ticks", () => {
     const root = mkdtempSync(join(tmpdir(), "queue-dispatch-"));
     mkdirSync(join(root, "config"));
     mkdirSync(join(root, "logs/review-poller"), { recursive: true });
-    writeFileSync(join(root, "logs/review-poller/worker-readiness.json"), JSON.stringify({ ready: true, checked_at: "", blockers: [] }));
+    store.setDoc(join(root, "worker_readiness"), { ready: true, checked_at: "", blockers: [] });
     const gh = join(root, "gh");
     writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), [
@@ -429,7 +430,7 @@ describe("usage limit", () => {
     const job = r.queue[T(1).url];
     job.pid = 9;
     mkdirSync(join(root, "logs"), { recursive: true });
-    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    store.setMap(queuePath(root), r.queue);
     const before = Date.now();
     recordExit(root, T(1).url, 9, 78);
     const until = pausedUntil(root);
@@ -443,7 +444,7 @@ describe("usage limit", () => {
     r.queue[T(1).url].pid = 9;
     mkdirSync(join(root, "logs/review-poller"), { recursive: true });
     writeFileSync(join(root, "logs/review-poller/worker.log"), "gh: Resource protected by organization SAML enforcement. Your token's access was revoked.\n");
-    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    store.setMap(queuePath(root), r.queue);
     const before = Date.now();
     recordExit(root, T(1).url, 9, 0);
     expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);

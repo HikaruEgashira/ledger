@@ -6,7 +6,7 @@ import { runGh } from "./reviewctl/core.ts";
 import { exec } from "./lib/util.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const NUDGE_STATE = join(ROOT, "nudges.json");
+export const NUDGE_STATE = join(ROOT, "nudges");
 const HOUR = 3_600_000;
 // Pre-merge states where the agent only waits; approved/human_required/post-merge rows are not the author's turn.
 const WATCHED = new Set(["queued", "waiting_ci", "changes_requested"]);
@@ -66,7 +66,7 @@ function fetchThreads(url: string): Row[] {
 export function nudgeTick(rows: Row[], now = Date.now()): string[] {
   const { authors, intervalMs } = nudgeConfig();
   if (!authors.size) return [];
-  const state = store.readJson<NudgeState>(NUDGE_STATE, {});
+  const state = store.map(NUDGE_STATE) as NudgeState;
   const sent: string[] = [];
   for (const row of candidates(rows, state, authors, now, intervalMs)) {
     try {
@@ -85,6 +85,6 @@ export function nudgeTick(rows: Row[], now = Date.now()): string[] {
       console.error(`error: nudge ${row.url}: ${(e as Error).message}`);
     }
   }
-  store.writeJson(NUDGE_STATE, state, 2);
+  store.setMap(NUDGE_STATE, state);
   return sent;
 }

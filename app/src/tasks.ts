@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (tasks.jsonl) on the same queue as PRs: review = they asked me, respond = I asked them.
+// Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (the tasks table) on the same queue as PRs: review = they asked me, respond = I asked them.
 import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
@@ -15,7 +15,7 @@ import { withLedgerLock } from "./lib/util.ts";
 import { threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const TASK_LEDGER = join(ROOT, "tasks.jsonl");
+export const TASK_LEDGER = join(ROOT, "tasks");
 export const SYNC_SKILL = "skills/sync-tasks/SKILL.md";
 export const RESPOND_SKILL = "skills/respond-tasks/SKILL.md";
 
@@ -76,10 +76,10 @@ export interface TaskRow {
 
 
 export function readTasks(path = TASK_LEDGER): TaskRow[] {
-  return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<TaskRow>(path);
 }
 /** Lifecycle log for Task metrics: created on first write, closed/reopened when ball enters/leaves done. */
-export const eventsPath = (ledger: string) => join(dirname(ledger), "logs", "task-events.jsonl");
+export const eventsPath = (ledger: string) => join(dirname(ledger), "task_events");
 export type TaskLifecycleEvent = { id: string; at: string; kind: "created" | "closed" | "reopened" };
 export function lifecycleEvents(prev: TaskRow[], next: TaskRow[], at: string): TaskLifecycleEvent[] {
   const before = new Map(prev.map((r) => [r.id, r]));
@@ -94,13 +94,13 @@ export function lifecycleEvents(prev: TaskRow[], next: TaskRow[], at: string): T
   return out;
 }
 export function readTaskEvents(path = TASK_LEDGER): TaskLifecycleEvent[] {
-  return (store.readText(eventsPath(path)) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<TaskLifecycleEvent>(eventsPath(path));
 }
 export function writeTasks(path: string, rows: TaskRow[]): void {
   const events = lifecycleEvents(readTasks(path), rows, new Date().toISOString());
-  if (events.length) store.appendText(eventsPath(path), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  store.append(eventsPath(path), ...events);
   rows.sort((a, b) => a.id.localeCompare(b.id));
-  store.writeText(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+  store.setRows(path, rows, (r) => r.id);
 }
 
 export interface Incoming {
@@ -297,7 +297,7 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow): TaskRow {
   });
 }
 
-export const historyPath = (ledger: string) => join(dirname(ledger), "logs", "task-decisions.jsonl");
+export const historyPath = (ledger: string) => join(dirname(ledger), "task_decisions");
 export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human"): TaskRow {
   return update(path, id, (r) => {
     if (r.ball !== "human" || !r.question) throw new Error("question is stale");
@@ -305,7 +305,7 @@ export function decideTask(path: string, id: string, choice: string, custom = fa
     const c = choice.trim();
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
     const answer = { choice: c, at: new Date().toISOString(), by };
-    store.appendText(historyPath(path), JSON.stringify({ id, question: r.question, options: allowed, ...answer }) + "\n");
+    store.append(historyPath(path), { id, question: r.question, options: allowed, ...answer });
     if (r.for && c === LEAVE) return { ...r, ball: "theirs" as Ball, follow_up_at: new Date(Date.parse(answer.at) + FOLLOW_UP_MS).toISOString(), question: undefined, options: undefined, answer: undefined, note: `${r.for} 宛: 相手ボールのまま` };
     return { ...r, answer };
   });
@@ -316,7 +316,7 @@ export const settled = (r: TaskRow | undefined) => !r || (r.ball !== "mine" && r
 
 // Keyword searches rotate: a few per run, each only since its own last search, to stay under search rate limits.
 export const KEYWORDS_PER_RUN = 3;
-const keywordStatePath = (ledger: string) => join(dirname(ledger), "logs", "task-sync-keywords.json");
+const keywordStatePath = (ledger: string) => join(dirname(ledger), "task_sync_keywords");
 // Keyword state is per source; bare keys are slack's from before sources were generic.
 const kwKey = (source: string, q: string) => (source === "slack" ? q : `${source}:${q}`);
 export function keywordPlan(keywords: string[], last: Record<string, string>, now = Date.now(), perRun = KEYWORDS_PER_RUN, source = "slack"): { q: string; after: string }[] {
@@ -328,14 +328,14 @@ export function keywordPlan(keywords: string[], last: Record<string, string>, no
     .map((q) => ({ q, after: new Date(Math.max(at(q), floor)).toISOString() }));
 }
 function markKeywords(ledger: string, source: string, searched: string[], now = new Date().toISOString()): void {
-  const state = store.readJson<Record<string, string>>(keywordStatePath(ledger), {});
+  const state = store.doc<Record<string, string>>(keywordStatePath(ledger), {});
   for (const k of searched) state[kwKey(source, k)] = now;
-  store.writeJson(keywordStatePath(ledger), state);
+  store.setDoc(keywordStatePath(ledger), state);
 }
 
 // Coverage cursors per source: each run scans only from here, so a run never has to cover the whole lookback at once.
 export const LOOKBACK_MS = 14 * 86_400_000;
-const watermarkPath = (ledger: string) => join(dirname(ledger), "logs", "task-sync-watermark.json");
+const watermarkPath = (ledger: string) => join(dirname(ledger), "task_sync_watermark");
 /** Recent pass: the last day is read oldest-first from its own cursor, so a run that stops early never skips the middle. */
 export const RECENT_MS = 86_400_000;
 export type Pass = "backfill" | "recent";
@@ -345,7 +345,7 @@ const cursorKey = (source: string, pass: Pass) =>
 export function readWatermark(ledger: string, now = Date.now(), source = "slack", pass: Pass = "backfill"): string {
   const lookback = pass === "recent" ? RECENT_MS : LOOKBACK_MS;
   try {
-    const at = store.readJson<Record<string, string>>(watermarkPath(ledger), {})[cursorKey(source, pass)] ?? "";
+    const at = store.doc<Record<string, string>>(watermarkPath(ledger), {})[cursorKey(source, pass)] ?? "";
     if (Date.parse(at) > now - lookback) return at;
   } catch {}
   return new Date(now - lookback).toISOString();
@@ -357,7 +357,7 @@ export function advance(ledger: string, until: string, now = Date.now(), source 
   if (Number.isNaN(t) || t > now + 60_000) throw new Error(`invalid ${key}: ${until}`);
   const cur = readWatermark(ledger, now, source, pass);
   if (t <= Date.parse(cur)) return cur;
-  store.writeJson(watermarkPath(ledger), { ...store.readJson<Record<string, string>>(watermarkPath(ledger), {}), [key]: until });
+  store.setDoc(watermarkPath(ledger), { ...store.doc<Record<string, string>>(watermarkPath(ledger), {}), [key]: until });
   return until;
 }
 
@@ -490,7 +490,7 @@ export function watchedThreads(rows: TaskRow[], source: string, limit = WATCH_LI
 /** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
 export type SyncPhase = "main" | "keyword" | "mention";
 export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
-  const state = store.readJson<Record<string, string>>(keywordStatePath(path), {});
+  const state = store.doc<Record<string, string>>(keywordStatePath(path), {});
   const rows = phase === "main" ? readTasks(path) : [];
   const plan = sources.map((s) => ({
     source: s.name,
@@ -671,7 +671,7 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));

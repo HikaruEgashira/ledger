@@ -104,7 +104,7 @@ describe("probe query", () => {
 
 describe("cache file", () => {
   it("round-trips and tolerates a missing or corrupt file", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "mc-")), "logs", "c.json");
+    const path = join(mkdtempSync(join(tmpdir(), "mc-")), "monitor_view_cache");
     expect(readCache(path)).toEqual({});
     writeCache(path, { [A]: { fp: "x", at: T, live: {} } });
     expect(readCache(path)[A].fp).toBe("x");

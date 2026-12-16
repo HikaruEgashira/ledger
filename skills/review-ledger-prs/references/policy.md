@@ -4,7 +4,7 @@
 
 Approve only when all conditions are true immediately before the write:
 
-1. The exact PR URL is present in `pull_requests.jsonl`.
+1. The exact PR URL is present in the `pull_requests` table.
 2. The PR is open, non-draft, and not conflicting.
 3. Live base and head SHAs equal the SHAs in the completed evidence artifact.
 4. The exact diff, affected callers, tests, and security impact were reviewed.

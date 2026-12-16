@@ -1,6 +1,6 @@
 ---
 name: respond-tasks
-description: Act on exactly one work-tool item (Jira issue, or any connector under skills/sources) from tasks.jsonl whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
+description: Act on exactly one work-tool item (Jira issue, or any connector under skills/sources) from the `tasks` table whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
 ---
 
 # Respond to one task
@@ -119,7 +119,7 @@ Logs and payloads can hold personal data and message bodies: quote only error ty
 
 ## Pull requests belong to the PR ledgers
 
-Ledgers live in SQLite, not in files; never grep `pull_requests.jsonl` or `authored_prs.jsonl` (they may not exist). To see whether a PR is already tracked:
+Ledgers are SQLite tables (`pull_requests`, `authored_prs`), not files. To see whether a PR is already tracked:
 
 ```sh
 bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I review)

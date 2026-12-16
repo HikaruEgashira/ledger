@@ -101,20 +101,20 @@ export function parseLines(source: string, lines: string[], fallback: (i: number
 // Synthetic alerts: states that only show up as silence in the raw logs.
 export function alerts(root: string, rows: readonly LedgerRowLike[], now = new Date().toISOString()): LogEntry[] {
   const out: LogEntry[] = [];
-  const qp = join(root, "logs/queue.json");
-  const queue = store.readJson<Record<string, any>>(qp, {});
+  const qp = join(root, "queue");
+  const queue = store.map<any>(qp);
   for (const j of Object.values(queue))
     if (j.state === "exhausted")
       out.push({ source: "alert", level: "error", ts: j.finished_at ?? now, links: [j.url], msg: `queue retry exhausted (${j.attempts}/${MAX_RETRIES}); waiting for a new head or another worker to succeed` });
-  const pause = store.readJson<Record<string, any>>(join(root, "logs/review-poller/rate-limit.json"), {});
+  const pause = store.doc<Record<string, any>>(join(root, "poller_rate_limit"), {});
   if (pause.reason === "write_token_saml_revoked" && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until it is re-authorized (ghtkn acme/write)" });
   if (String(pause.reason ?? "").startsWith("token_sso_revoked:") && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: `ghtkn SSO revoked for ${pause.reason.split(":")[1]}; workers paused until re-authorized` });
   if (Date.parse(pause.until) > Date.parse(now) && !["write_token_saml_revoked"].includes(pause.reason) && !String(pause.reason ?? "").startsWith("token_sso_revoked:"))
     out.push({ source: "alert", level: "warn", ts: pause.at ?? now, links: [], msg: `workers paused (${pause.reason ?? "provider rate limit"}) until ${pause.until}` });
-  const readinessPath = join(root, "logs/review-poller/worker-readiness.json");
-  const readiness = store.readJson<Record<string, any> | null>(readinessPath, null);
+  const readinessPath = join(root, "worker_readiness");
+  const readiness = store.doc<Record<string, any> | null>(readinessPath, null);
   if (readiness && !readiness.ready) out.push({ source: "alert", level: "error", ts: readiness.checked_at ?? now, links: [], msg: `workers paused: ${(readiness.blockers ?? []).join("; ")}` });
   for (const r of rows)
     if (r.last_error)

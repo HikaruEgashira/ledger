@@ -2,6 +2,7 @@
 // Claude session) shares one personal 5000/h REST limit; one agent looping on `gh` drained it for all of them. The gh
 // wrapper (dotfiles ai-sandbox.nix) calls `gate` before each personal-token call: an agent gets PER_AGENT calls in any
 // sliding hour, and past that it waits (or fails) alone while the others keep their share.
+import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -48,9 +49,7 @@ if (import.meta.main) {
     if (g.ok) process.exit(0);
     const wait = Math.ceil(g.waitMs / 1000);
     try {
-      const logs = join(resolve(import.meta.dir, "../.."), "logs");
-      mkdirSync(logs, { recursive: true });
-      appendFileSync(join(logs, "gh-budget.jsonl"), JSON.stringify({ event: "GH_BUDGET_EXCEEDED", agent, used: g.used, wait_s: wait, at: new Date().toISOString() }) + "\n");
+      store.append(join(resolve(import.meta.dir, "../.."), "gh_budget"), { event: "GH_BUDGET_EXCEEDED", agent, used: g.used, wait_s: wait, at: new Date().toISOString() });
     } catch {}
     console.log(wait);
     process.exit(75);

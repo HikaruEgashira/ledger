@@ -6,11 +6,11 @@ import type { Job } from "./queue.ts";
 
 test("flow report clips touch time to the lead window and picks the earliest completion", () => {
   using db = new Database(":memory:");
-  db.exec("create table logs(source,msg); create table records(file,data)");
+  db.exec("create table logs(source,msg); create table pull_requests(key, pos, data)");
   const at = (min: number) => new Date(min * 60000).toISOString();
   for (const [event, min] of [["QUEUE_STARTED", 1], ["QUEUE_FAILED", 4], ["QUEUE_STARTED", 6], ["QUEUE_DONE", 12]] as const)
     db.query("insert into logs values ('serve',?)").run(JSON.stringify({ event, url: "pr", at: at(min) }));
-  db.query("insert into records values ('pull_requests.jsonl', ?)").run(JSON.stringify({ url: "pr", added_at: at(2), mergeable_at: at(10), approval: { verified_at: at(11) } }));
+  db.query("insert into pull_requests values ('pr', 0, jsonb(?))").run(JSON.stringify({ url: "pr", added_at: at(2), mergeable_at: at(10), approval: { verified_at: at(11) } }));
   expect(report(db)).toContain("0.10h / 0.13h = 75.00%");
   expect(report(db)).toContain("done_source={'mergeable_at': 1}");
   expect(report(db, "", at(9))).toContain("n=0");
