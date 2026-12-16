@@ -246,7 +246,9 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const fresh = [r, ...members].filter((m) => m.ball === "triage");
     if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed) continue;
     // A conversation still moving is read once it pauses, not once per message.
-    if (r.ball !== "mine" && !due && !answered && !owed && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
+    // A review ask that already names its PR is complete, so it is read at once.
+    const asked = fresh.some((m) => m.axis === "review" && !m.for && m.prs?.length);
+    if (r.ball !== "mine" && !due && !answered && !owed && !asked && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
     out.push({
       url: r.id,
       kind: "task",
