@@ -126,7 +126,9 @@ bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I re
 bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 ```
 
-A tracked PR is handled there: record this task `done` with that note, except when the PR was posted in this task's thread by someone else (it answers our thread, often the fix I would have opened): then it is my review, so the task keeps it in `reviews`, waits `theirs` on the verdict and replies in the thread as below. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A message in the thread after that verdict that names the same PR again ("直しました", "もうしましたよー") is a re-request: the sync hands it to the review ledger, so never answer it with the earlier verdict. A PR addressed to me that is not tracked is an intake gap: report it in `--note`, do not dispatch it.
+A tracked PR is handled there: record this task `done` with that note.
+
+The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>...`, then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
 
 ## Changes as pull requests
 

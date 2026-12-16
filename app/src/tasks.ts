@@ -60,8 +60,10 @@ export interface TaskRow {
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
-  /** PRs the request names (from sync). */
+  /** PRs the request names (from sync): candidates only, never reviewed on their own. */
   prs?: string[];
+  /** PRs a worker judged asked of me (`tasks.ts review`), not yet in the review ledger; cleared once handed over. */
+  review_asks?: string[];
   /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
   reviews?: string[];
   /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
@@ -531,24 +533,23 @@ export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[]
   }
   return out;
 }
-/** Requests naming PRs: the PRs enter the review ledger and the task waits on them (linked, so they group). */
-/** New activity naming PRs the ledger already has ("もうしましたよー") asks for a fresh review, not the old verdict. */
-export const reasked = (r: TaskRow): boolean => !!r.reviews?.length && r.reviews_activity !== undefined && r.activity !== r.reviews_activity && (r.prs ?? []).some((u) => r.reviews!.includes(u));
+/** Only a worker's hand-off (`review_asks`) reaches the review ledger: a PR named in a thread, even again after a verdict, is never reviewed by itself. */
 export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
+  if (!prs.length) return false;
   const fresh = prs.filter((u) => !(r.reviews ?? []).includes(u));
-  const again = reasked(r) && prs.some((u) => (r.reviews ?? []).includes(u));
-  if (!fresh.length && !again) return false;
   Object.assign(r, {
     axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])], reviews_activity: r.activity,
+    review_asks: (r.review_asks ?? []).filter((u) => !prs.includes(u)),
     follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: fresh.length ? "レビュー台帳へ連携" : "再レビュー依頼をレビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
   });
+  if (!r.review_asks?.length) delete r.review_asks;
   return true;
 }
-/** Requests whose PRs the review ledger does not owe a review for yet (new, or re-requested): run here (launchd env with gh), retried every sync until they land. */
-export const owedReviews = (r: TaskRow): string[] =>
-  r.axis === "review" && !r.for && !r.via && (r.ball !== "done" || reasked(r)) ? (r.prs ?? []).filter((u) => !(r.reviews ?? []).includes(u) || reasked(r)) : [];
-function intakeFromTasks(path: string): void {
+/** PRs a worker handed over that have not reached the review ledger yet: retried every sync until they land. */
+export const owedReviews = (r: TaskRow): string[] => (!r.for && !r.via ? r.review_asks ?? [] : []);
+function intakeFromTasks(path: string, only?: string): void {
   for (const r of readTasks(path)) {
+    if (only && r.id !== only) continue;
     const owed = owedReviews(r);
     if (!owed.length) continue;
     const res = askReviews(owed, r.id);
@@ -676,9 +677,9 @@ if (import.meta.main) {
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
-  const need = ["record", "dispatch", "check", "decide", "show", "link", "reply"];
+  const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -753,6 +754,13 @@ if (import.meta.main) {
     update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
+    process.exit(0);
+  }
+  if (cmd === "review") {
+    const prs = prUrls(v.pr ?? []);
+    if (!prs.length) throw new Error("--pr is required: the PRs you judged part of my conversation");
+    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])] }));
+    intakeFromTasks(path, id);
     process.exit(0);
   }
   if (cmd === "link") {
