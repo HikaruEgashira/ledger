@@ -22,7 +22,7 @@ describe("daily retro", () => {
     retro(root, now);
     appendFileSync(log, 'garbage\n{"event":"tick","url":"u1"}\n{"event":"fail","url":"u1","error":"bad 12"}\n[1]\n');
     const out = retro(root, now);
-    expect(store.map(join(root, "retro_summaries"))["2026-11-03"]).toEqual(out);
+    expect(store.map(join(root, "retro_summaries"))["2026-11-03 09:00"]).toEqual(out);
     expect(out).toEqual({
       date: "2026-11-03",
       events: { tick: 1, fail: 1 },
