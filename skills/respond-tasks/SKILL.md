@@ -156,6 +156,14 @@ Dispatch only when the fix is outside the user's role, irreversible, or no repos
 
 Follow [references/human-decisions.md](references/human-decisions.md) with `<ctl>` = `bun app/src/tasks.ts`: check `logs/decision-memory.md` first, then dispatch a closed question when only the user can decide.
 
+### Recheck of an open question
+
+A task whose ball is already `human` with an unanswered `question` reaches you every 2 days as a recheck. Read the source and what it links to again, live, and judge whether the question still stands:
+
+- Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
+- Changed: dispatch the new question instead.
+- Still open as asked: change nothing and run `check`; it restarts the recheck timer. Never re-dispatch the same question or post anything in the source.
+
 ## Guardrails
 
 - Write every reply, note, commit message and PR body per the "文章の規則" section of the `communication` skill. Its Slack draft rule does not apply: the connector's `SOURCE.md` decides what stays a draft.
