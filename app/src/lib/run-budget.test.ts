@@ -15,6 +15,11 @@ describe("runGate", () => {
     expect(gate({ ...job, head: "h2" })).toBeNull();
     expect(runGate([start(40), exit(11)], policy, NOW)(job)).toBeNull();
   });
+  it("does not debounce a review on the judge run that just admitted it", () => {
+    const judged: RunRecord[] = [{ ...start(3), kind: "judge" }, { event: "exit", at: ago(1), url: "u", kind: "judge", exit_code: 0 }];
+    expect(runGate(judged, policy, NOW)(job)).toBeNull();
+    expect(runGate(judged, policy, NOW)({ ...job, kind: "judge" })).toBe("debounce");
+  });
   it("holds a restart on unchanged inputs after a clean exit until the PR or CI moves", () => {
     const seen = { ...start(70), updated: job.updated };
     const exit = (m: number, code = 0): RunRecord => ({ event: "exit", at: ago(m), url: "u", exit_code: code });
