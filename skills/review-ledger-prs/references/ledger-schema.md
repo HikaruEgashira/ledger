@@ -1,6 +1,6 @@
 # Ledger intake schema
 
-`pull_requests.jsonl` (stored as a key in `review-factory.db`; read and write it only through `reviewctl`) contains one JSON object per in-scope PR. Trusted sync
+The `pull_requests` table in `review-factory.db` (read and write it only through `reviewctl`) holds one row per in-scope PR. Trusted sync
 intake (review-poller or direct requests), separate from direct ledger editing, adds rows in this minimal
 form:
 

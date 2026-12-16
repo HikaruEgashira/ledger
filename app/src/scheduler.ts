@@ -71,8 +71,8 @@ export function due(job: Job, last: number, now: number, cfg: Record<string, any
 }
 
 interface State { last: Record<string, number>; pid: Record<string, number> }
-const statePath = (root: string) => join(root, "logs/scheduler.json");
-const readState = (root: string): State => ({ last: {}, pid: {}, ...store.readJson<Partial<State>>(statePath(root), {}) });
+const statePath = (root: string) => join(root, "scheduler");
+const readState = (root: string): State => ({ last: {}, pid: {}, ...store.doc<Partial<State>>(statePath(root), {}) });
 const alive = (pid: number | undefined) => {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -106,6 +106,6 @@ export function tick(root: string, cfg: Record<string, any>, now = Date.now(), b
       closeSync(out); closeSync(err);
     }
   }
-  store.writeJson(statePath(root), s, 2);
+  store.setDoc(statePath(root), s);
   return started;
 }

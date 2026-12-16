@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,13 +28,13 @@ test("parseAnswers keeps only listed, non-hold options with a precedent, once pe
 
 test("run answers by precedent, logs it as auto, and learns only from human answers", () => {
   const dir = mkdtempSync(join(tmpdir(), "auto-"));
-  const ledger = join(dir, "authored_prs.jsonl");
+  const ledger = join(dir, "authored_prs");
   mkdirSync(join(dir, "logs"));
   const row = (url: string) => JSON.stringify({ url, repository: "o/r", pr_number: 1, title: "t", status: "mine_changes_requested", reason: "conflict", head_sha: "h", pending_reviewers: [], responded_reviewers: [] });
-  writeFileSync(ledger, [row("u"), row("v")].join("\n") + "\n");
-  writeFileSync(join(dir, "logs", "authored-decisions.jsonl"), JSON.stringify({ url: "old", head: "x", question: "empty diff, close?", choice: CLOSE, options: ["手元で対応する", "Retry", CLOSE, HOLD], at: "2026-01-01T00:00:00Z", by: "human" }) + "\n");
+  store.setRows(ledger, [row("u"), row("v")].map((l) => JSON.parse(l)));
+  store.append(join(dir, "authored_decisions"), { url: "old", head: "x", question: "empty diff, close?", choice: CLOSE, options: ["手元で対応する", "Retry", CLOSE, HOLD], at: "2026-01-01T00:00:00Z", by: "human" });
   const at = "2026-01-02T00:00:00Z";
-  writeFileSync(join(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "empty diff again", at, options: ["手元で対応する"] }, v: { head: "h", reason: "unrelated", at } }));
+  store.setMap(join(dir, "authored_dispatched"), { u: { head: "h", reason: "empty diff again", at, options: ["手元で対応する"] }, v: { head: "h", reason: "unrelated", at } });
   const closed: string[] = [];
   const out = run(ledger, () => JSON.stringify({ answers: [{ url: "u", choice: CLOSE, precedent: 0 }], memory: ["差分が空のPRはcloseする"] }), (u) => closed.push(u));
   expect(readMemory(ledger)).toContain("- 差分が空のPRはcloseする");
@@ -56,15 +57,15 @@ import { readTasks } from "./tasks.ts";
 import { recommendedKey, TASK_REF } from "./auto-decide.ts";
 test("run answers a recommended task question with no precedent at all", () => {
   const dir = mkdtempSync(join(tmpdir(), "auto-t-"));
-  const ledger = join(dir, "authored_prs.jsonl");
+  const ledger = join(dir, "authored_prs");
   mkdirSync(join(dir, "logs"));
-  writeFileSync(ledger, "");
+  store.setRows(ledger, []);
   const task = { id: "slack:1", source: "slack", axis: "respond", url: "https://x", title: "t", counterpart: "c", ball: "human", activity: "a", question: "どう返す？", options: ["Aと返す（推奨）", "B"], intake_at: "t", synced_at: "t" };
-  writeFileSync(join(dir, "tasks.jsonl"), JSON.stringify(task) + "\n");
+  store.setRows(join(dir, "tasks"), [task]);
   expect(recommendedKey(ledger)).toContain(TASK_REF + "slack:1");
   const out = run(ledger, () => JSON.stringify({ answers: [{ url: TASK_REF + "slack:1", choice: "Aと返す（推奨）", precedent: RECOMMENDED }], memory: [] }));
   expect(out).toHaveLength(1);
-  expect(readTasks(join(dir, "tasks.jsonl"))[0]!.answer).toMatchObject({ choice: "Aと返す（推奨）", by: "auto" });
+  expect(readTasks(join(dir, "tasks"))[0]!.answer).toMatchObject({ choice: "Aと返す（推奨）", by: "auto" });
   expect(recommendedKey(ledger)).toBe("");
 });
 

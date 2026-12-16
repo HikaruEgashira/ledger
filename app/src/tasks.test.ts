@@ -68,7 +68,7 @@ describe("tasks", () => {
 describe("watermark", () => {
   it("defaults to 14 days and only moves forward", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const t = Date.parse("2026-11-24T00:00:00Z");
     expect(readWatermark(ledger, t)).toBe(new Date(t - LOOKBACK_MS).toISOString());
     expect(advance(ledger, "2026-11-20T00:00:00Z", t)).toBe("2026-11-20T00:00:00Z");
@@ -169,7 +169,7 @@ describe("monotonic activity", () => {
 describe("recent cursor", () => {
   it("keeps its own cursor bounded to a day and leaves the backfill cursor alone", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const t = Date.parse("2026-11-24T12:00:00Z");
     expect(readWatermark(ledger, t, "slack", "recent")).toBe("2026-11-23T12:00:00.000Z");
     advance(ledger, "2026-11-20T00:00:00Z", t);
@@ -212,7 +212,7 @@ describe("watched person's task", () => {
   });
   it("leaving it moves the ball to them; taking it over keeps the answer for the worker", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const row = (id: string) => ({ id, source: "slack", axis: "review", url: `https://x.slack.com/archives/C1/p${id}`, title: "t", counterpart: "", activity: "2026-12-01T00:00:00Z", ball: "human", for: "p", question: "p 宛: 巻き取るか", options: WATCHED_OPTIONS, synced_at: "" });
     writeTasks(ledger, [row("1"), row("2")]);
     decideTask(ledger, "1", LEAVE);
@@ -226,7 +226,7 @@ describe("watched person's task", () => {
 describe("sync phases", () => {
   it("splits keyword searches into their own run", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const src = loadSources().filter((s) => s.name === "slack");
     const main = syncPrompt(ledger, src, Date.now(), "main")!;
     expect(JSON.parse(main.slice(main.indexOf("["))).every((p: any) => p.keywords.length === 0)).toBe(true);
@@ -244,7 +244,7 @@ describe("watched threads", () => {
   });
   it("puts them in the main run only", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     require("./tasks.ts").writeTasks(ledger, [r("1")]);
     const src = loadSources().filter((s) => s.name === "slack");
     const main = syncPrompt(ledger, src, Date.now(), "main")!;

@@ -45,27 +45,17 @@ export function validateRow(row: unknown, where = "ledger row"): asserts row is 
   if (!ALL_STATUSES.has(r.status)) throw new LedgerError(`${where}: invalid status: ${r.status}`);
 }
 
-export function parseLedger(text: string, path = "ledger"): Row[] {
-  const rows: Row[] = [];
-  text.split("\n").forEach((raw, i) => {
-    if (!raw.trim()) return;
-    let row: unknown;
-    try {
-      row = JSON.parse(raw);
-    } catch (e) {
-      throw new LedgerError(`${path}:${i + 1}: invalid JSON: ${(e as Error).message}`);
-    }
-    validateRow(row, `${path}:${i + 1}`);
-    rows.push(row);
-  });
+/** Validates stored rows: each a well-formed row, no URL twice. */
+export function checkLedger(list: unknown[], path = "ledger"): Row[] {
+  list.forEach((row, i) => validateRow(row, `${path}#${i + 1}`));
+  const rows = list as Row[];
   if (new Set(rows.map((r) => r.url)).size !== rows.length)
     throw new LedgerError(`${path}: duplicate pull request URL`);
   return rows;
 }
 
 export function readLedger(path: string): Row[] {
-  const text = store.readText(path);
-  return text === null ? [] : parseLedger(text, path);
+  return checkLedger(store.rows(path), path);
 }
 
 export function toCard(row: Row): Card {

@@ -2,7 +2,7 @@
 import * as store from "./lib/store.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
@@ -241,15 +241,14 @@ function workerAlive(pid: number, q: Queue): boolean {
   return !!url && exec(["ps", "-o", "command=", "-p", String(pid)]).stdout.includes(url);
 }
 
-/** A store key, not a file: read it with `bun app/src/lib/store.ts cat logs/queue.json`. */
-export const queuePath = (root: string) => join(root, "logs/queue.json");
+export const queuePath = (root: string) => join(root, "queue");
 
 export function readQueue(root: string): Queue {
-  return store.readJson(queuePath(root), {});
+  return store.map(queuePath(root));
 }
 
 function writeQueue(root: string, q: Queue) {
-  store.writeJson(queuePath(root), q, 2);
+  store.setMap(queuePath(root), q);
 }
 
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
@@ -325,10 +324,10 @@ export function rateLimitUntil(output: string, now: number): number | null {
   }
 }
 
-export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
+export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
 /** Epoch ms until which no worker may start, or 0. */
 export function pausedUntil(root: string): number {
-  const until = Date.parse(store.readJson<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
+  const until = Date.parse(store.doc<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
   return Number.isFinite(until) ? until : 0;
 }
 
@@ -368,7 +367,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     // Pause only: the job itself settles as usual, so the paused review reruns once the token is re-authorized.
     const until = Date.now() + CONFIG_PAUSE_MS;
     if (until > pausedUntil(root)) {
-      store.writeJson(rateLimitPath(root), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason: "write_token_saml_revoked" }, 2);
+      store.setDoc(rateLimitPath(root), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason: "write_token_saml_revoked" });
       console.log(JSON.stringify({ event: "WRITE_TOKEN_REVOKED", until: new Date(until).toISOString(), url }));
     }
   }
@@ -378,7 +377,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
       if (until > pausedUntil(root)) {
-        store.writeJson(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString(), reason: configFailed(code) ? "worker_config_failed" : "provider_rate_limit" }, 2);
+        store.setDoc(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString(), reason: configFailed(code) ? "worker_config_failed" : "provider_rate_limit" });
         console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url }));
       }
     }
@@ -390,7 +389,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       const outcome = job.nudged ? "failed" : "resumed";
       if (!job.nudged) Object.assign(job, { nudge_session: job.session_id, nudged: true });
       const ev = { event: "WAIT_DECLARED", url, outcome, attempt: job.attempts, at: new Date().toISOString(), tail: last.slice(-200) };
-      store.appendText(join(root, "logs/wait-declared.jsonl"), JSON.stringify(ev) + "\n");
+      store.append(join(root, "wait_declared"), ev);
       console.log(JSON.stringify(ev));
     }
   }
@@ -402,7 +401,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
   if (job.error === "worker_auth_unavailable") return;
   if (job.kind && GATED_KINDS.has(job.kind) && !launchFailed(code))
-    record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
+    record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "tier_outcomes"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
 }
 
@@ -421,7 +420,7 @@ export function adoptRunSession(root: string, job: Job): string | null {
   const id = events(text).find((e) => e.started && e.session)?.session;
   if (id && id !== job.session_id) {
     job.session_id = id;
-    store.appendText(join(root, "logs/review-poller/worker.log"), JSON.stringify({ type: "system", subtype: "init", session_id: id, prompt: job.url }) + "\n");
+    appendFileSync(join(root, "logs/review-poller/worker.log"), JSON.stringify({ type: "system", subtype: "init", session_id: id, prompt: job.url }) + "\n");
   }
   return text;
 }

@@ -73,7 +73,7 @@ const lastJson = () => JSON.parse(out.at(-1)!);
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "deliveryctl-")));
-  ledger = join(root, "pull_requests.jsonl");
+  ledger = join(root, "pull_requests");
   setRoot(root);
   mkdirSync(join(root, "delivery-artifacts"));
   mkdirSync(join(root, "repositories/example-org/x"), { recursive: true });
@@ -221,7 +221,7 @@ exit 1
     seed("github-actions", A, "post_release_monitoring");
     expect(run("dispatch", URL, "--reviewer", "alice", "--reason-code", "irreversible-data-loss", "--detail", "d")).toBe(1);
     expect(out.at(-1)).toBe("error: recovery dispatch requires a current adverse event");
-    const other = join(root, "other.jsonl");
+    const other = join(root, "other");
     writeLedger(other, readLedger(ledger));
     expect(main(["--ledger", other, "dispatch", URL, "--reviewer", "alice", "--reason-code", "irreversible-data-loss", "--detail", "d", "--execute"])).toBe(1);
     expect(out.at(-1)).toBe("error: executed post-merge dispatch requires the workspace ledger");

@@ -2,7 +2,7 @@
 
 ## Outage-exhausted job kept peer_ok
 - Symptom: queue job `exhausted`, `peer_ok: true`, never revived after the outage ended.
-- Confirm: the job's last session result has `duration_api_ms":0` and `<synthetic>` replies; `logs/worker-health.json` shows a failure window over the failed attempts.
+- Confirm: the job's last session result has `duration_api_ms":0` and `<synthetic>` replies; the `worker_health` doc (`bun app/src/lib/store.ts rows worker_health`) shows a failure window over the failed attempts.
 - Cause: a peer succeeded between the first failure and the outage, and `peer_ok` stuck, so later outage failures counted as the PR's own.
 - Recovery: `bun skills/doctor/doctor.ts revive --execute URL`.
 - Fix: e1637eb resets `peer_ok` on every failure.

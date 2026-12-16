@@ -31,7 +31,7 @@ export function report(db: Database, since = "", until = "9999") {
   const leads: number[] = [], touches: number[] = [], intake: number[] = [], work: number[] = [];
   const sources = new Map<string, number>();
   let missing = 0;
-  for (const { data } of db.query<{ data: string }, []>("select data from records where file='pull_requests.jsonl'").all()) {
+  for (const { data } of db.query<{ data: string }, []>("select json(data) data from pull_requests").all()) {
     const row = JSON.parse(data);
     const candidates = Object.entries({ mergeable_at: row.mergeable_at, merged_at: row.delivery?.merge?.merged_at, verified_at: row.approval?.verified_at })
       .filter(([, value]) => value).map(([key, value]) => ({ key, value: String(value), at: micros(String(value)) })).sort((a,b) => a.at - b.at);

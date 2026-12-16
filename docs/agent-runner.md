@@ -23,7 +23,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## worker の健全性
 
-`app/src/worker-health.ts` は worker log (`logs/review-poller/worker.log`) の result 行を読み、3 回連続で失敗すると `logs/worker-health.json` に `failing_since` と `reason` を記録する。dashboard は SSE の `worker` イベントで banner を出し、次の成功で消す。失敗の理由 (認証切れ、利用上限、ネットワーク) は区別しない。`reason` に runner 自身のエラー文が入るので、それを見て runner 側を直す。
+`app/src/worker-health.ts` は worker log (`logs/review-poller/worker.log`) の result 行を読み、3 回連続で失敗すると SQLite の `docs` テーブルの `worker_health` に `failing_since` と `reason` を記録する。dashboard は SSE の `worker` イベントで banner を出し、次の成功で消す。失敗の理由 (認証切れ、利用上限、ネットワーク) は区別しない。`reason` に runner 自身のエラー文が入るので、それを見て runner 側を直す。
 
 ## ローカルの既定構成
 

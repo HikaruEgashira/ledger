@@ -6,7 +6,7 @@ import { gate, readLog, stats, type Event } from "./escalation.ts";
 
 const now = Date.parse("2026-12-03T00:00:00Z");
 const search: Event = { event: "search", id: "s1", at: "2026-12-02T23:30:00Z", query: "GuardDuty", hits: [] };
-const tmp = () => join(mkdtempSync(join(tmpdir(), "esc-")), "e.jsonl");
+const tmp = () => join(mkdtempSync(join(tmpdir(), "esc-")), "escalations");
 
 test("outside the scope is refused and logged", () => {
   const p = tmp();

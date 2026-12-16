@@ -2,6 +2,7 @@
 // the last tick, so one batched GraphQL probe reads a cheap fingerprint for every cached row, and the full view
 // runs only for rows whose fingerprint moved (or that have no cached view yet). syncRows still sees a full live
 // payload for every row, so its behavior is unchanged.
+import * as store from "../lib/store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Obj } from "../lib/util.ts";
@@ -77,20 +78,11 @@ export function ghProbe(urls: string[]): Record<string, string> {
 }
 
 export function readCache(path: string): Cache {
-  try {
-    if (!existsSync(path)) return {};
-    const c = JSON.parse(readFileSync(path, "utf8"));
-    return c && typeof c === "object" && !Array.isArray(c) ? c : {};
-  } catch {
-    return {};
-  }
+  return store.map(path) as Cache;
 }
 
 export function writeCache(path: string, cache: Cache): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(cache));
-  renameSync(tmp, path);
+  store.setMap(path, cache);
 }
 
 /** A viewer that serves unchanged rows from `prior` and records every row it served into `next`. The probe runs

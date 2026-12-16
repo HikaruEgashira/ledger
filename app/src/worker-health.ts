@@ -1,5 +1,6 @@
 // Worker health: the agent runner (config worker_command) owns its own credentials and login. ledger only watches its
 // results: a streak of failed runs raises a dashboard banner until a run succeeds again. No provider-specific matching.
+import * as store from "./lib/store.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -50,20 +51,19 @@ function tail(path: string): string {
 
 export function readHealth(path: string): WorkerHealth {
   try {
-    return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { failing_since: null };
+    return store.doc<WorkerHealth>(path, { failing_since: null });
   } catch {
     return { failing_since: null };
   }
 }
 
 export function healthTick(root: string, now = new Date().toISOString()) {
-  const path = join(root, "logs", "worker-health.json");
+  const path = join(root, "worker_health");
   const prev = readHealth(path);
   const observed = results(tail(join(root, "logs/review-poller/worker.log")));
   const state = judge(prev, observed, now);
   if (JSON.stringify(state) !== JSON.stringify(prev)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(state, null, 1));
+    store.setDoc(path, state);
   }
   const started = !prev.failing_since && !!state.failing_since;
   const cleared = !!prev.failing_since && !state.failing_since;

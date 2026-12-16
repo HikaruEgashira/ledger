@@ -24,8 +24,8 @@ Claude Code は、Stop hook が終了を止めるたびに `stop hook problem ·
 
 ## 指標
 
-検出のたびに `logs/wait-declared.jsonl` に 1 行を追記する。`outcome` は `resumed` (差し戻した) か `failed` (再開後も待ちで終わった) である。待ちの宣言での終了の件数 / 日は次で数える。
+検出のたびに SQLite の `wait_declared` テーブルに 1 行を追加する。`outcome` は `resumed` (差し戻した) か `failed` (再開後も待ちで終わった) である。待ちの宣言での終了の件数 / 日は次で数える。
 
 ```sh
-jq -r '.at[:10]' logs/wait-declared.jsonl | sort | uniq -c
+sqlite3 review-factory.db "select substr(at, 1, 10), count(*) from wait_declared group by 1"
 ```

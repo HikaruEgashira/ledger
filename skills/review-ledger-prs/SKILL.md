@@ -1,6 +1,6 @@
 ---
 name: review-ledger-prs
-description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the pull_requests.jsonl key in SQLite). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or keeps recurring ledger monitoring alive in the current Codex session with a sleep interval.
+description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the `pull_requests` table). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or keeps recurring ledger monitoring alive in the current Codex session with a sleep interval.
 ---
 
 
@@ -10,7 +10,7 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 Missing access (re-authentication, a permission or SSO refusal, a sandbox denial) is never posted to the PR or its author: dispatch it to the human and stop.
 
-Keep `pull_requests.jsonl` as the sole action-scope boundary. It is a key in SQLite, not a file: find a row with
+Keep the `pull_requests` table as the sole action-scope boundary. It is a SQLite table, not a file: find a row with
 `bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a
 requested review is in scope even when a scope's `exclude_repo_patterns` matches its repo, so never skip it for that.
 CI blockers are only the checks `reviewctl gate` reports; never ask an author to fix a check it leaves out (config

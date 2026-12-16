@@ -12,8 +12,8 @@ import { exec } from "./lib/util.ts";
 import { gate } from "./escalation.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const EVENTS = join(ROOT, "logs", "security-escalations.jsonl");
-const SEEN = join(ROOT, "logs", "security-escalations-seen.json");
+export const EVENTS = join(ROOT, "security_escalations");
+const SEEN = join(ROOT, "security_escalations_seen");
 export const SKILL = "skills/triage-security-escalation/SKILL.md";
 /**
  * A closure counts as verified only after it stayed closed this long (a hasty close is often reopened), and only when the
@@ -144,13 +144,13 @@ export type Event =
 export const eventKey = (e: Event) => [e.url, e.event, "cycle" in e ? e.cycle : "", e.event === "claimed" ? "" : e.at].join("|");
 
 export function readEvents(path = EVENTS): Event[] {
-  return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<Event>(path);
 }
 /** Appends only events not already recorded (same url, kind, cycle or time): replays and overlapping syncs are no-ops. */
 export function append(events: Event[], path = EVENTS): Event[] {
   const have = new Set(readEvents(path).map(eventKey));
   const fresh = events.filter((e) => !have.has(eventKey(e)) && (have.add(eventKey(e)), true));
-  if (fresh.length) store.appendText(path, fresh.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  store.append(path, ...fresh);
   return fresh;
 }
 
@@ -276,7 +276,7 @@ function gh(args: string[], app?: string | null): string {
 const FIELDS = "number,url,title,state,stateReason,author,createdAt,updatedAt,labels,body";
 /** One list call per repo; timelines only for Issues whose updatedAt moved since the last sync. */
 export function sync(c: Config, now = Date.now(), run = gh, path = EVENTS, seenPath = SEEN): { fresh: Event[]; claimed: string[] } {
-  const seen = store.readJson<Record<string, string>>(seenPath, {});
+  const seen = store.doc<Record<string, string>>(seenPath, {});
   const fresh: Event[] = [];
   const claimed: string[] = [];
   for (const repo of c.repos) {
@@ -293,7 +293,7 @@ export function sync(c: Config, now = Date.now(), run = gh, path = EVENTS, seenP
       fresh.push(...append(ev, path));
     }
   }
-  store.writeJson(seenPath, seen);
+  store.setDoc(seenPath, seen);
   // Hand-off claim: once per cycle, so a human removing the label to give the Issue back is respected.
   if (c.respond && c.claim_label) {
     for (const e of fold(readEvents(path), now)) {
