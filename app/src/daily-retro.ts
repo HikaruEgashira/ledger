@@ -57,7 +57,7 @@ const localDate = (d: Date) =>
 export function retro(root = ROOT, now = new Date()) {
   const log = join(root, "logs/reviewctl-serve.log");
   const statePath = join(root, "retro_state");
-  const state = store.doc(statePath, { offset: 0 });
+  const state = store.doc<{ offset: number; at?: number }>(statePath, { offset: 0 });
   const size = existsSync(log) ? statSync(log).size : 0;
   const offset = state.offset <= size ? state.offset : 0;
   const events = new Counter(), errors = new Counter(), perPr = new Counter();
@@ -80,6 +80,9 @@ export function retro(root = ROOT, now = new Date()) {
     if (row.last_error) lastErrors.add(errorClass(row.last_error));
   }
   const today = localDate(now);
+  // One retro per batch of worker runs: key by the minute and judge runners on the runs since the previous retro.
+  const key = `${today} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const since = state.at ?? now.getTime() - 86_400_000;
   const summary = {
     date: today,
     events: events.top(),
@@ -87,10 +90,10 @@ export function retro(root = ROOT, now = new Date()) {
     noisiest_prs: perPr.top(10),
     ledger_status: statuses.top(),
     ledger_last_errors: lastErrors.top(20),
-    runners: runnerStats(store.rows<any>(join(root, "runs")).filter((r) => now.getTime() - Date.parse(r.at) < 86_400_000)),
+    runners: runnerStats(store.rows<any>(join(root, "runs")).filter((r) => Date.parse(r.at) > since)),
   };
-  store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [today]: summary }));
-  store.setDoc(statePath, { offset: size });
+  store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [key]: summary }));
+  store.setDoc(statePath, { offset: size, at: now.getTime() });
   return summary;
 }
 
