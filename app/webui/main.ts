@@ -16,6 +16,7 @@ mountDashboardNavigation(document.getElementById('view')!);
 const COLUMNS = [
   ["human_required", "--red"],
   ["queued", "--gray"],
+  ["in_queue", "--gray"],
   ["in_progress", "--blue"],
   ["reviewing", "--yellow"],
   ["waiting_ci", "--yellow"],
@@ -62,7 +63,9 @@ const avatar = (login: string) => {
   return i;
 };
 const column = (r: Card) =>
-  pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress" : r.status;
+  pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress"
+  // A queued row with a waiting job is what the worker picks up next; plain queued may be a draft or unjudged row with no job.
+  : r.status === "queued" && r.queue?.state === "waiting" ? "in_queue" : r.status;
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
 function queueTag(r: Card): HTMLElement | null {
   const q = r.queue;
