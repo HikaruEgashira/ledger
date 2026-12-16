@@ -10,8 +10,6 @@ mkdir -p "$root/logs/retro"
 bun app/src/auto-decide.ts >> "$log" 2>&1 || echo "auto-decide failed" >> "$log"
 bun app/src/lib/tiers.ts >> "$log" 2>&1 || echo "tiers failed" >> "$log"
 summary=$(bun app/src/daily-retro.ts) || exit 1
-backup="$root/logs/retro/$id.tar.gz"
-tar -czf "$backup" app/src skills config scripts launchd README.md
 
 # GitHub App that may open PRs on this repo (config retro_pr_app), passed to gh as GHTKN_APP.
 pr_app=$(bun -e 'import { localConfig } from "./app/src/lib/org.ts"; console.log(localConfig("config/config.toml").retro_pr_app ?? "")')
@@ -25,10 +23,10 @@ review-artifacts/ 配下は読まないこと。
 
 目的: レビューをより決定的にし、エージェントが動く頻度を減らして速度を上げる。haiku で足りる仕事を haiku に寄せる。
 1. 統計から、エージェント起動・待ち・繰り返し失敗の最大要因を1つ特定する
-2. それを決定的ロジックで解消する最小の変更を app/src・skills・config・scripts に実装し、テストを追加する
-3. cd app && bun test と bun run typecheck を通す
+2. \`gh wt add --new retro/$id-<要旨>\` で作った worktree の中で、それを決定的ロジックで解消する最小の変更を app/src・skills・scripts に実装し、テストを追加する。このチェックアウト（main）は編集しない。config/config.toml の変更だけはこのチェックアウトで行う
+3. worktree で cd app && bun install && bun test と bun run typecheck を通し、treewitness --revision HEAD --output .github/local-runs/quality の記録も commit する。通らない変更は PR にしない
 4. logs/retro/history.md に「日付 / 要因 / 変更 / 期待効果」を1行追記する
-5. retro/$id-<要旨> ブランチに commit・push し、${pr_env}gh pr create と ${pr_env}gh pr merge --squash --auto まで行う。main には直接 push しない
+5. そのブランチを push し、${pr_env}gh pr create と ${pr_env}gh pr merge --squash --auto まで行う。main には直接 push しない
 
 制約: 作成者向けレビューコメントに決定的ロジックの詳細を出さない。完全に決定的に承認する場合の本文は「LGTM!」のみ。
 モデル振り分け: \`bun app/src/lib/store.ts rows tier_learned\` と \`rows tier_outcomes\` を見て、default のまま失敗が少ない作業を独立 scope に切り出す（例: authored-<reason>, task の axis）と app/src/lib/tiers.ts の evolve が成績で haiku へ昇格・降格させる。昇降格の判定を手で書き換えないこと。
@@ -42,7 +40,5 @@ runner の振り分け: 統計の runners（kind/runner ごとの starts_per_ite
 
 print -r -- "$prompt" | bun app/src/lib/worker.ts >> "$log" 2>&1
 
-if ! (cd app && bun test >> "$log" 2>&1 && bun run typecheck >> "$log" 2>&1); then
-  tar -xzf "$backup"
-  echo "$day / 検証失敗のため変更を復元" >> logs/retro/history.md
-fi
+# The retro ships through its own worktree and PR (required checks gate the merge); this checkout must stay on main.
+[ "$(git branch --show-current)" = main ] || { git checkout -q main && echo "$day / retro が main 以外に切り替えたチェックアウトを main に戻した" >> logs/retro/history.md; }
