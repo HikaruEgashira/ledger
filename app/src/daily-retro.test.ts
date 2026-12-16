@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { errorClass, retro, runnerStats } from "./daily-retro.ts";
+import { audit, errorClass, retro, runnerStats } from "./daily-retro.ts";
 
 describe("daily retro", () => {
   it("normalizes error classes", () => {
@@ -31,6 +31,7 @@ describe("daily retro", () => {
       ledger_status: { queued: 2, completed: 1 },
       ledger_last_errors: { "boom #": 1 },
       runners: {},
+      audit: { loops: [], sessions: [] },
     });
   });
 
@@ -43,5 +44,13 @@ describe("daily retro", () => {
     ]);
     expect(s["task/codex"]).toEqual({ starts: 2, items: 1, starts_per_item: 2, ok: 1, exits: 1 });
     expect(s["review/unknown"]!.starts).toBe(1);
+  });
+
+  it("flags URLs restarted on the same inputs and samples their sessions first", () => {
+    const st = (url: string, i: number, updated = "u") => ({ event: "start", at: `2026-12-16T0${i}:00:00Z`, url, kind: "task", provider: "codex", session_id: `${url}${i}`, head: "h", updated });
+    const a = audit([st("a", 1), st("a", 2), st("a", 3), st("b", 1), st("b", 2, "v"), st("b", 3, "w"), st("c", 4), { event: "exit", at: "2026-12-16T05:00:00Z", url: "c", session_id: "c4", exit_code: 0 }], 3, 4);
+    expect(a.loops.map((l) => [l.url, l.no_progress])).toEqual([["a", true], ["b", false]]);
+    expect(a.sessions.map((s) => s.session_id)).toEqual(["a3", "b3", "a2", "b2"]);
+    expect(audit([st("c", 4), { event: "exit", at: "x", url: "c", session_id: "c4", exit_code: 0 }]).sessions[0]!.exit_code).toBe(0);
   });
 });
