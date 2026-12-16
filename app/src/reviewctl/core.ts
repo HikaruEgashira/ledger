@@ -803,17 +803,21 @@ export function deriveDeliveryStatus(receipts: unknown): string {
   return status;
 }
 
-export function changeRequestActive(row: Obj, live: Obj): boolean {
+export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros): boolean {
   if (live.reviewDecision !== "CHANGES_REQUESTED") return false;
   // An old-head change request is superseded by approving the current head; evidence still forces re-review.
   const cr = row.change_request || {};
-  if (
-    cr.verification !== "confirmed" ||
-    cr.write_outcome !== "confirmed" ||
-    sameValue(cr.head_sha, live.headRefOid)
-  )
-    return true;
+  if (cr.verification !== "confirmed" || cr.write_outcome !== "confirmed") return true;
   const blocking = live.changeRequestReviews;
+  if (sameValue(cr.head_sha, live.headRefOid)) {
+    // Same head: only a re-review recorded after my request, with mine the sole blocker, supersedes it.
+    let submitted = NaN;
+    try { submitted = parseTime(cr.submitted_at); } catch { /* unknown time keeps it active */ }
+    return !(
+      reviewedAt !== undefined && submitted > 0 && reviewedAt > submitted &&
+      Array.isArray(blocking) && blocking.length === 1 && sameValue(blocking[0].commit, cr.head_sha)
+    );
+  }
   if (blocking === null || blocking === undefined) return true;
   return !blocking.length || blocking.some((r: Obj) => !sameValue(r.commit, cr.head_sha));
 }
@@ -870,8 +874,11 @@ export function evaluate(
     failedReason = "failed checks: " + failed.join(", ");
     reasons.push(failedReason);
   }
-  if (changeRequestActive(row, live)) reasons.push("an active review requests changes");
   const artifact = loadArtifact(row, root);
+  let reviewedAtForChange: Micros | undefined;
+  try { if (artifact?.verdict === "approve") reviewedAtForChange = parseTime(artifact.reviewed_at); } catch { /* integrity check reports it */ }
+  const changeActive = changeRequestActive(row, live, reviewedAtForChange);
+  if (changeActive) reasons.push("an active review requests changes");
   const integrity: string[] = [];
   const threadReasons: string[] = [];
   let blocking: unknown[] = [];
@@ -903,7 +910,6 @@ export function evaluate(
   // GitHub computes mergeability lazily; UNKNOWN resolves on a later sync without a new review.
   const lazy = new Set(["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"]);
   const mergeReasons = reasons.filter((r) => r.startsWith("pull request merge"));
-  const changeActive = changeRequestActive(row, live);
   const { action, path } = reviewAction({
     artifact: artifact !== null,
     integrity: integrity.length > 0,

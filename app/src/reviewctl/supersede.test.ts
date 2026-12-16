@@ -20,6 +20,16 @@ describe("changeRequestActive", () => {
     expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }]))).toBe(false));
   it("keeps same-head request active", () =>
     expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }], OLD))).toBe(true));
+  it("lets a re-review recorded after my same-head request supersede it", () => {
+    const r = { ...row(OLD), change_request: { ...row(OLD).change_request, submitted_at: "2026-12-16T07:05:00Z" } };
+    const l = live([{ login: "me", commit: OLD }], OLD);
+    const at = (iso: string) => Date.parse(iso) * 1000;
+    expect(changeRequestActive(r, l, at("2026-12-16T07:30:00Z"))).toBe(false);
+    expect(changeRequestActive(r, l, at("2026-12-16T07:00:00Z"))).toBe(true);
+    expect(changeRequestActive(r, l)).toBe(true);
+    expect(changeRequestActive(r, live([{ login: "me", commit: OLD }, { login: "x", commit: OLD }], OLD), at("2026-12-16T07:30:00Z"))).toBe(true);
+    expect(changeRequestActive(row(OLD), l, at("2026-12-16T07:30:00Z"))).toBe(true);
+  });
   it("keeps other reviewer request active", () =>
     expect(
       changeRequestActive(
