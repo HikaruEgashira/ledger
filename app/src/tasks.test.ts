@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -54,7 +54,7 @@ describe("tasks", () => {
     expect(taskTargets([{ ...base, for: "alice" }], t)[0]!.scope).toBe("watched");
     expect(taskTargets([{ ...base, ball: "theirs", follow_up_at: "2026-11-26T00:00:00Z" }], t)).toEqual([]);
     expect(taskTargets([{ ...base, ball: "theirs", follow_up_at: "2026-11-24T12:00:00Z" }], t).length).toBe(1);
-    const asked: TaskRow = { ...base, ball: "human", question: "q" };
+    const asked: TaskRow = { ...base, ball: "human", question: "q", rechecked_at: "2026-11-24T12:00:00Z" };
     expect(taskTargets([asked], t)).toEqual([]);
     expect(pendingTasks([asked], t).length).toBe(1);
     const answered = { ...asked, answer: { choice: "A", at: now, by: "human" as const } };
@@ -416,5 +416,18 @@ describe("ownEditCapped", () => {
   it("leaves threaded activity to counterpartActivity and rows never recorded", () => {
     expect(ownEditCapped("2026-12-16T03:20:00Z", true, old)).toBe("2026-12-16T03:20:00Z");
     expect(ownEditCapped("2026-12-16T03:20:00Z", false, { activity: old.activity })).toBe("2026-12-16T03:20:00Z");
+  });
+});
+
+describe("recheck of open questions", () => {
+  const t = Date.parse("2026-12-16T00:00:00Z");
+  const q = { ...(merge([], [I({ activity: "2026-12-15T00:00:00Z" })], now).rows[0]!), ball: "human", question: "q?", options: ["A"] } as TaskRow;
+  it("reads an unanswered question again once RECHECK_MS passed", () => {
+    expect(taskTargets([{ ...q, rechecked_at: "2026-12-15T00:00:00Z" }], t)).toEqual([]);
+    expect(taskTargets([{ ...q, rechecked_at: "2026-12-13T00:00:00Z" }], t)[0]!.priority).toBe(75);
+    expect(taskTargets([q], t).length).toBe(1);
+  });
+  it("leaves held and answered questions to their own flow", () => {
+    expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
   });
 });

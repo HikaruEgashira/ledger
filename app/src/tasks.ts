@@ -58,6 +58,8 @@ export interface TaskRow {
   question?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
+  /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
+  rechecked_at?: string;
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
@@ -232,8 +234,13 @@ const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.pri
 
 /** Quiet time after the newest counterpart message before a woken task is worked. */
 export const QUIET_MS = 10 * 60_000;
+/** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
+export const RECHECK_MS = 2 * 86_400_000;
+export const recheckDue = (r: TaskRow, now = Date.now()) =>
+  r.ball === "human" && !!r.question && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - RECHECK_MS);
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
-  const rows = inScope(all, now);
+  // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
+  const rows = inScope(all, now, true);
   const out: TaskTarget[] = [];
   const gs = groups(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -245,11 +252,12 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
     const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
     const fresh = [r, ...members].filter((m) => m.ball === "triage");
-    if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed) continue;
+    const recheck = recheckDue(r, now);
+    if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
     // A conversation still moving is read once it pauses, not once per message.
     // A review ask that already names its PR is complete, so it is read at once.
     const asked = fresh.some((m) => m.axis === "review" && !m.for && m.prs?.length);
-    if (r.ball !== "mine" && !due && !answered && !owed && !asked && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
+    if (r.ball !== "mine" && !due && !answered && !owed && !asked && !recheck && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
     out.push({
       url: r.id,
       kind: "task",
@@ -258,8 +266,8 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
       head: [r.activity, ...members.map((m) => m.activity)].join("|"),
-      updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? ""].join("|"),
-      priority: r.axis === "review" ? 55 : 65,
+      updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : ""].join("|"),
+      priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
       trigger: [r.activity, ...members.map((m) => m.activity), r.answer?.at ?? ""].join("|"),
     });
   }
@@ -458,11 +466,15 @@ export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDa
   return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
-const inScope = (rows: TaskRow[], now = Date.now()) => {
+const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
   const cp = ignoredCounterparts(), days = staleDays();
   // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.source === "host-resource" || !ignoreReason(r, cp, excludedScope, days, now, latest(r.id)));
+  return rows.filter((r) => {
+    if (r.source === "host-resource") return true;
+    const why = ignoreReason(r, cp, excludedScope, days, now, latest(r.id));
+    return !why || (keepStale && why === "stale");
+  });
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
@@ -778,7 +790,7 @@ if (import.meta.main) {
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
-    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
+    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined, rechecked_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`dispatched\t${id}`);
     process.exit(0);
@@ -795,7 +807,10 @@ if (import.meta.main) {
     console.log(`decided\t${id}`);
     process.exit(0);
   }
-  const r = readTasks(path).find((r) => r.id === id);
+  // A recheck that left the question standing restarts its timer, so it is not read again at once.
+  const r = recheckDue(readTasks(path).find((r) => r.id === id) ?? ({} as TaskRow))
+    ? update(path, id!, (x) => ({ ...x, rechecked_at: new Date().toISOString() }))
+    : readTasks(path).find((r) => r.id === id);
   const ok = settled(r);
   // A run that left the primary settled covers its members even when it had nothing new to record.
   if (ok) settleGroup(path, id!);
