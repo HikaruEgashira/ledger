@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, backoffFollowUp, FOLLOW_UP_MS, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -429,5 +429,24 @@ describe("recheck of open questions", () => {
   });
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
+  });
+});
+
+describe("backoffFollowUp", () => {
+  const now = Date.parse("2026-12-17T01:00:00Z");
+  const fu = "2026-12-18T01:00:00Z";
+  it("keeps the worker's timer on a first wait or after new activity", () => {
+    expect(backoffFollowUp({ ball: "mine", activity: "a" }, fu, now)).toEqual({ follow_up_at: fu, followed_activity: "a", follow_ups: 0 });
+    expect(backoffFollowUp({ ball: "theirs", activity: "b", followed_activity: "a", follow_ups: 3 }, fu, now).follow_ups).toBe(0);
+  });
+  it("doubles the floor while the source stays unchanged, capped at 16x", () => {
+    const r = { ball: "theirs" as const, activity: "a", followed_activity: "a" };
+    expect(backoffFollowUp({ ...r, follow_ups: 0 }, fu, now).follow_up_at).toBe(new Date(now + 2 * FOLLOW_UP_MS).toISOString());
+    expect(backoffFollowUp({ ...r, follow_ups: 1 }, fu, now).follow_up_at).toBe(new Date(now + 4 * FOLLOW_UP_MS).toISOString());
+    expect(backoffFollowUp({ ...r, follow_ups: 9 }, fu, now).follow_up_at).toBe(new Date(now + 16 * FOLLOW_UP_MS).toISOString());
+  });
+  it("keeps a later timer the worker chose", () => {
+    const later = "2027-03-01T00:00:00Z";
+    expect(backoffFollowUp({ ball: "theirs", activity: "a", followed_activity: "a", follow_ups: 0 }, later, now).follow_up_at).toBe(later);
   });
 });
