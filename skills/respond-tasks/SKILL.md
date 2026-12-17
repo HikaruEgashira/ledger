@@ -140,13 +140,13 @@ The PR then lives in the own-PR ledger like any other; do not review or merge it
 
 ## Proactive pull requests
 
-When a thread raises a problem that a code or config change within the user's reach would fix (a complaint such as 「多すぎない？」, a noisy notification, an error, something the counterpart wants next, a 「検討します」 I wrote), open the PR instead of replying with an offer or a plan. Nobody needs to ask, and taking it on is not a precondition: 「PR出しました」 beats 「PR出しましょうか？」 or 「検討します」.
+When a thread raises a problem that a code or config change within the user's reach would fix (a complaint such as 「多すぎない？」, a noisy notification, an error, something the counterpart wants next, a 「検討します」 I wrote), open the PR instead of replying with an offer or a plan. A request that reaches me because a bot or tool could not do it (it says it cannot read or operate a system and hands the ask to people) is such a problem when the same kind of ask recurs: the PR gives that system the missing reversible, read-only part (lookup, status, reason), while the irreversible part stays with people. Nobody needs to ask, and taking it on is not a precondition: 「PR出しました」 beats 「PR出しましょうか？」 or 「検討します」.
 
 1. Follow "Changes as pull requests" steps 1-4, finding the repository and path from the thread, the system's code (see "Read the system's code") and recent similar PRs.
 2. Where the thread left a choice open, take the option most consistent with existing code and list the open choices under `## Scope`. Ready, not draft; reviewer = the person who raised it when they have a GitHub login, else whoever reviewed recent PRs on the same path.
 3. Reply in the thread with a mention of who raised it, one line on what the PR changes, and the link; `link` the PR and record `theirs` with a follow-up.
 
-Dispatch only when the fix is outside the user's role, irreversible, or no repository can be identified after searching; a reply without a PR is the fallback, not the default.
+Dispatch only when the fix is outside the user's role, irreversible, or no repository can be identified after searching; a reply without a PR is the fallback, not the default. When only part of the request is irreversible, open the PR for the rest and dispatch just that part, naming the PR.
 
 ## Defer to the human
 
