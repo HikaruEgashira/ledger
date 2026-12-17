@@ -18,6 +18,7 @@ import {
   deliveryPlanDigest,
   deriveDeliveryStatus,
   evaluate,
+  lazyOnlyChange,
   type Event,
   failureMessage,
   findRow,
@@ -450,7 +451,8 @@ export function commandRequestChanges(args: Args): void {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError("live refresh failed; request-changes is blocked");
     }
-    const [action, reasons] = evaluate(row);
+    const [evaluated, reasons] = evaluate(row);
+    const action = evaluated === "changes_requested" && lazyOnlyChange(row, reasons) ? "wait_ci" : evaluated;
     if (action !== "changes_requested") {
       writeLedger(args.ledger, rows);
       printJson({ action, reasons, url: row.url });
