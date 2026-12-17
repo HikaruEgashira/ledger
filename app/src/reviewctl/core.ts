@@ -803,12 +803,17 @@ export function deriveDeliveryStatus(receipts: unknown): string {
   return status;
 }
 
-export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros): boolean {
+export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, agents: string[] = reviewAgents()): boolean {
   if (live.reviewDecision !== "CHANGES_REQUESTED") return false;
+  const all = live.changeRequestReviews;
+  // A review agent's request on an older commit is advisory, like its checks; unresolved threads still gate.
+  const isAgent = (login: unknown) => agents.some((a) => String(login || "").toLowerCase().startsWith(a.toLowerCase()));
+  const staleAgent = (r: Obj) => isAgent(r.login) && !!r.commit && !sameValue(r.commit, live.headRefOid);
+  if (Array.isArray(all) && all.length && all.every(staleAgent)) return false;
   // An old-head change request is superseded by approving the current head; evidence still forces re-review.
   const cr = row.change_request || {};
   if (cr.verification !== "confirmed" || cr.write_outcome !== "confirmed") return true;
-  const blocking = live.changeRequestReviews;
+  const blocking = Array.isArray(all) ? all.filter((r: Obj) => !staleAgent(r)) : all;
   if (sameValue(cr.head_sha, live.headRefOid)) {
     // Same head: only a re-review recorded after my request, with mine the sole blocker, supersedes it.
     let submitted = NaN;
