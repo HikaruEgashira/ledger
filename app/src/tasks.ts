@@ -54,6 +54,9 @@ export interface TaskRow {
   activity: string;
   summary?: string;
   follow_up_at?: string;
+  /** Source activity when the wait was last recorded, and how many waits in a row it stayed unchanged. */
+  followed_activity?: string;
+  follow_ups?: number;
   question?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
@@ -150,6 +153,12 @@ export function validate(x: any): Incoming {
 /** Merge one sync result: new activity re-reads the source's ball; unchanged activity keeps the worker's state. */
 /** Default follow-up for a request intake already finds waiting on its counterpart. */
 export const FOLLOW_UP_MS = 2 * 86_400_000;
+/** A wait re-recorded on unchanged source activity backs off (2×, 4×… FOLLOW_UP_MS, capped at 16×) so idle timers stop waking a worker daily. */
+export function backoffFollowUp(r: Pick<TaskRow, "ball" | "activity" | "followed_activity" | "follow_ups">, fu: string, now = Date.now()): { follow_up_at: string; followed_activity: string; follow_ups: number } {
+  const n = r.ball === "theirs" && r.followed_activity === r.activity ? (r.follow_ups ?? 0) + 1 : 0;
+  const floor = n ? now + FOLLOW_UP_MS * 2 ** Math.min(n, 4) : 0;
+  return { follow_up_at: Date.parse(fu) >= floor ? fu : new Date(floor).toISOString(), followed_activity: r.activity, follow_ups: n };
+}
 
 /** Activity only moves forward: a run that happens to see an older hit of the thread is not new work. */
 export function newer(next: string, prev: string): boolean {
@@ -751,7 +760,7 @@ if (import.meta.main) {
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
     const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
     if (blocked) throw new Error(blocked);
-    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
+    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, ...(ball === "theirs" ? backoffFollowUp(r, fu!) : { followed_activity: undefined, follow_ups: undefined }), note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);
