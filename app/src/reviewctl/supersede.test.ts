@@ -40,6 +40,13 @@ describe("changeRequestActive", () => {
         ]),
       ),
     ).toBe(true));
+  it("treats a review agent's old-commit request as advisory", () => {
+    const bot = { login: "coderabbitai", commit: OLD };
+    expect(changeRequestActive({}, live([bot]), undefined, ["CodeRabbit"])).toBe(false);
+    expect(changeRequestActive({}, live([bot], OLD), undefined, ["CodeRabbit"])).toBe(true);
+    expect(changeRequestActive({}, live([bot, { login: "x", commit: OLD }]), undefined, ["CodeRabbit"])).toBe(true);
+    expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }, bot]), undefined, ["CodeRabbit"])).toBe(false);
+  });
   it("keeps unknown review data active", () => {
     expect(changeRequestActive(row(), live(null))).toBe(true);
     expect(changeRequestActive(row(), live([]))).toBe(true);
