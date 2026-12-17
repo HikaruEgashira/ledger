@@ -57,7 +57,7 @@
 
 - Symptom: `last_error` "GraphQL: API rate limit already exceeded for user ID N." on a ledger row; triage job started for it.
 - Confirm: `gh api rate_limit` shows graphql/core remaining 0 around `updated_at`.
-- Recovery: none needed after the fix; sync retries the row once the limit resets (or `reviewctl sync --url URL`).
+- Recovery: none needed after the fix; sync retries the row once the limit resets (or `bun --no-install app/src/reviewctl/cli.ts sync URL`).
 - Fix: `UNAVAILABLE_RE` only matched "secondary rate limit"; it now also matches the primary limit, so sync halts the run without poisoning the row. Known error `github-rate-limit`.
 
 ## "Could not resolve to a Repository" on an existing repo

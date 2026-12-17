@@ -18,7 +18,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 - `authored`: the user's PRs in `mine_changes_requested` / `mine_ready_to_merge`.
 - `task`: tasks with ball `triage`.
 
-An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for three cadences) and `worker_failing` (the runner failed several times in a row).
+An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for two cadences past its last start) and `worker_failing` (the runner failed several times in a row).
 
 Intentional holds are skipped using the app's own predicates (`app/src/doctor-holds.ts`: draft, scope exclusion, approved at head, parked, dispatched to a human, merge loop). When you find a new intentional hold, add its predicate there rather than to the scan; a hold that leaves no trace the app can check is a bug.
 

@@ -5,7 +5,7 @@
 ## Package
 
 - Name: `@hikae/ledger-core`, source `packages/core`, ESM, TypeScript with bundled `.d.ts`, zero runtime deps.
-- Subpath exports: `./tiers`, `./stage`, `./ports` (and `.` re-exporting all).
+- Subpath exports: `./tiers`, `./stage`, `./ports`, `./pr`, `./holds`, `./review-request`, `./dashboard` (and `.` re-exporting the `src` modules).
 - Node >= 22. No `fs`, network, AWS, GitHub or LLM SDK imports: the core is a set of pure functions plus port interfaces.
 
 ## API boundary
@@ -49,5 +49,5 @@ Rule: the core keeps the union of both sides' capabilities; neither host loses a
 | Job queue / dispatch | `queue.ts` waiting/running/done/exhausted, attempts, revivals, `rate_limited_until` | dispatch slots, `LOCK_PHASES`, `VERIFY_PHASES` | next: `JobState` + attempts/revival + lock/verify phases in one job type | both | next |
 | Holds | `doctor-holds.ts` reasons, task `HOLD`, escalation `gate()` | `factory:paused`/`factory:held`, provider hold, failure-count holds, leases, owner `Hold` at head | `holds.ts`: `Hold{key, reason, by, at, until?, head_sha?}`, `HOLD_REASONS` union, `holdActive`, `labelHolds` | every reason of both + expiry (h leases) + head-bound (h owner hold) | core |
 | Decision / summary | `auto-decide.ts` precedent answers + memory; answer `{choice,at,by}`; `session-summary.ts` `{url,session_id,at,text}` | `summarizer.py` `{summary_ja, decisions[{question_ja, options[{id,label_ja,description_ja}]}]}`; row `decision{action,reason,summary,owner_view,corrected_from}`, fixed OPTIONS, owner correction | next: `Decision{action, reason, summary, options[{id,label,description}], answer{choice,by:human\|auto,precedent?}, corrected_from?}`, `Summary{text, lang, session_id?}` | precedent/auto answer + memory (l) + option ids, i18n labels, owner correction (h) | next |
-| State store | SQLite `files/records/logs` via `store.readJson/writeJson` | S3 per-repo JSON / DynamoDB pk/sk, conditional `version`, due index, labels | `ports.ts` `StateStore{get,put,update}` + `Clock`; next: `version` (optimistic), `due()` query, log sink port | logs (l) + versioning/due index (h) | core (base), next |
+| State store | SQLite `collections/docs/logs` via `store.rows/append/doc/setDoc` | S3 per-repo JSON / DynamoDB pk/sk, conditional `version`, due index, labels | `ports.ts` `StateStore{get,put,update}` + `Clock`; next: `version` (optimistic), `due()` query, log sink port | logs (l) + versioning/due index (h) | core (base), next |
 | Config | TOML: `org`, `exclude_repos`, `[[scopes]]`, `session_summary`, `concurrency`, `github_reserve` | JSON: `allowed_owners`, `excluded_repositories`, `review_scopes`, `summarizer{}`, daily limits, `model_routing` | next: core `CoreConfig` schema with canonical names (`owners`, `excluded_repositories`, `scopes`, `summarizer`, `budget{concurrency, reserve, daily_limit}`) and per-host aliases read for one minor | all keys of both; old names accepted as aliases | next |

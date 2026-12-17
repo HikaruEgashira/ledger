@@ -127,7 +127,7 @@ or security findings, or any other approval gate in the policy.
 The queue prompt says which one applies; the ledger's `review_request.active` is the source.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and leave the row as it is.
-- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review`/`wait` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` and `CI pending` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). The queue retries a requested run that exits with the row still `queued`.
+- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` and `CI pending` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). The queue retries a requested run that exits with the row still `queued`.
 
 ## Dependency bot PRs
 
@@ -311,8 +311,8 @@ points per hour) with every other session on the same token. Spend it once:
     --message "<concise correction>" --execute
   ```
 
-- `review`, `wait_ci`, or `wait`: continue investigation or monitoring. These
-  are not human-dispatch reasons. On a requested PR, `review`/`wait` is not an
+- `review` or `wait_ci`: continue investigation or monitoring. These
+  are not human-dispatch reasons. On a requested PR, `review`/`wait_ci` is not an
   end state: send `request-changes` per "Requested vs unrequested".
 
 - If a guarded review write has an unknown outcome, verify externally that no
@@ -407,12 +407,12 @@ bun app/src/deliveryctl.ts due --auto
 release receipts from the frozen workflow, and prints a deterministic blocker
 only when it first appears or changes. Only printed rows are agent work.
 
-Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`,
+Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`, `DRAFTED`,
 `CI_PENDING`, `CI_FAILED`, `CI_INVALIDATED_DECISION`,
 `REVIEW_INVALIDATED_DECISION`, `CHANGES_REQUESTED`, `APPROVAL_CANDIDATE`,
 `MERGED`, `CLOSED`, or `SYNC_FAILED` event in the same run. `SYNC_UNAVAILABLE`
 is an agent-wide credential or network outage: do not start per-PR work;
-ask the user to restore access (e.g. `ghtkn agent unlock`) and wait. The monitor emits it once per distinct outage and re-probes every 10 minutes, so silence means the outage persists. A
+ask the user to restore access (e.g. `ghtkn agent unlock`) and wait. The monitor emits it once per distinct outage and re-probes every minute, so silence means the outage persists. A
 `SYNC_FAILED` is emitted once per new error, so silence means no new work.
 Never expose deterministic gate or classification logic in author-facing
 review messages. For `due`, dispatch
