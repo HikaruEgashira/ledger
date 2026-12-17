@@ -13,7 +13,7 @@
 
 | 経路 | 契機 | 動作 |
 | --- | --- | --- |
-| ledger の worker (`queue.ts`) | `task`・`authored` の job が終了し、`check` が非 0 (ball が自分のまま) | worker.log の stream-json から同じ session の最後のメッセージを読み、判定に当たれば同じ session を `--resume` で 1 回だけ再開する。attempt は消費しない。2 回目は失敗として扱い、通常の backoff に戻す |
+| ledger の worker (`queue.ts`) | kind 付きの job (review 以外) が非 0 で終了した (ball が自分のまま) | その実行の出力から同じ session の最後のメッセージを読み、判定に当たれば次の起動で同じ session を runner の resume で 1 回だけ再開する。再開も attempt を 1 回使う。2 回目は `failed` として記録し、通常の backoff に戻す |
 | Claude Code の Stop hook (T3 の delegate を含む) | ターンの終了 | `bun app/src/wait-nudge.ts stop-hook` が判定に当たれば `decision: block` で終了を止める。`stop_hook_active` の間は止めないため、1 回だけである |
 
 git の work tree の外 (`~/Library/Caches` の会話、単発の `claude -p`) で動くセッションには仕上げる PR が無いため、Stop hook は止めない。

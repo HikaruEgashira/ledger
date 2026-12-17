@@ -77,7 +77,7 @@ stateDiagram-v2
 
 - **ledger** は全カードを状態別に表示する。リポジトリ、タイトル、番号で検索できる。
 - **dashboard** は初期画面である。台帳の累積フローと、このホストで有効にした拡張を表示する。
-- **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。
+- **decide**: 人の判断待ちは ledger の `human_required` に並び、サイドパネルから回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。
 
 スクリーンショットはデモデータです（`bun app/src/demo.ts`）。
 
