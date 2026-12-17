@@ -13,6 +13,7 @@ import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
 import { withLedgerLock } from "./lib/util.ts";
 import { threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
+import { skillRef } from "./lib/extensions.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const TASK_LEDGER = join(ROOT, "tasks");
@@ -520,7 +521,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     ? plan.map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, recent_from: p.recent_from }))
     : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
   if (!run.length) return null;
-  return `Read ${SYNC_SKILL} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
+  return `Read ${skillRef(SYNC_SKILL)} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
 }
 
 /** Tasks whose PRs the review ledger has settled go back to the worker to report the verdict where they were asked. */

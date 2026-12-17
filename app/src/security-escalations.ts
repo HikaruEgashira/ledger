@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { localConfig } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
 import { gate } from "./escalation.ts";
+import { skillRef } from "./lib/extensions.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const EVENTS = join(ROOT, "security_escalations");
@@ -344,7 +345,7 @@ export function workerEnv(env: Record<string, string | undefined>, c: Config | n
 export const DENIED_TOOLS = ["Edit", "Write", "NotebookEdit", "Bash(gh issue close:*)", "Bash(gh issue edit:*)", "Bash(gh issue delete:*)", "Bash(gh issue transfer:*)", "Bash(aws sts assume-role:*)", "Bash(aws configure:*)"];
 /** null when the configured runner cannot enforce DENIED_TOOLS: the investigation then never starts. */
 export const workerArgs = (oneShotArgs: string[]): string[] | null => runnerFor(oneShotArgs).deny(oneShotArgs, DENIED_TOOLS);
-export const workerPrompt = (url: string, cycle: string) => `Read ${SKILL} and follow it for exactly this escalation Issue (${cycle}): ${url}`;
+export const workerPrompt = (url: string, cycle: string) => `Read ${skillRef(SKILL)} and follow it for exactly this escalation Issue (${cycle}): ${url}`;
 
 if (import.meta.main) {
   const { values: v, positionals: p } = parseArgs({

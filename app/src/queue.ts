@@ -32,6 +32,7 @@ export const CONCURRENCY = concurrency();
 export const AUTHORED_CONCURRENCY = 5;
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
 import { BACKOFF_MS, MAX_ATTEMPTS, freshJob, reconcileJob } from "../../packages/core/src/reconcile.ts";
+import { skillRef } from "./lib/extensions.ts";
 /** Times an exhausted non-task job gets a fresh budget after another worker succeeds (outage recovered). */
 export const MAX_REVIVALS = 3;
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
@@ -271,7 +272,7 @@ const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
 const JUDGE_SKILL = "skills/review-ledger-prs/references/judge.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
-export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
+export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt. */
 export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || job.attempts >= MAX_ATTEMPTS);
 export function argv(root: string, job: Job): string[] {
@@ -280,16 +281,16 @@ export function argv(root: string, job: Job): string[] {
   const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
   const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
-  if (job.kind === "judge") return oneShot(command, `Read ${JUDGE_SKILL} and follow it for exactly this pull request: ${job.url}`, tierFor("judge"));
+  if (job.kind === "judge") return oneShot(command, `Read ${skillRef(JUDGE_SKILL)} and follow it for exactly this pull request: ${job.url}`, tierFor("judge"));
   if (job.kind === "security") {
     const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
     if (!a) throw new Error("runner cannot enforce the security deny list");
     return a;
   }
   if (job.kind === "task")
-    return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
+    return oneShot(command, `Read ${skillRef(TASK_SKILL)} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
-    return oneShot(command, `Read ${RESPOND_SKILL} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
+    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
   const scope = (config.scopes ?? []).find((s: any) => s.name === job.scope);
   // Direct requests get the full review; only scoped team PRs narrow to their profile.
   const focus = scope ? ` Read ${scope.profile} and check only those viewpoints.` : "";

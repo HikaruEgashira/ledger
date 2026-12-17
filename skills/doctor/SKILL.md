@@ -11,7 +11,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 
 ## 1. Find stalled work
 
-`bun skills/doctor/doctor.ts scan [--grace-hours N]` lists the company's own work (acme PRs and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
+`bun skills/doctor/doctor.ts scan [--grace-hours N]` lists the company's own work (PRs in the configured org and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
 
 - `github`: an open PR directly requesting the user's review (from GitHub, not the ledger).
 - `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification`.

@@ -37,7 +37,7 @@ test("mention phase searches only the recent window", () => {
 });
 
 test("validate drops non-PR prs", () => {
-  const v = validate({ source: "slack", axis: "review", url: "https://example.slack.com/archives/C00000000/p1796122906605269", activity: "1", ball: "triage", prs: ["nope"] });
+  const v = validate({ source: "slack", axis: "review", url: "https://example.slack.com/archives/C00000000/p1700000000000000", activity: "1", ball: "triage", prs: ["nope"] });
   expect(v.prs).toBeUndefined();
 });
 

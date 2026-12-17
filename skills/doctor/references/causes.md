@@ -61,8 +61,8 @@
 - Fix: `UNAVAILABLE_RE` only matched "secondary rate limit"; it now also matches the primary limit, so sync halts the run without poisoning the row. Known error `github-rate-limit`.
 
 ## "Could not resolve to a Repository" on an existing repo
-- Symptom: `error` with `GraphQL: Could not resolve to a Repository with the name 'acme/<repo>'. (repository)`.
-- Confirm: `gh repo view acme/<repo>` and `gh pr view URL` succeed; the repo is not deleted or renamed.
+- Symptom: `error` with `GraphQL: Could not resolve to a Repository with the name '<org>/<repo>'. (repository)`.
+- Confirm: `gh repo view <org>/<repo>` and `gh pr view URL` succeed; the repo is not deleted or renamed.
 - Cause: transient token-scope/auth glitch on the GitHub side.
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (coderabbit#21 returned to a normal status).
 - Fix: sync retries these rows itself (`REPO_UNRESOLVED_RE`); `known-errors.ts` id `repo-unresolved-transient`.

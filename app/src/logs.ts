@@ -108,7 +108,7 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
       out.push({ source: "alert", level: "error", ts: j.finished_at ?? now, links: [j.url], msg: `queue retry exhausted (${j.attempts}/${MAX_RETRIES}); waiting for a new head or another worker to succeed` });
   const pause = store.doc<Record<string, any>>(join(root, "poller_rate_limit"), {});
   if (pause.reason === "write_token_saml_revoked" && Date.parse(pause.until) > Date.parse(now))
-    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until it is re-authorized (ghtkn acme/write)" });
+    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until the write token is re-authorized" });
   if (String(pause.reason ?? "").startsWith("token_sso_revoked:") && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: `ghtkn SSO revoked for ${pause.reason.split(":")[1]}; workers paused until re-authorized` });
   if (Date.parse(pause.until) > Date.parse(now) && !["write_token_saml_revoked"].includes(pause.reason) && !String(pause.reason ?? "").startsWith("token_sso_revoked:"))
