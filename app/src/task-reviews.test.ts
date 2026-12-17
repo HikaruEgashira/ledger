@@ -4,11 +4,11 @@ import { askReviews, prUrls, reopenOnRequest, reviewVerdict } from "./task-revie
 import { loadSources } from "./lib/sources.ts";
 import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
-const PR = "https://github.com/C-FO/x/pull/105";
+const PR = "https://github.com/acme/x/pull/105";
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
 
 test("prUrls keeps canonical PR URLs only", () => {
-  expect(prUrls([`${PR}/commits`, PR, "https://github.com/C-FO/x/issues/1", 3])).toEqual([PR]);
+  expect(prUrls([`${PR}/commits`, PR, "https://github.com/acme/x/issues/1", 3])).toEqual([PR]);
   expect(prUrls(undefined)).toEqual([]);
 });
 
@@ -37,7 +37,7 @@ test("mention phase searches only the recent window", () => {
 });
 
 test("validate drops non-PR prs", () => {
-  const v = validate({ source: "slack", axis: "review", url: "https://freee.slack.com/archives/C08HUHL0K1N/p1796122906605269", activity: "1", ball: "triage", prs: ["nope"] });
+  const v = validate({ source: "slack", axis: "review", url: "https://example.slack.com/archives/C00000000/p1700000000000000", activity: "1", ball: "triage", prs: ["nope"] });
   expect(v.prs).toBeUndefined();
 });
 

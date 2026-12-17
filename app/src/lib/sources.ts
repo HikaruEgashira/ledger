@@ -1,6 +1,7 @@
-// Work-tool connectors: each skills/sources/<name>/SOURCE.md declares how its URLs map to task ids; the body tells workers how to use its MCP server.
+// Work-tool connectors: each skills/sources/<name>/SOURCE.md (or extensions/skills/sources/<name>/SOURCE.md) declares how its URLs map to task ids; the body tells workers how to use its MCP server.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { sourceDirs } from "./extensions.ts";
 import { cardRef, sourceKey as keyOf, type SourceRule } from "../../webui/sourcekey.ts";
 
 export { cardRef };
@@ -12,7 +13,7 @@ export interface SourceDef extends SourceRule {
   path: string;
 }
 
-const DIR = resolve(import.meta.dir, "../../../skills/sources");
+const DIRS = sourceDirs();
 
 export function parseSource(text: string, path = ""): SourceDef {
   const m = /^---\n([\s\S]*?)\n---/.exec(text);
@@ -25,13 +26,17 @@ export function parseSource(text: string, path = ""): SourceDef {
 }
 
 let cache: SourceDef[] | null = null;
-export function loadSources(dir = DIR): SourceDef[] {
-  if (dir === DIR && cache) return cache;
-  const out = existsSync(dir)
-    ? readdirSync(dir).filter((n) => existsSync(join(dir, n, "SOURCE.md"))).sort().map((n) => parseSource(readFileSync(join(dir, n, "SOURCE.md"), "utf8"), join(dir, n, "SOURCE.md")))
-    : [];
-  if (dir === DIR) cache = out;
-  return out;
+const loadDir = (dir: string): SourceDef[] => existsSync(dir)
+  ? readdirSync(dir).filter((n) => existsSync(join(dir, n, "SOURCE.md"))).sort().map((n) => parseSource(readFileSync(join(dir, n, "SOURCE.md"), "utf8"), join(dir, n, "SOURCE.md")))
+  : [];
+
+/** Core connectors plus host extensions; an extension connector replaces a core one of the same name. */
+export function loadSources(dir?: string): SourceDef[] {
+  if (dir) return loadDir(dir);
+  if (cache) return cache;
+  const byName = new Map<string, SourceDef>();
+  for (const d of DIRS) for (const s of loadDir(d)) byName.set(s.name, s);
+  return (cache = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)));
 }
 
 /** Url rules only: what the browser needs to key and label links. */

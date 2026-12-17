@@ -1,5 +1,6 @@
 // Ledger `error` rows go to one top-priority triage job per error signature; known errors never reach an agent.
 import { KNOWN_ERRORS, knownError, type KnownError } from "./known-errors.ts";
+import { skillRef } from "./lib/extensions.ts";
 
 export const TRIAGE_SKILL = "skills/doctor/SKILL.md";
 /** Lower runs first: triage outranks every review, authored and task job. */
@@ -60,7 +61,7 @@ export function errorTargets(rows: Row[], known: KnownError[] = KNOWN_ERRORS): T
 }
 
 export function triagePrompt(t: { url: string; members?: string[]; error?: string }): string {
-  return `Read ${TRIAGE_SKILL} and triage exactly this ledger error group (${t.url}), skipping the scan: last_error ${JSON.stringify(t.error ?? "")} on ${(t.members ?? []).join(" ")}. ` +
+  return `Read ${skillRef(TRIAGE_SKILL)} and triage exactly this ledger error group (${t.url}), skipping the scan: last_error ${JSON.stringify(t.error ?? "")} on ${(t.members ?? []).join(" ")}. ` +
     "Diagnose the shared cause once, recover every listed row, and fix recurring causes in code. " +
     "Then add a deterministic predicate for this error to app/src/known-errors.ts (id, handling, match over the row) with a case in known-errors.test.ts, so it is never triaged again.";
 }

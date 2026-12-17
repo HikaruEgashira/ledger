@@ -64,11 +64,7 @@ Read first: the full item (conversation or ticket and its comments), `logs/decis
 
 ## Read the system's code
 
-This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner C-FO`, then `gh search code '<message text or identifier>' --owner C-FO` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
-
-## Logs asked of me
-
-When a request asks me to check logs (WAF blocks, source IPs, User-Agents, access or error logs at given times), query SIEM (`fdev-opensearch-siem` MCP: `list_indices` to find the index, then `search_index` / `count_documents` around the stated times, ±10 minutes, JST→UTC) before answering. Report what the logs show (e.g. source IP, UA, rule, count) as measured, with the index and time window used. Never reply "not checked yet" while SIEM is reachable; when it is not (index missing, access denied), name the index and query you tried, and point to the raw source the thread gives (e.g. an S3 path) as the next step. Quote only the fields asked for, never request bodies or personal data.
+This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner <org>`, then `gh search code '<message text or identifier>' --owner <org>` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
 
 ## Triage (ball `triage`)
 
