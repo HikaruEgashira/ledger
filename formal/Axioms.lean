@@ -103,3 +103,7 @@ import Formal
 #print axioms Formal.Group.fulfilled_only_by_github
 #print axioms Formal.Group.reply_enabled
 #print axioms Formal.Group.run_discharge
+#print axioms Formal.Issue.gap_human_phase_stuck
+#print axioms Formal.Issue.gap_backlog_stuck
+#print axioms Formal.Issue.gap_human_closed
+#print axioms Formal.Issue.gap_no_autonomous_done
