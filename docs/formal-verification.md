@@ -121,6 +121,14 @@ human が介入しないと done に届かない仕様は禁止です。次の�
 | AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake.py` backlog |
 | AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
 
+タスク台帳の human ボールはこの仕様を満たします。human で RECHECK_MS 経つと agent が優先度・重要度を評価し、落としてよければ stale として gave up し done にします。残す判断は評価 1 回として数え、STALE_EVALS 回使い切ると次の期限で評価せずに done にします。
+
+| ID | 仕様 | 定理 | コード |
+|---|---|---|---|
+| AU4 | 評価は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
+| AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue`、`staleGaveUp` |
+| AU6 | ステップがないのは done だけで、agent だけの run は STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
+
 ## 証明の要点
 
 Issue 1 件の状態は `formal/Formal/Issue.lean` の `St` (phase、attempts、retirements、progress、manual、provider hold、paused、evidence、evidence の出所) です。遷移 `apply` の 19 個の event はそれぞれコードの 1 手に対応し、対応はファイル冒頭の表にあります。

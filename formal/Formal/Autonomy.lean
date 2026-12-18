@@ -45,3 +45,57 @@ theorem gap_no_autonomous_done (s : St) (hp : s.phase = .triage) :
   simp_all
 
 end Formal.Issue
+
+/-
+Task ledger human ball (app/src/tasks.ts recheckDue, staleGaveUp, STALE_EVALS). A task waiting on a human is
+rechecked by the agent; each recheck either settles it (done, including a stale give-up on low priority) or keeps
+it and counts one evaluation. Once STALE_EVALS evaluations are spent the next due point closes it without another
+evaluation. No event here is a human's: the human answer is not needed for termination.
+-/
+namespace Formal.Task
+
+/-- app/src/tasks.ts STALE_EVALS -/
+def STALE_EVALS : Nat := 3
+
+inductive Ball | human | done
+  deriving DecidableEq, Repr
+
+structure St where
+  ball : Ball
+  rechecks : Nat
+  deriving DecidableEq, Repr
+
+inductive Event
+  | recheckKeep    -- the agent judges it still worth keeping (`check`)
+  | recheckSettle  -- the agent settles it or gives it up as stale (`record --ball done`)
+  | staleGaveUp    -- tasks.ts closeStale after STALE_EVALS evaluations
+  deriving DecidableEq, Repr
+
+def apply : Event → St → Option St
+  | .recheckKeep, s =>
+      if s.ball = .human ∧ s.rechecks < STALE_EVALS then some { s with rechecks := s.rechecks + 1 } else none
+  | .recheckSettle, s => if s.ball = .human ∧ s.rechecks < STALE_EVALS then some { s with ball := .done } else none
+  | .staleGaveUp, s => if s.ball = .human ∧ STALE_EVALS ≤ s.rechecks then some { s with ball := .done } else none
+
+/-- Remaining evaluations plus one for the close: strictly decreases on every step, 0 at done. -/
+def rank (s : St) : Nat := if s.ball = .done then 0 else STALE_EVALS - s.rechecks + 1
+
+/-- AU4 (termination): every step strictly decreases the rank, so evaluation cannot loop. -/
+theorem staleBound (e : Event) (s t : St) (h : apply e s = some t) : rank t < rank s := by
+  cases e <;> simp only [apply] at h <;> split at h <;> simp at h <;> subst h <;>
+    rename_i hc <;> obtain ⟨hb, hr⟩ := hc <;> simp [rank, hb] <;> omega
+
+/-- AU5 (progress): a task waiting on a human always has an agent step; it never waits for the human. -/
+theorem human_has_step (s : St) (hb : s.ball = .human) : ∃ e t, apply e s = some t := by
+  by_cases hr : s.rechecks < STALE_EVALS
+  · exact ⟨.recheckSettle, { s with ball := .done }, by simp [apply, hb, hr]⟩
+  · exact ⟨.staleGaveUp, { s with ball := .done }, by simp [apply, hb]; omega⟩
+
+/-- AU6 (autonomy): done is the only state without a step, so every run of agent steps ends at done, within
+STALE_EVALS + 1 steps. -/
+theorem stuck_only_done (s : St) (h : ∀ e, apply e s = none) : s.ball = .done := by
+  cases hb : s.ball
+  · obtain ⟨e, t, he⟩ := human_has_step s hb; simp [h e] at he
+  · rfl
+
+end Formal.Task
