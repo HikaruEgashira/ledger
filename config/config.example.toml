@@ -12,6 +12,7 @@ launchd_label_prefix = "com.example"
 # notify_user = "your-github-login"
 # Optional: checks that pass only after an approval (a required-review check). They never count as failed CI,
 # for reviews or your own PRs. Match the check name or "workflow / name", case-insensitive. Default: none.
+# Never list a job held by a deployment environment (deployment_environments): it must stay pending so the review waits, opens the environment, and approves the PR only after that job's results.
 # approval_gated_checks = ["example-approval-check"]
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"
@@ -30,7 +31,7 @@ launchd_label_prefix = "com.example"
 # Optional: inbound security escalations. Issues an alert pipeline files with `label`, by one of `authors`
 # and carrying the hidden `marker` (all three) become read-only investigation jobs that run before every other
 # job (app/src/security-escalations.ts, skills/triage-security-escalation). Anything else with the label is never acted on.
-# The lifecycle (open, close, reopen, investigation, verified closure) goes to logs/security-escalations.jsonl;
+# The lifecycle (open, close, reopen, investigation, verified closure) goes to the security_escalations table;
 # `bun app/src/security-escalations.ts stats` reports time to verified closure (only a completed close by a known human over this cycle's supported strong, settled 24h) and what is still unresolved.
 # respond = false ingests and tracks only. claim_label is the human label that hands the Issue to this ledger
 # so a remote factory leaves it alone (added once per cycle with claim_app). aws_profile is the only AWS
@@ -50,6 +51,9 @@ launchd_label_prefix = "com.example"
 # Owners whose issues hold plans, searched before a question reaches the human (app/src/escalation.ts; default: org).
 # plan_owners = ["example-org"]
 # Extra search terms per connector (own names/handles, watched topics): task_<name>_keywords; hits go to triage.
+# Slack threads become tasks only when they mention me / task_people, are DMs, or sit in alert or own channels.
+# task_slack_own_channels = ["C0123TEAM"]
+# task_slack_mention_ids = ["S0123MYGROUP"]  # my user groups
 # task_jira_keywords = ["your-handle", "\"exact phrase\""]
 # Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).
 # [[task_people]]
@@ -69,7 +73,7 @@ launchd_label_prefix = "com.example"
 # task_stale_days = 7
 # Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.
 # task_theirs_done_days = 30
-# Run launchd jobs only in this hour window (start inclusive, end exclusive); omit to run always.
+# Run active_hours_only jobs and worker starts only in this hour window (start inclusive, end exclusive); omit to run always.
 # active_hours_start = 9
 # active_hours_end = 18
 # active_hours_tz = "Asia/Tokyo"
@@ -80,16 +84,16 @@ launchd_label_prefix = "com.example"
 # Optional: coexist with another reviewer of the same login (e.g. a remote ledger).
 # direct_requests = false skips intake of direct review requests; exclude_reviewers keeps the
 # scope poller off PRs that request or already have a review from these logins;
-# disabled_jobs (launchd/<job>.plist.in names) are unloaded and not rendered by scripts/install-launchd.sh.
+# disabled_jobs: legacy "review-<job>" names still turn a scheduled job off (prefer [jobs.<name>] enabled = false).
 # direct_requests = false
 # exclude_reviewers = ["your-github-login"]
 # A [[scopes]] entry with claim_reviewed = true ignores the global exclude_reviewers (this ledger owns those PRs).
 # A [[scopes]] entry with review_required = true (and no repo/authors) selects every org PR blocked on a required review.
 # A [[scopes]] entry with stale_hours = N selects only PRs not updated for N hours and not draft, on every poll; stale_hours alone (no repo/authors) covers the whole org.
 # concurrency = 50   # review workers running at once
-# claude_daily_usd = 0          # Claude spend (USD as the CLI reports) per trailing 24 h; above it only requested reviews start. 0 = off
 # run_debounce_minutes = 10     # no restart on the same URL and head within this gap after the last exit
-# run_daily_per_url = 6         # starts per URL per trailing 24 h
+# run_burst_per_url = 3         # starts per URL per burst window
+# run_burst_hours = 4           # burst window length
 # ci_pending_hold_minutes = 120 # a review waits this long for pending CI to settle before starting anyway
 # github_reserve = 1000   # GitHub API calls (REST and GraphQL) kept free for other sessions; workers start only above it
 # approved_merge = true: once this ledger verifies its approval, reviewctl-serve lands the PR the way own PRs land: merge now when ready, otherwise enable GitHub auto-merge (as authored_auto_merge_app).
@@ -99,13 +103,21 @@ launchd_label_prefix = "com.example"
 # exclude_repos = ["example-org/skip-repo"]
 # A [[scopes]] entry with exclude_repo_patterns = ["example-org/terraform-*"] drops matching repos after search (no 256-char query limit).
 # A [[scopes]] entry with max_age_days = N skips PRs not updated for N days (long-abandoned bulk PRs).
-# disabled_jobs = ["review-request-sync"]
+# Syncs and pollers run inside serve (app/src/scheduler.ts). Override or turn one off, or add your own:
+# [jobs.task-sync]
+# every_seconds = 300
+# [jobs.retro]
+# enabled = false
+# [jobs.my-sync]            # a name with no built-in adds a job; "bun:" runs a repo script with serve's bun
+# cmd = ["bun:app/src/my-sync.ts"]
+# every_seconds = 600
+# active_hours_only = true
 # gh binary for launchd jobs; set it when `gh` on PATH is a wrapper that swaps identity (it decides who @me is).
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
 # session_summary = true: right after a worker exits, resume its session (prompt cache still warm) and store the agent's own summary for the sidebar.
-# worker_command is the agent runner port (docs/agent-runner.md): any command that reads the prompt after -p and
-# prints stream-json results. Its credentials stay with the runner; ledger never reads or refreshes them.
+# worker_command is the agent runner port (docs/agent-runner.md); an adapter in app/src/lib/runner.ts handles each runner
+# (Claude Code below, or e.g. ["codex", "exec", "--json", "<prompt>"]). Credentials stay with the runner; ledger never reads them.
 worker_command = [
   "/usr/bin/env",
   "LANG=en_US.UTF-8",
@@ -116,6 +128,11 @@ worker_command = [
   "-p",
   "/review-ledger-prs Process the ledger targets exactly once, then exit.",
 ]
+# Per-kind runner overrides (review, authored, task, triage, security, retro); unlisted kinds use worker_command.
+# escalate: the stronger runner that takes every last attempt and any question a worker would send to the human; only it may reach the human.
+# retro_pr_app = "owner/app"   # GHTKN_APP the daily retro opens its PR with
+# [worker_commands]
+# retro = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
 
 # Team scopes polled by app/src/review-poller.ts. Use exactly one of repo or authors (+ repos); optional title narrows by PR title.
 [[scopes]]
@@ -131,3 +148,8 @@ profile = "skills/review-ledger-prs/references/team-review-profile.md"
 
 # A worker that hits the Claude usage limit (429) pauses every start until the reset it names.
 # To keep going on another login, put a wrapper in worker_command that retries the run there; the queue does not switch accounts.
+
+# Optional: read-only AWS profiles task workers may use, by account ID (app/src/aws-profiles.ts).
+# Entries whose profile name does not contain "readonly"/"read-only" are ignored; workers inherit no other AWS credentials.
+# [aws_profiles]
+# "123456789012" = "example-staging/AWSReadOnlyAccess"

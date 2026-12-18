@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 // Self-improving model routing: each scope is a module whose model is promoted to haiku or demoted back only through a verifier gate.
+import * as store from "./store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { evolve as coreEvolve, type Learned as CoreLearned, type TierPolicy } from "../../../packages/core/src/tiers.ts";
 
 const ROOT = resolve(import.meta.dir, "../../..");
-export const OUTCOMES = join(ROOT, "logs/tiers/outcomes.jsonl");
-export const LEARNED = join(ROOT, "logs/tiers/learned.json");
+export const OUTCOMES = join(ROOT, "tier_outcomes");
+export const LEARNED = join(ROOT, "tier_learned");
 
 export interface Tier {
   model: string;
@@ -44,13 +45,12 @@ export function tierFor(scope: string, learned: Learned = readLearned()): Tier |
 }
 
 export function record(o: Outcome, path = OUTCOMES) {
-  mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, JSON.stringify(o) + "\n");
+  store.append(path, o);
 }
 
 export function readLearned(path = LEARNED): Learned {
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    return store.doc<Learned>(path, {});
   } catch {
     return {};
   }
@@ -82,22 +82,11 @@ export function evolve(outcomes: Outcome[], learned: Learned, now = Date.now()):
 }
 
 export function readOutcomes(path = OUTCOMES): Outcome[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((l) => {
-      try {
-        return [JSON.parse(l) as Outcome];
-      } catch {
-        return [];
-      }
-    });
+  return store.rows<Outcome>(path);
 }
 
 if (import.meta.main) {
   const { learned, changes } = evolve(readOutcomes(), readLearned());
-  mkdirSync(dirname(LEARNED), { recursive: true });
-  writeFileSync(LEARNED, JSON.stringify(learned, null, 2) + "\n");
+  store.setDoc(LEARNED, learned);
   console.log(changes.length ? changes.join("\n") : "tiers: no change");
 }

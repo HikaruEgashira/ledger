@@ -2,22 +2,25 @@
 import * as store from "./lib/store.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
-import { oneShot } from "./lib/worker.ts";
+import { commandFor, oneShot } from "./lib/worker.ts";
+import { events, runnerFor } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
-import { GATED_KINDS, record, tierFor } from "./lib/tiers.ts";
+import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
-import { summarize, withSessionId } from "./session-summary.ts";
+import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, reviewAgents } from "./reviewctl/core.ts";
+import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { blockWorkerReadiness, readWorkerReadiness, WORKER_AUTH_UNAVAILABLE_RE } from "./lib/token-sso.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
 export function concurrency(cfg: Record<string, any> = localConfig()): number {
@@ -29,18 +32,19 @@ export const CONCURRENCY = concurrency();
 export const AUTHORED_CONCURRENCY = 5;
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
 import { BACKOFF_MS, MAX_ATTEMPTS, freshJob, reconcileJob } from "../../packages/core/src/reconcile.ts";
-/** Times an exhausted job gets a fresh budget after another worker succeeds (outage recovered). */
+import { skillRef } from "./lib/extensions.ts";
+/** Times an exhausted non-task job gets a fresh budget after another worker succeeds (outage recovered). */
 export const MAX_REVIVALS = 3;
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 
-/** An unrequested clean exit was the worker's own hold; a requested one owes a verdict, so it revives like an outage (Lean RQ22). */
-export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number; requested?: boolean; kind?: string; revivals?: number }): boolean =>
-  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && (j.exit_code !== 0 || (!j.kind && !!j.requested)) && (j.revivals ?? 0) < MAX_REVIVALS;
+/** Clean exits are holds, not outages; exhausted holds wait for a change in the PR inputs. */
+export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number | null; requested?: boolean; kind?: string; revivals?: number }): boolean =>
+  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && j.exit_code !== 0 && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;
-  kind?: "authored" | "task" | "triage" | "security";
+  kind?: "authored" | "task" | "triage" | "security" | "judge";
   scope: string;
   head: string;
   updated: string;
@@ -57,9 +61,13 @@ export interface Job {
   revivals?: number;
   /** Another worker succeeded since this job's latest failure, so that failure is the PR's own and an outage revival does not apply. */
   peer_ok?: boolean;
-  /** Model override this attempt ran on; "default" means worker_command as configured. */
+  /** Model override this attempt ran on; "default" means the kind's configured command. */
   model?: string;
-  /** Claude session pinned for this attempt (--session-id), resumed afterwards for its summary. */
+  /** Runner adapter name (runner.ts). */
+  provider?: string;
+  /** A worker handed this job to the escalate runner (worker_commands.escalate). */
+  escalate?: boolean;
+  /** Runner session for this attempt, resumed afterwards for nudges and summaries. */
   session_id?: string;
   /** worker.log size when this attempt started, so its exit can read only its own output. */
   log_offset?: number;
@@ -86,7 +94,7 @@ export interface Target {
   origin?: import("./security-escalations.ts").OriginCheck;
   url: string;
   /** "authored": the user's own PR, answered by the respond prompt instead of a review. */
-  kind?: "authored" | "task" | "triage" | "security";
+  kind?: "authored" | "task" | "triage" | "security" | "judge";
   scope: string;
   head: string;
   updated: string;
@@ -144,6 +152,15 @@ export function selfApprovedHead(r: Row, selves: Set<string>): boolean {
   return last?.state === "APPROVED" && last?.commit?.oid === head;
 }
 
+/** My confirmed change request still stands on the current head: until the author pushes or re-requests, a run only reaches the same hold. */
+export function authorTurn(r: Row, selves: Set<string>): boolean {
+  const head = r.live?.headRefOid;
+  const cr = r.change_request;
+  if (!head || cr?.head_sha !== head || cr?.write_outcome !== "confirmed") return false;
+  const mine = ((r.live?.latestReviews ?? []) as Row[]).filter((v) => selves.has(String(v?.author?.login ?? "").toLowerCase()));
+  return mine.length > 0 && mine.every((v) => v?.state === "CHANGES_REQUESTED");
+}
+
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
@@ -159,6 +176,8 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (kind === "verify") { out.push(base); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     const requested = isRequested(reqs);
+    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(requested ? { requested } : {}) }); continue; }
+    if (!requested && authorTurn(r, selves)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
     const trigger = asks.length ? JSON.stringify(asks) : undefined;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
@@ -194,11 +213,13 @@ export function plan(
         Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
-    if (!next[t.url]) next[t.url] = freshJob(t, iso);
+    // A judged row turns from a judge job into a review job (or back): the old job's outcome says nothing about the new kind.
+    if (!next[t.url] || (next[t.url].kind !== t.kind && next[t.url].state !== "running")) next[t.url] = freshJob(t, iso);
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
-    .sort((a, b) => a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
+    // Someone waits on a requested job, so it starts before any backlog (e.g. a mass re-judge).
+    .sort((a, b) => Number(!!b.requested) - Number(!!a.requested) || a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
   // Own-PR responders and work-tool task workers each get their own cap.
   const busy: Record<string, number> = {};
   for (const j of Object.values(next)) if (j.state === "running" && j.kind) busy[j.kind] = (busy[j.kind] ?? 0) + 1;
@@ -218,11 +239,7 @@ export function plan(
 }
 
 /** The worker's argv resuming `sessionId` with `prompt` in place of the task prompt. */
-export function resumeArgs(args: string[], sessionId: string, prompt: string): string[] {
-  const i = args.lastIndexOf("-p");
-  if (i < 0) return args;
-  return [...args.slice(0, i), "--resume", sessionId, "-p", prompt];
-}
+export const resumeArgs = (args: string[], sessionId: string, prompt: string): string[] => runnerFor(args).resume(args, sessionId, prompt);
 
 export function pidAlive(pid: number): boolean {
   try {
@@ -240,36 +257,46 @@ function workerAlive(pid: number, q: Queue): boolean {
   return !!url && exec(["ps", "-o", "command=", "-p", String(pid)]).stdout.includes(url);
 }
 
-export const queuePath = (root: string) => join(root, "logs/queue.json");
+export const queuePath = (root: string) => join(root, "queue");
 
 export function readQueue(root: string): Queue {
-  return store.readJson(queuePath(root), {});
+  return store.map(queuePath(root));
 }
 
 function writeQueue(root: string, q: Queue) {
-  store.writeJson(queuePath(root), q, 2);
+  store.setMap(queuePath(root), q);
 }
 
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
+const JUDGE_SKILL = "skills/review-ledger-prs/references/judge.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
-export const reviewPrompt = (prompt: string): string => `Read ${REVIEW_SKILL} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
+export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
+/** The escalate runner takes a job a worker handed off, and every job's last attempt. */
+export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || job.attempts >= MAX_ATTEMPTS);
 export function argv(root: string, job: Job): string[] {
   const config = localConfig(join(root, "config/config.toml"));
-  const command: string[] = config.worker_command;
+  const esc = escalated(job, config);
+  const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
+  const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
-  if (job.kind === "security") return securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
+  if (job.kind === "judge") return oneShot(command, `Read ${skillRef(JUDGE_SKILL)} and follow it for exactly this pull request: ${job.url}`, tierFor("judge"));
+  if (job.kind === "security") {
+    const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
+    if (!a) throw new Error("runner cannot enforce the security deny list");
+    return a;
+  }
   if (job.kind === "task")
-    return oneShot(command, `Read ${TASK_SKILL} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
+    return oneShot(command, `Read ${skillRef(TASK_SKILL)} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
-    return oneShot(command, `Read ${RESPOND_SKILL} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
+    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
   const scope = (config.scopes ?? []).find((s: any) => s.name === job.scope);
   // Direct requests get the full review; only scoped team PRs narrow to their profile.
   const focus = scope ? ` Read ${scope.profile} and check only those viewpoints.` : "";
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
-    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run."
+    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed."
     : " I am not a requested reviewer on this PR: approve when every gate passes, otherwise write nothing to the PR.";
   const edit = job.editable
     ? " A dependency bot opened this PR, so nobody else will act on it: fix its blockers yourself (see \"Dependency bot PRs\" in the skill) by pushing to its head branch, then review the new head."
@@ -298,15 +325,8 @@ function zoned(y: number, mo: number, d: number, h: number, mi: number, tz: stri
 
 /** If worker output shows the account's usage limit (429), when to try again; otherwise null. */
 export function rateLimitUntil(output: string, now: number): number | null {
-  let msg: string | null = null;
-  for (const line of output.split("\n")) {
-    if (!line.includes('"api_error_status":429')) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r.type === "result" && r.api_error_status === 429) msg = String(r.result ?? "");
-    } catch {}
-  }
-  if (msg === null) return null;
+  const msg = events(output).findLast((e) => e.rateLimit !== undefined)?.rateLimit;
+  if (msg === undefined) return null;
   const m = /resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i.exec(msg);
   if (!m) return now + RATE_LIMIT_FALLBACK_MS;
   const tz = m[6] ?? "UTC";
@@ -326,10 +346,10 @@ export function rateLimitUntil(output: string, now: number): number | null {
   }
 }
 
-export const rateLimitPath = (root: string) => join(root, "logs/review-poller/rate-limit.json");
+export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
 /** Epoch ms until which no worker may start, or 0. */
 export function pausedUntil(root: string): number {
-  const until = Date.parse(store.readJson<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
+  const until = Date.parse(store.doc<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
   return Number.isFinite(until) ? until : 0;
 }
 
@@ -358,12 +378,23 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
   const job = q[url];
   if (!job || job.pid !== pid) return;
   job.exit_code = code;
-  const output = readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
+  const own = adoptRunSession(root, job);
+  const output = own ?? readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
+  const session = own === null ? job.session_id : undefined; // a tee'd run's output is its own: no session filter
+  if (WORKER_AUTH_UNAVAILABLE_RE.test(output) || WRITE_REVOKED_RE.test(output)) {
+    job.error = "worker_auth_unavailable";
+    blockWorkerReadiness(root, "ghtkn authentication unavailable");
+  }
+  // A handed-off question reruns on the escalate runner without spending an attempt.
+  if (!job.escalate && store.rows<{ url: string; at: string }>(join(root, "ai_escalations")).some((h) => h.url === url && h.at >= (job.started_at ?? ""))) {
+    Object.assign(job, { escalate: true, exit_code: 1, attempts: Math.max(0, job.attempts - 1) });
+    console.log(JSON.stringify({ event: "AI_ESCALATED", url, at: new Date().toISOString() }));
+  }
   if (WRITE_REVOKED_RE.test(output)) {
     // Pause only: the job itself settles as usual, so the paused review reruns once the token is re-authorized.
     const until = Date.now() + CONFIG_PAUSE_MS;
     if (until > pausedUntil(root)) {
-      store.writeJson(rateLimitPath(root), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason: "write_token_saml_revoked" }, 2);
+      store.setDoc(rateLimitPath(root), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason: "write_token_saml_revoked" });
       console.log(JSON.stringify({ event: "WRITE_TOKEN_REVOKED", until: new Date(until).toISOString(), url }));
     }
   }
@@ -373,35 +404,53 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
       if (until > pausedUntil(root)) {
-        store.writeJson(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString() }, 2);
+        store.setDoc(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString(), reason: configFailed(code) ? "worker_config_failed" : "provider_rate_limit" });
         console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url }));
       }
     }
   }
   if (code !== 0 && !job.rate_limited_until && job.kind && job.session_id) {
     // The check says the ball is still mine; a final message that only promises to wait is not an outcome.
-    const last = finalMessage(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), job.session_id);
+    const last = finalMessage(output, session);
     if (needsNudge(last)) {
       const outcome = job.nudged ? "failed" : "resumed";
       if (!job.nudged) Object.assign(job, { nudge_session: job.session_id, nudged: true });
       const ev = { event: "WAIT_DECLARED", url, outcome, attempt: job.attempts, at: new Date().toISOString(), tail: last.slice(-200) };
-      store.appendText(join(root, "logs/wait-declared.jsonl"), JSON.stringify(ev) + "\n");
+      store.append(join(root, "wait_declared"), ev);
       console.log(JSON.stringify(ev));
     }
   }
   writeQueue(root, q);
   if (job.session_id)
     appendRun(root, { event: "exit", at: new Date().toISOString(), url, kind: job.kind ?? "review", session_id: job.session_id, exit_code: code,
-      ...runUsage(readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0), job.session_id) });
+      ...(job.provider ? { provider: job.provider } : {}),
+      ...runUsage(output, session) });
   if (job.rate_limited_until) return; // the limit says nothing about this PR or model tier
-  if (job.kind && GATED_KINDS.has(job.kind) && !launchFailed(code))
-    record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "logs/tiers/outcomes.jsonl"));
+  if (job.error === "worker_auth_unavailable") return;
+  if (job.kind && GATED_KINDS.has(job.kind) && job.model !== "escalate" && !launchFailed(code))
+    record({ scope: job.scope, kind: job.kind, model: job.model ?? "default", ok: code === 0, at: new Date().toISOString() }, join(root, "tier_outcomes"));
   console.log(JSON.stringify({ event: code === 0 ? "QUEUE_DONE" : "QUEUE_FAILED", url, exit_code: code, at: new Date().toISOString() }));
 }
 
 // Exit codes land in a file so a serve restart cannot lose them and turn a finished review into a retry.
 export const exitPath = (root: string, url: string) =>
   join(root, "logs/review-poller/exit", new Bun.CryptoHasher("sha1").update(url).digest("hex"));
+
+/** Take the session id a runner assigned itself from this run's tee'd log, and map it to the job in the shared log. */
+/** Returns that run's own output, or null when the run was not tee'd (its lines carry their session id in the shared log). */
+export function adoptRunSession(root: string, job: Job): string | null {
+  if (!job.session_id) return null;
+  const path = runLogPath(root, job.session_id);
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf8");
+  rmSync(path, { force: true });
+  const id = events(text).find((e) => e.started && e.session)?.session;
+  if (id && id !== job.session_id) {
+    job.session_id = id;
+    appendFileSync(join(root, "logs/review-poller/worker.log"), JSON.stringify({ type: "system", subtype: "init", session_id: id, prompt: job.url }) + "\n");
+  }
+  return text;
+}
 
 /** Fill exit codes of running jobs from durable exit files. */
 export function settleExits(q: Queue, read: (url: string) => string | null): Queue {
@@ -423,15 +472,19 @@ const readExit = (root: string) => (url: string) => {
 
 // The respond worker's own exit is not the verdict: the job is done only when a live re-check shows the ball left the author.
 // The shell exits with the verdict itself: recordExit takes the child's exit code, so a trailing echo would turn every failure into 0.
-const SCRIPT = '"$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+/** Runs "$@" with its output also in $QUEUE_RUN_LOG when set, keeping the runner's exit status. */
+const RUN = 'run() { if [ -z "$QUEUE_RUN_LOG" ]; then "$@"; return $?; fi; mkdir -p "$(dirname "$QUEUE_RUN_LOG")"; { "$@" 2>&1; echo $? > "$QUEUE_RUN_LOG.code"; } | tee "$QUEUE_RUN_LOG"; c=$(cat "$QUEUE_RUN_LOG.code" 2>/dev/null || echo 1); rm -f "$QUEUE_RUN_LOG.code"; return $c; }; ';
+export const runLogPath = (root: string, id: string) => join(root, "logs/review-poller/runs", `${id}.log`);
+const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // A live pre-check skips the agent when the ball already left the author since the ledger was synced.
-const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
-const TASK_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // An escalation is done only when its current cycle carries an investigation record.
-const SECURITY_SCRIPT = '"$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
 let lastGithubBlock: string | null = null;
 function startBudget(root: string, running: number, now: number): number {
+  if (!readWorkerReadiness(root).ready) return 0;
   // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
   // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
   if (now < pausedUntil(root)) return 0;
@@ -457,11 +510,13 @@ function logHold(url: string, reason: string | null): string | null {
 
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
   const q = settleExits(readQueue(root), readExit(root));
+  for (const j of Object.values(q)) if (j.state === "running" && j.exit_code != null) adoptRunSession(root, j);
   const wanted = [
     ...errorTargets(rows), ...targets(rows),
     ...authored.map((t) => ({ ...t, kind: "authored" as const })),
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
-    ...security.map((t) => ({ ...t, kind: "security" as const })),
+    // An investigation only runs on a runner that enforces its tool deny list.
+    ...(securityArgs(oneShot(commandFor(localConfig(join(root, "config/config.toml")), "security"), "")) ? security : []).map((t) => ({ ...t, kind: "security" as const })),
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
@@ -488,37 +543,43 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.session_id = resume ?? crypto.randomUUID();
         const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env: NodeJS.ProcessEnv = {
-          ...(job.kind === "security" ? securityEnv(process.env) : process.env),
+          ...(job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           LEDGER_JOB: "1",
+          ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}),
           QUEUE_EXIT_FILE: exit,
           QUEUE_URL: job.url,
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
           QUEUE_TASKS: join(root, "app/src/tasks.ts"),
           QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
+          QUEUE_AWS_PROFILES: join(root, "app/src/aws-profiles.ts"),
         };
-        const child = spawn("/bin/sh", ["-c", job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : SCRIPT, "sh", ...args], {
+        const runner = runnerFor(args);
+        // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
+        if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
+        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : SCRIPT), "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
           env,
         });
-        const sid = job.session_id;
         child.on("error", (e) => console.error(`error: queue spawn ${job.url}: ${e.message}`));
         child.on("exit", (code) => {
           recordExit(root, job.url, child.pid, code);
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
-          if (localConfig(join(root, "config/config.toml")).session_summary === true && !launchFailed(code)) void summarize(root, job.url, args, sid, env);
+          const sid = readQueue(root)[job.url]?.session_id;
+          if (localConfig(join(root, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env);
         });
         child.unref();
         job.pid = child.pid;
-        job.model = tierFor(job.scope)?.model ?? "default";
+        job.provider = runner.name;
+        job.model = escalated(job, cfg) ? "escalate" : runner.tiered ? tierOf(job.scope)?.model ?? "default" : "default";
         if (!resume) {
           const target: Target | undefined = wanted.find((item) => item.url === job.url && item.kind === job.kind && item.head === job.head && item.updated === job.updated);
           const security = job.kind === "security";
-          appendRun(root, { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: sid, model: job.model,
+          appendRun(root, { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: job.session_id, model: job.model, ...(job.provider ? { provider: job.provider } : {}),
             decision: target?.decision, origin: target?.origin,
             launch: { runner_configured: !!args[0], profile_selected: security ? !!env.AWS_PROFILE : null,
               deny_list_present: security ? args.includes("--disallowedTools") && DENIED_TOOLS.every((tool) => args.includes(tool)) : null },

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (tasks.jsonl) on the same queue as PRs: review = they asked me, respond = I asked them.
+// Work-tool tasks (skills/sources/*: Slack threads, Jira issues, ...) as an event inbox (the tasks table) on the same queue as PRs: review = they asked me, respond = I asked them.
 import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
@@ -13,9 +13,10 @@ import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
 import { withLedgerLock } from "./lib/util.ts";
 import { threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
+import { skillRef } from "./lib/extensions.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const TASK_LEDGER = join(ROOT, "tasks.jsonl");
+export const TASK_LEDGER = join(ROOT, "tasks");
 export const SYNC_SKILL = "skills/sync-tasks/SKILL.md";
 export const RESPOND_SKILL = "skills/respond-tasks/SKILL.md";
 
@@ -47,6 +48,8 @@ export interface TaskRow {
   for?: string;
   /** "keyword": found only by a keyword search, not addressed to me; report by DM, never act in the thread. */
   via?: "keyword";
+  /** false: a Slack thread that names neither me nor a watched person; it never reaches a worker. */
+  involved?: boolean;
   ball: Ball;
   /** Source activity key (latest message time, issue updated); a change is new work. */
   activity: string;
@@ -55,11 +58,15 @@ export interface TaskRow {
   question?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
+  /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
+  rechecked_at?: string;
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
-  /** PRs the request names (from sync). */
+  /** PRs the request names (from sync): candidates only, never reviewed on their own. */
   prs?: string[];
+  /** PRs a worker judged asked of me (`tasks.ts review`), not yet in the review ledger; cleared once handed over. */
+  review_asks?: string[];
   /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
   reviews?: string[];
   /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
@@ -70,14 +77,16 @@ export interface TaskRow {
   replied?: { url: string; at: string; prs: string[] };
   intake_at: string;
   synced_at: string;
+  /** When a worker last recorded the ball: unthreaded activity up to then is the worker's own edit. */
+  recorded_at?: string;
 }
 
 
 export function readTasks(path = TASK_LEDGER): TaskRow[] {
-  return (store.readText(path) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<TaskRow>(path);
 }
 /** Lifecycle log for Task metrics: created on first write, closed/reopened when ball enters/leaves done. */
-export const eventsPath = (ledger: string) => join(dirname(ledger), "logs", "task-events.jsonl");
+export const eventsPath = (ledger: string) => join(dirname(ledger), "task_events");
 export type TaskLifecycleEvent = { id: string; at: string; kind: "created" | "closed" | "reopened" };
 export function lifecycleEvents(prev: TaskRow[], next: TaskRow[], at: string): TaskLifecycleEvent[] {
   const before = new Map(prev.map((r) => [r.id, r]));
@@ -92,13 +101,13 @@ export function lifecycleEvents(prev: TaskRow[], next: TaskRow[], at: string): T
   return out;
 }
 export function readTaskEvents(path = TASK_LEDGER): TaskLifecycleEvent[] {
-  return (store.readText(eventsPath(path)) ?? "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return store.rows<TaskLifecycleEvent>(eventsPath(path));
 }
 export function writeTasks(path: string, rows: TaskRow[]): void {
   const events = lifecycleEvents(readTasks(path), rows, new Date().toISOString());
-  if (events.length) store.appendText(eventsPath(path), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  store.append(eventsPath(path), ...events);
   rows.sort((a, b) => a.id.localeCompare(b.id));
-  store.writeText(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+  store.setRows(path, rows, (r) => r.id);
 }
 
 export interface Incoming {
@@ -115,6 +124,8 @@ export interface Incoming {
   summary?: string;
   /** GitHub PR URLs the request asks me to review. */
   prs?: string[];
+  /** Slack: whether the thread names me or a watched person; set by upsert from the thread, never by the model. */
+  involved?: boolean;
   /** The conversation as the source read it, for the preview; kept in the threads table, not in the ledger. */
   thread?: ThreadMessage[];
 }
@@ -223,8 +234,13 @@ const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.pri
 
 /** Quiet time after the newest counterpart message before a woken task is worked. */
 export const QUIET_MS = 10 * 60_000;
+/** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
+export const RECHECK_MS = 2 * 86_400_000;
+export const recheckDue = (r: TaskRow, now = Date.now()) =>
+  r.ball === "human" && !!r.question && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - RECHECK_MS);
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
-  const rows = inScope(all, now);
+  // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
+  const rows = inScope(all, now, true);
   const out: TaskTarget[] = [];
   const gs = groups(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -236,9 +252,12 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
     const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
     const fresh = [r, ...members].filter((m) => m.ball === "triage");
-    if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed) continue;
+    const recheck = recheckDue(r, now);
+    if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
     // A conversation still moving is read once it pauses, not once per message.
-    if (r.ball !== "mine" && !due && !answered && !owed && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
+    // A review ask that already names its PR is complete, so it is read at once.
+    const asked = fresh.some((m) => m.axis === "review" && !m.for && m.prs?.length);
+    if (r.ball !== "mine" && !due && !answered && !owed && !asked && !recheck && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
     out.push({
       url: r.id,
       kind: "task",
@@ -247,8 +266,8 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
       head: [r.activity, ...members.map((m) => m.activity)].join("|"),
-      updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? ""].join("|"),
-      priority: r.axis === "review" ? 55 : 65,
+      updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : ""].join("|"),
+      priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
       trigger: [r.activity, ...members.map((m) => m.activity), r.answer?.at ?? ""].join("|"),
     });
   }
@@ -293,7 +312,7 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow): TaskRow {
   });
 }
 
-export const historyPath = (ledger: string) => join(dirname(ledger), "logs", "task-decisions.jsonl");
+export const historyPath = (ledger: string) => join(dirname(ledger), "task_decisions");
 export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human"): TaskRow {
   return update(path, id, (r) => {
     if (r.ball !== "human" || !r.question) throw new Error("question is stale");
@@ -301,7 +320,7 @@ export function decideTask(path: string, id: string, choice: string, custom = fa
     const c = choice.trim();
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
     const answer = { choice: c, at: new Date().toISOString(), by };
-    store.appendText(historyPath(path), JSON.stringify({ id, question: r.question, options: allowed, ...answer }) + "\n");
+    store.append(historyPath(path), { id, question: r.question, options: allowed, ...answer });
     if (r.for && c === LEAVE) return { ...r, ball: "theirs" as Ball, follow_up_at: new Date(Date.parse(answer.at) + FOLLOW_UP_MS).toISOString(), question: undefined, options: undefined, answer: undefined, note: `${r.for} 宛: 相手ボールのまま` };
     return { ...r, answer };
   });
@@ -312,7 +331,7 @@ export const settled = (r: TaskRow | undefined) => !r || (r.ball !== "mine" && r
 
 // Keyword searches rotate: a few per run, each only since its own last search, to stay under search rate limits.
 export const KEYWORDS_PER_RUN = 3;
-const keywordStatePath = (ledger: string) => join(dirname(ledger), "logs", "task-sync-keywords.json");
+const keywordStatePath = (ledger: string) => join(dirname(ledger), "task_sync_keywords");
 // Keyword state is per source; bare keys are slack's from before sources were generic.
 const kwKey = (source: string, q: string) => (source === "slack" ? q : `${source}:${q}`);
 export function keywordPlan(keywords: string[], last: Record<string, string>, now = Date.now(), perRun = KEYWORDS_PER_RUN, source = "slack"): { q: string; after: string }[] {
@@ -324,14 +343,14 @@ export function keywordPlan(keywords: string[], last: Record<string, string>, no
     .map((q) => ({ q, after: new Date(Math.max(at(q), floor)).toISOString() }));
 }
 function markKeywords(ledger: string, source: string, searched: string[], now = new Date().toISOString()): void {
-  const state = store.readJson<Record<string, string>>(keywordStatePath(ledger), {});
+  const state = store.doc<Record<string, string>>(keywordStatePath(ledger), {});
   for (const k of searched) state[kwKey(source, k)] = now;
-  store.writeJson(keywordStatePath(ledger), state);
+  store.setDoc(keywordStatePath(ledger), state);
 }
 
 // Coverage cursors per source: each run scans only from here, so a run never has to cover the whole lookback at once.
 export const LOOKBACK_MS = 14 * 86_400_000;
-const watermarkPath = (ledger: string) => join(dirname(ledger), "logs", "task-sync-watermark.json");
+const watermarkPath = (ledger: string) => join(dirname(ledger), "task_sync_watermark");
 /** Recent pass: the last day is read oldest-first from its own cursor, so a run that stops early never skips the middle. */
 export const RECENT_MS = 86_400_000;
 export type Pass = "backfill" | "recent";
@@ -341,7 +360,7 @@ const cursorKey = (source: string, pass: Pass) =>
 export function readWatermark(ledger: string, now = Date.now(), source = "slack", pass: Pass = "backfill"): string {
   const lookback = pass === "recent" ? RECENT_MS : LOOKBACK_MS;
   try {
-    const at = store.readJson<Record<string, string>>(watermarkPath(ledger), {})[cursorKey(source, pass)] ?? "";
+    const at = store.doc<Record<string, string>>(watermarkPath(ledger), {})[cursorKey(source, pass)] ?? "";
     if (Date.parse(at) > now - lookback) return at;
   } catch {}
   return new Date(now - lookback).toISOString();
@@ -353,7 +372,7 @@ export function advance(ledger: string, until: string, now = Date.now(), source 
   if (Number.isNaN(t) || t > now + 60_000) throw new Error(`invalid ${key}: ${until}`);
   const cur = readWatermark(ledger, now, source, pass);
   if (t <= Date.parse(cur)) return cur;
-  store.writeJson(watermarkPath(ledger), { ...store.readJson<Record<string, string>>(watermarkPath(ledger), {}), [key]: until });
+  store.setDoc(watermarkPath(ledger), { ...store.doc<Record<string, string>>(watermarkPath(ledger), {}), [key]: until });
   return until;
 }
 
@@ -388,11 +407,29 @@ const selfAuthors = () => {
   const v: unknown = localConfig().task_self_authors;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
 };
+/** My Slack IDs (`self_ids`, else `notify_slack_user`). */
+function slackSelfIds(): string[] {
+  const self = sourceList("slack", "self_ids");
+  const notify: unknown = localConfig().notify_slack_user;
+  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  return self;
+}
+/** Self names plus the display names a thread's `<@ID|name>` mentions give my IDs, so a renamed poster still counts as me. */
+export function selfNamesIn(thread: { text: string }[] | undefined, self: Set<string>, ids: string[]): Set<string> {
+  const out = new Set(self);
+  for (const m of thread ?? []) for (const [, id, name] of m.text.matchAll(/<@([A-Z0-9]+)\|([^>]+)>/g)) if (ids.includes(id!)) out.add(name!);
+  return out;
+}
 /** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
 export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
   if (!thread?.length || !self.size) return activity;
   const last = thread.findLast((m) => !self.has(m.author))?.at;
   return last && activityMs(last) < activityMs(activity) ? last : activity;
+}
+/** Without a thread to tell authors apart, activity no later than the worker's last record is its own edit, not the counterpart moving. */
+export function ownEditCapped(activity: string, hasThread: boolean, old: Pick<TaskRow, "activity" | "recorded_at"> | undefined): string {
+  if (hasThread || !old?.recorded_at || !newer(activity, old.activity)) return activity;
+  return activityMs(activity) <= Date.parse(old.recorded_at) ? old.activity : activity;
 }
 /** Source activity as epoch ms: ISO (Jira) or epoch-seconds ts (Slack); NaN when unknown. */
 export function activityMs(a: string): number {
@@ -409,6 +446,7 @@ const staleDays = () => {
 /** Why nobody needs to look at a row, by fixed rule on its fields; null = in the inbox. */
 export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCounterparts(), excluded = (id: string) => excludedScope(id), stale = staleDays(), now = Date.now(), latest = activityMs(r.activity)): string | null {
   if (excluded(r.id)) return "excluded_scope";
+  if (r.involved === false) return "not_involved";
   if (counterparts.has(r.counterpart.trim())) return "ignored_counterpart";
   // A watched person's item they hold: I only ever take one over when it reaches me, never chase it for them.
   if (r.for && r.ball === "theirs") return "watched_theirs";
@@ -441,14 +479,30 @@ export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDa
   return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
-const inScope = (rows: TaskRow[], now = Date.now()) => {
+const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
   const cp = ignoredCounterparts(), days = staleDays();
   // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.source === "host-resource" || !ignoreReason(r, cp, excludedScope, days, now, latest(r.id)));
+  return rows.filter((r) => {
+    if (r.source === "host-resource") return true;
+    const why = ignoreReason(r, cp, excludedScope, days, now, latest(r.id));
+    return !why || (keepStale && why === "stale");
+  });
 };
 // Alert channels: every bot alert there is a request to investigate, whoever it mentions.
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
+/** Slack IDs that make a thread mine: me (config `task_slack_self_ids`, default `notify_slack_user`), watched people, and `task_slack_mention_ids` (my user groups). */
+export function slackInvolvedIds(): Set<string> {
+  const self = slackSelfIds();
+  return new Set([...self, ...sourcePeople("slack").map((p) => p.id), ...sourceList("slack", "mention_ids")]);
+}
+/** A Slack thread is mine only when it is a DM, an alert or own channel (`task_slack_own_channels`), or a message there names or is written by one of `ids`; a missing thread is not evidence. */
+export function slackInvolved(id: string, thread: ThreadMessage[] | undefined, ids: Set<string>, alerts: Set<string>, selfNames: Set<string>): boolean {
+  const scope = id.split(":")[1] ?? "";
+  if (/^[DG]/.test(scope) || alerts.has(scope)) return true; // alerts: alert_channels plus own_channels (my team's channels)
+  if (!thread?.length) return false;
+  return thread.some((m) => ids.has(m.author) || selfNames.has(m.author) || [...ids].some((x) => m.text.includes(`<@${x}`) || m.text.includes(`<!subteam^${x}`)));
+}
 
 /** Other people whose requests also enter this inbox (visibility only; workers never act as them). */
 /** Identity is per tool: `ids` maps a source name to that person's handle there, as its connector defines "me". */
@@ -461,11 +515,18 @@ export function taskPeople(): Person[] {
 export const sourcePeople = (name: string, people = taskPeople()) =>
   people.filter((p) => typeof p.ids[name] === "string" && p.ids[name]!.trim()).map((p) => ({ name: p.name, id: p.ids[name]! }));
 
+/** Open conversations of a source, newest first: replies that do not mention me reach no search, so the main sync re-reads them. */
+export const WATCH_LIMIT = 30;
+export function watchedThreads(rows: TaskRow[], source: string, limit = WATCH_LIMIT): string[] {
+  return rows.filter((r) => r.source === source && r.ball !== "done" && !r.via && !r.for && r.involved !== false)
+    .sort((a, b) => b.activity.localeCompare(a.activity)).slice(0, limit).map((r) => r.url);
+}
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
 /** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
 export type SyncPhase = "main" | "keyword" | "mention";
 export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
-  const state = store.readJson<Record<string, string>>(keywordStatePath(path), {});
+  const state = store.doc<Record<string, string>>(keywordStatePath(path), {});
+  const rows = phase === "main" ? readTasks(path) : [];
   const plan = sources.map((s) => ({
     source: s.name,
     connector: s.path.slice(ROOT.length + 1),
@@ -475,6 +536,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     keywords: keywordPlan(sourceKeywords(s.name), state, now, KEYWORDS_PER_RUN, s.name),
     alert_channels: sourceAlertChannels(s.name),
     people: sourcePeople(s.name),
+    watch: watchedThreads(rows, s.name),
   }));
   const run = phase === "main"
     ? plan.map((p) => ({ ...p, keywords: [] }))
@@ -482,7 +544,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     ? plan.map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, recent_from: p.recent_from }))
     : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
   if (!run.length) return null;
-  return `Read ${SYNC_SKILL} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
+  return `Read ${skillRef(SYNC_SKILL)} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
 }
 
 /** Tasks whose PRs the review ledger has settled go back to the worker to report the verdict where they were asked. */
@@ -497,24 +559,23 @@ export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[]
   }
   return out;
 }
-/** Requests naming PRs: the PRs enter the review ledger and the task waits on them (linked, so they group). */
-/** New activity naming PRs the ledger already has ("もうしましたよー") asks for a fresh review, not the old verdict. */
-export const reasked = (r: TaskRow): boolean => !!r.reviews?.length && r.reviews_activity !== undefined && r.activity !== r.reviews_activity && (r.prs ?? []).some((u) => r.reviews!.includes(u));
+/** Only a worker's hand-off (`review_asks`) reaches the review ledger: a PR named in a thread, even again after a verdict, is never reviewed by itself. */
 export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
+  if (!prs.length) return false;
   const fresh = prs.filter((u) => !(r.reviews ?? []).includes(u));
-  const again = reasked(r) && prs.some((u) => (r.reviews ?? []).includes(u));
-  if (!fresh.length && !again) return false;
   Object.assign(r, {
     axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])], reviews_activity: r.activity,
+    review_asks: (r.review_asks ?? []).filter((u) => !prs.includes(u)),
     follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: fresh.length ? "レビュー台帳へ連携" : "再レビュー依頼をレビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
   });
+  if (!r.review_asks?.length) delete r.review_asks;
   return true;
 }
-/** Requests whose PRs the review ledger does not owe a review for yet (new, or re-requested): run here (launchd env with gh), retried every sync until they land. */
-export const owedReviews = (r: TaskRow): string[] =>
-  r.axis === "review" && !r.for && !r.via && (r.ball !== "done" || reasked(r)) ? (r.prs ?? []).filter((u) => !(r.reviews ?? []).includes(u) || reasked(r)) : [];
-function intakeFromTasks(path: string): void {
+/** PRs a worker handed over that have not reached the review ledger yet: retried every sync until they land. */
+export const owedReviews = (r: TaskRow): string[] => (!r.for && !r.via ? r.review_asks ?? [] : []);
+function intakeFromTasks(path: string, only?: string): void {
   for (const r of readTasks(path)) {
+    if (only && r.id !== only) continue;
     const owed = owedReviews(r);
     if (!owed.length) continue;
     const res = askReviews(owed, r.id);
@@ -642,9 +703,9 @@ if (import.meta.main) {
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
-  const need = ["record", "dispatch", "check", "decide", "show", "link", "reply"];
+  const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <JSONL|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -655,11 +716,17 @@ if (import.meta.main) {
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const self = selfAuthors();
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
-      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, self) }));
+      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, i.source === "slack" ? selfNamesIn(i.thread, self, slackSelfIds()) : self) }));
+    // Searches can ignore their filters (Codex's Slack search returned every channel for `<@me>`): only threads that involve me become tasks.
+    const ids = slackInvolvedIds(), alerts = new Set([...sourceAlertChannels("slack"), ...sourceList("slack", "own_channels")]);
+    for (const i of incoming) if (i.source === "slack" && !i.via) i.involved = slackInvolved(i.id, i.thread, ids, alerts, self);
+    const known = new Set(readTasks(path).map((r) => r.id));
+    for (const i of incoming) if (i.involved === false && !known.has(i.id)) console.error(`skip\tnot_involved\t${i.id}`);
     const db = store.dbFor(path);
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
-      const m = merge(readTasks(path), incoming.map(({ thread, ...i }) => i), now);
+      const rows = readTasks(path), have = new Set(rows.map((r) => r.id)), prev = new Map(rows.map((r) => [r.id, r]));
+      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.some((m) => m.at), prev.get(i.id)) })), now);
       writeTasks(path, m.rows);
       return m;
     });
@@ -710,9 +777,16 @@ if (import.meta.main) {
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
     const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
     if (blocked) throw new Error(blocked);
-    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined }));
+    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
+    process.exit(0);
+  }
+  if (cmd === "review") {
+    const prs = prUrls(v.pr ?? []);
+    if (!prs.length) throw new Error("--pr is required: the PRs you judged part of my conversation");
+    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])] }));
+    intakeFromTasks(path, id);
     process.exit(0);
   }
   if (cmd === "link") {
@@ -727,7 +801,7 @@ if (import.meta.main) {
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
-    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined }));
+    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined, rechecked_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`dispatched\t${id}`);
     process.exit(0);
@@ -744,7 +818,10 @@ if (import.meta.main) {
     console.log(`decided\t${id}`);
     process.exit(0);
   }
-  const r = readTasks(path).find((r) => r.id === id);
+  // A recheck that left the question standing restarts its timer, so it is not read again at once.
+  const r = recheckDue(readTasks(path).find((r) => r.id === id) ?? ({} as TaskRow))
+    ? update(path, id!, (x) => ({ ...x, rechecked_at: new Date().toISOString() }))
+    : readTasks(path).find((r) => r.id === id);
   const ok = settled(r);
   // A run that left the primary settled covers its members even when it had nothing new to record.
   if (ok) settleGroup(path, id!);

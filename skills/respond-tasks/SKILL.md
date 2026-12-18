@@ -1,6 +1,6 @@
 ---
 name: respond-tasks
-description: Act on exactly one work-tool item (Jira issue, or any connector under skills/sources) from tasks.jsonl whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
+description: Act on exactly one work-tool item (Jira issue, or any connector under skills/sources) from the `tasks` table whose ball is with the authenticated user (review axis: answer what was asked of me; respond axis: react to the counterpart or follow up on my request). Use when the queue starts a worker for a task id. Finish by moving the ball (theirs with a follow-up timer, done) or deferring to the human.
 ---
 
 # Respond to one task
@@ -9,7 +9,9 @@ You act as the user on exactly one task id from the prompt. Do not touch other t
 
 A task with `for` belongs to that watched person: never post, comment, review or update anything as them or for them, and never relay it to them. Read it. Default: `record --ball theirs --follow-up <ISO> --note "<person> 宛: 相手ボール (<why>)"` (or `--ball done` when nothing is left at all) and stop. Only when taking it over yourself is a real option (it falls in your own role and they cannot act), `dispatch <ID> --reason "<person> 宛: 巻き取るか (<what is asked, 1 line>)" --option "巻き取って自分ボールにする" --option "起票しない（相手ボールのまま）"` and stop; no other options are accepted for such a task.
 
-A task with `via: "keyword"` was found by a keyword search, not addressed to me: nobody asked me there. Never reply, react, draft, comment or join anything in the source for it, even when you could help. Report it to the user by DM as the connector's "Act" says, record it `done`, and stop. A posted reply cannot be taken back; a DM costs nobody else anything.
+A task with `via: "keyword"` was found by a keyword search, not addressed to me: nobody asked me there. Never reply, react, draft, comment or join anything in the source for it, even when you could help. Record it `done` with a one-line note as the connector's "Act" says, and stop. A posted reply cannot be taken back.
+
+Missing access is never the counterpart's business: when a login or connector needs re-authentication, a permission or SSO grant refuses, or the sandbox denies a tool you need, post, reply, react, draft or comment nothing about it in the source. Dispatch to the human with `--kind auth`, naming what failed and what it blocks, and stop.
 
 The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md` first and follow its "Act" section for how to reply and what must stay a draft there. Use that connector's MCP server for the item.
 
@@ -54,7 +56,9 @@ bun app/src/tasks.ts check <ID>   # exit 0 = done
 
 `theirs` always needs `--follow-up` (timer): default 2 business days in Asia/Tokyo, sooner if a deadline was stated. When it fires, the queue runs you again.
 
-Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence. Label each claim in a reply or note as measured (you ran or read it), inferred, or guess.
+Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence.
+
+Before anything leaves for the source (reply, comment, draft), label each claim measured (you ran or read it), inferred, guess, or unverified. The labels exist to sort, not to publish: only measured claims go out. Inferred, guessed and unverified points never appear in the source, not even marked as such (no 未確認 / 推測 / 確認できていません section); keep them in `--note`, or dispatch them to the human when the answer depends on them. If nothing measured answers the request, post nothing and dispatch.
 
 ## Memory
 
@@ -62,11 +66,7 @@ Read first: the full item (conversation or ticket and its comments), `logs/decis
 
 ## Read the system's code
 
-This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner acme`, then `gh search code '<message text or identifier>' --owner acme` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
-
-## Logs asked of me
-
-When a request asks me to check logs (WAF blocks, source IPs, User-Agents, access or error logs at given times), query SIEM (`siem-mcp` MCP: `list_indices` to find the index, then `search_index` / `count_documents` around the stated times, ±10 minutes, JST→UTC) before answering. Report what the logs show (e.g. source IP, UA, rule, count) as measured, with the index and time window used. Never reply "not checked yet" while SIEM is reachable; when it is not (index missing, access denied), name the index and query you tried, and point to the raw source the thread gives (e.g. an S3 path) as the next step. Quote only the fields asked for, never request bodies or personal data.
+This checkout is ledger itself, not the system being asked about. When an answer depends on how a system behaves (a bot, an alert, a guard, a notification), find the repository that implements it before saying the logic is unknown: `gh search repos <name> --owner <org>`, then `gh search code '<message text or identifier>' --owner <org>` with a distinctive string from the notification. Read it at `~/ghq/github.com/<owner>/<repo>` (`gh q get <owner>/<repo>` if missing, then pull the default branch). "Not in this repository" is never a finding; name the repositories and queries you tried.
 
 ## Triage (ball `triage`)
 
@@ -76,13 +76,14 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 2. Axis = who originated the request, judged from the substance. Who posted, who is mentioned, or which tool relayed it does not decide it; a message posted by a bot or tool on someone's behalf is that person's.
 3. One request is one task: link the places it lives (see "One request, one group") instead of closing them separately.
 4. Acknowledgements count as replies (the connector says what counts, such as reactions). Before treating anything as open, check whether it was already settled elsewhere (linked PR merged, LGTM written in the doc, reply or button pressed in the source).
-5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive draft, see "Proactive draft pull requests".
-6. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
+5. A question addressed to someone else, which that person already took on ("直します", "どうにかします"), is not an open request of mine, even in a thread I took part in.
+6. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive PR, see "Proactive pull requests". The same holds when the thread raises a problem a PR would fix, even after I already replied.
+7. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
-- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
+- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Drive an owned ticket
 
@@ -102,14 +103,14 @@ A step that needs a person's decision, an irreversible operation or a policy exc
 
 A task whose thread root is a monitoring alert (CloudWatch alarm, error-rate alert and the like) from a channel the sync watches is a request to investigate, not an FYI. Never close it as "no open request" without the steps below.
 
-1. Identify the resource from the alert: account ID, region, function or service name. Map the account ID to a profile with the AWS MCP `list_aws_profiles`; names do not follow repositories.
+1. Identify the resource from the alert: account ID, region, function or service name. Map the account ID to a profile with `"$QUEUE_BUN" "$QUEUE_AWS_PROFILES" <account ID>` (the read-only profiles in config `[aws_profiles]`) and pass it as the AWS MCP `profile` or `AWS_PROFILE`; names do not follow repositories. No profile printed: say that account is not readable from here instead of trying another profile. Never assume a role or log in.
 2. Find where it logs before searching: a Lambda may write to a shared log group (`aws lambda get-function-configuration --query LoggingConfig`). Search that group with a log-stream prefix around the datapoint times in the alert, and read the failing request's own lines by request ID.
 3. Find the source (search `~/ghq/github.com/<org>` for the handler or a file in the stack trace) and compare with what is deployed: the default branch's recent commits on that path, the function's `LastModified`, and the error metric since that time. Trace the symptom back to the first place the system did something it should not, and rule out candidate causes with evidence instead of guessing. "Already fixed" is proven by the metric staying clean since the deploy, not by the existence of a fixing commit.
 4. Decide:
    - Already fixed and deployed, and the metric has been clean since: reply in the alert thread with the cause in one line and the fixing PR, then `record --ball done`.
    - Transient outside the user's control (an upstream outage that recovered): reply with the cause and evidence, then `record --ball done`.
    - A code or config fix within the user's role: make it a pull request as in "Changes as pull requests" (reviewer = whoever reviewed recent PRs on the same path, ticket per the user's instructions), reply in the alert thread with the reviewer's mention and the PR link, then `record --ball theirs` with a follow-up.
-   - Findings that settle it, or the best you can establish (cause unconfirmed is fine when stated as such): reply in the alert thread with them, then `record --ball done`. This is the default; do not dispatch to ask whether to report.
+   - Findings that settle it: reply in the alert thread with the measured ones, then `record --ball done`. When the cause stays unconfirmed, the reply carries only what was measured; the open part goes to `--note`. This is the default; do not dispatch to ask whether to report.
    - Otherwise (a decision only the user can make: an owner to chase, a fix outside the user's role, deleting a resource), dispatch with what you found and concrete options, the recommended one marked `（推奨）`. One option is always to reply in the alert thread with the findings as handled; never offer a silent done.
 5. Recovery (OK) notices: done, unless the same alarm keeps flapping, which is itself the investigation.
 
@@ -117,14 +118,16 @@ Logs and payloads can hold personal data and message bodies: quote only error ty
 
 ## Pull requests belong to the PR ledgers
 
-Ledgers live in SQLite, not in files; never grep `pull_requests.jsonl` or `authored_prs.jsonl` (they may not exist). To see whether a PR is already tracked:
+Ledgers are SQLite tables (`pull_requests`, `authored_prs`), not files. To see whether a PR is already tracked:
 
 ```sh
 bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I review)
 bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 ```
 
-A tracked PR is handled there: record this task `done` with that note. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A message in the thread after that verdict that names the same PR again ("直しました", "もうしましたよー") is a re-request: the sync hands it to the review ledger, so never answer it with the earlier verdict. A PR addressed to me that is not tracked is an intake gap: report it in `--note`, do not dispatch it.
+A tracked PR is handled there: record this task `done` with that note.
+
+The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>...`, then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
 
 ## Changes as pull requests
 
@@ -136,19 +139,29 @@ When the request is a code or configuration change (add an allowlist entry, fix 
 4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the labels and reviewers the repository and the user's instructions require.
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
-The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle (which range, which repo, whether at all), dispatch with concrete options instead, except for proactive drafts below.
+The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle, handle it as in "Proactive pull requests" below.
 
-## Proactive draft pull requests
+## Proactive pull requests
 
-When nobody asked for a change but the thread shows one would unblock what the counterpart wants next (an inference profile or model entry for their account, an allowlist entry, a config they would otherwise hunt for), make it yourself instead of closing the task:
+When a thread raises a problem that a code or config change within the user's reach would fix (a complaint such as 「多すぎない？」, a noisy notification, an error, something the counterpart wants next, a 「検討します」 I wrote), open the PR instead of replying with an offer or a plan. Nobody needs to ask, and taking it on is not a precondition: 「PR出しました」 beats 「PR出しましょうか？」 or 「検討します」.
 
-1. Follow "Changes as pull requests" steps 1-3, finding the repository and path from the thread, linked files and recent similar PRs.
-2. Open it as a draft (`gh pr create --draft`), with no reviewer assigned. Where the thread left a choice open, take the option most consistent with existing code, and list the open choices under `## Scope` for the counterpart to confirm.
-3. Reply in the thread with one line (what the draft enables) and the PR link, `link` the PR, and record `theirs` with a follow-up. The counterpart or the user decides whether to mark it ready.
+1. Follow "Changes as pull requests" steps 1-4, finding the repository and path from the thread, the system's code (see "Read the system's code") and recent similar PRs.
+2. Where the thread left a choice open, take the option most consistent with existing code and list the open choices under `## Scope`. Ready, not draft; reviewer = the person who raised it when they have a GitHub login, else whoever reviewed recent PRs on the same path.
+3. Reply in the thread with a mention of who raised it, one line on what the PR changes, and the link; `link` the PR and record `theirs` with a follow-up.
+
+Dispatch only when the fix is outside the user's role, irreversible, or no repository can be identified after searching; a reply without a PR is the fallback, not the default.
 
 ## Defer to the human
 
 Follow [references/human-decisions.md](references/human-decisions.md) with `<ctl>` = `bun app/src/tasks.ts`: check `logs/decision-memory.md` first, then dispatch a closed question when only the user can decide.
+
+### Recheck of an open question
+
+A task whose ball is already `human` with an unanswered `question` reaches you every 2 days as a recheck. Read the source and what it links to again, live, and judge whether the question still stands:
+
+- Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
+- Changed: dispatch the new question instead.
+- Still open as asked: change nothing and run `check`; it restarts the recheck timer. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 

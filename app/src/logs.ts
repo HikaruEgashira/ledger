@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync } from "node:fs";
 import { queryLogs } from "./db.ts";
+import { parseLine } from "./lib/runner.ts";
 import { join } from "node:path";
+import * as store from "./lib/store.ts";
 
 import { extractLinks, setSources, type Level, type LogEntry } from "../webui/logfilter.ts";
 import { sourceRules } from "./lib/sources.ts";
@@ -43,6 +44,7 @@ function entry(source: string, msg: string, ts: string | null = null, level?: Le
 // Worker stream-json is huge; keep only final results and tool outputs that look like failures.
 export function parseWorker(lines: string[], fallback: (i: number) => string | null = () => null, started = new Map<string, string[]>()): LogEntry[] {
   const out: LogEntry[] = [];
+  const lastMessage = new Map<string, string>();
   for (const [i, line] of lines.entries()) {
     let o: any;
     try {
@@ -50,15 +52,19 @@ export function parseWorker(lines: string[], fallback: (i: number) => string | n
     } catch {
       continue;
     }
-    if (o.type === "system" && o.subtype === "init" && o.session_id) {
+    const ev = parseLine(line);
+    const session = ev?.session ?? "";
+    if (ev?.started) {
       const links = extractLinks(line);
-      if (links.length) started.set(o.session_id, links);
+      if (links.length) started.set(session, links);
       continue;
     }
-    if (o.type === "result") {
-      const msg = String(o.result ?? o.subtype ?? "");
-      const e = entry("worker", msg, o.timestamp ?? fallback(i), o.is_error ? "error" : "info");
-      e.links = [...new Set([...(started.get(o.session_id) ?? []), ...e.links])];
+    if (ev?.message !== undefined && !ev.result) { lastMessage.set(session, ev.message); continue; }
+    if (ev?.result) {
+      // A runner whose finished turn carries no text (Codex) said it in its last message.
+      const msg = ev.result.error ? ev.result.text : ev.message ?? lastMessage.get(session) ?? "";
+      const e = entry("worker", msg, o.timestamp ?? fallback(i), ev.result.error ? "error" : "info");
+      e.links = [...new Set([...(started.get(session) ?? []), ...e.links])];
       out.push(e);
       continue;
     }
@@ -69,7 +75,7 @@ export function parseWorker(lines: string[], fallback: (i: number) => string | n
       const hit = text.match(/command not found[^\n]*|(?:ip|vpn)-guard:[^\n]*|deny network-outbound [^\s]+/);
       if (hit) {
         const e = entry("worker", hit[0], o.timestamp ?? fallback(i));
-        e.links = started.get(o.session_id) ?? [];
+        e.links = started.get(session) ?? [];
         out.push(e);
       }
     }
@@ -95,16 +101,21 @@ export function parseLines(source: string, lines: string[], fallback: (i: number
 // Synthetic alerts: states that only show up as silence in the raw logs.
 export function alerts(root: string, rows: readonly LedgerRowLike[], now = new Date().toISOString()): LogEntry[] {
   const out: LogEntry[] = [];
-  const qp = join(root, "logs/queue.json");
-  const queue: Record<string, any> = existsSync(qp) ? JSON.parse(readFileSync(qp, "utf8")) : {};
+  const qp = join(root, "queue");
+  const queue = store.map<any>(qp);
   for (const j of Object.values(queue))
     if (j.state === "exhausted")
       out.push({ source: "alert", level: "error", ts: j.finished_at ?? now, links: [j.url], msg: `queue retry exhausted (${j.attempts}/${MAX_RETRIES}); waiting for a new head or another worker to succeed` });
-  const pause: Record<string, any> = existsSync(join(root, "logs/review-poller/rate-limit.json")) ? JSON.parse(readFileSync(join(root, "logs/review-poller/rate-limit.json"), "utf8")) : {};
+  const pause = store.doc<Record<string, any>>(join(root, "poller_rate_limit"), {});
   if (pause.reason === "write_token_saml_revoked" && Date.parse(pause.until) > Date.parse(now))
-    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until it is re-authorized (ghtkn acme/write)" });
+    out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until the write token is re-authorized" });
   if (String(pause.reason ?? "").startsWith("token_sso_revoked:") && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: `ghtkn SSO revoked for ${pause.reason.split(":")[1]}; workers paused until re-authorized` });
+  if (Date.parse(pause.until) > Date.parse(now) && !["write_token_saml_revoked"].includes(pause.reason) && !String(pause.reason ?? "").startsWith("token_sso_revoked:"))
+    out.push({ source: "alert", level: "warn", ts: pause.at ?? now, links: [], msg: `workers paused (${pause.reason ?? "provider rate limit"}) until ${pause.until}` });
+  const readinessPath = join(root, "worker_readiness");
+  const readiness = store.doc<Record<string, any> | null>(readinessPath, null);
+  if (readiness && !readiness.ready) out.push({ source: "alert", level: "error", ts: readiness.checked_at ?? now, links: [], msg: `workers paused: ${(readiness.blockers ?? []).join("; ")}` });
   for (const r of rows)
     if (r.last_error)
       out.push({ source: "alert", level: r.status === "delivery_abandoned" || /delivery monitoring gave up/.test(r.last_error) ? "info" : "error", ts: r.last_error_at ?? r.last_synced_at ?? now, links: [r.url], msg: `ledger last_error: ${JSON.stringify(r.last_error)}` });

@@ -1,6 +1,6 @@
 # Ledger intake schema
 
-`pull_requests.jsonl` (stored as a key in `review-factory.db`; read and write it only through `reviewctl`) contains one JSON object per in-scope PR. Trusted sync
+The `pull_requests` table in `review-factory.db` (read and write it only through `reviewctl`) holds one row per in-scope PR. Trusted sync
 intake (review-poller or direct requests), separate from direct ledger editing, adds rows in this minimal
 form:
 
@@ -85,5 +85,7 @@ reviewed again.
 
 After merge, the CLI advances the row through
 `merged_waiting_release`, `release_in_progress`, `post_release_monitoring`,
-`recovering`, `recovered_monitoring`, and finally `completed`. The `delivery`
+`recovering`, `recovered_monitoring`, and finally `completed`. A merge outside the
+agent's delivery scope (not approved by it, or past the monitoring window)
+becomes `delivery_abandoned`. The `delivery`
 field contains the merge identity and SHA-256-bound lifecycle receipt ledger.

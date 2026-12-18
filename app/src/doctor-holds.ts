@@ -9,7 +9,7 @@ const ROOT = resolve(import.meta.dir, "../..");
 
 export function holds(root = ROOT): Record<string, string> {
   const out: Record<string, string> = {};
-  const rows = readLedger(join(root, "pull_requests.jsonl"));
+  const rows = readLedger(join(root, "pull_requests"));
   const excluded = scopeExcluder();
   const queued = new Set(targets(rows).map((t) => t.url));
   for (const r of rows) {

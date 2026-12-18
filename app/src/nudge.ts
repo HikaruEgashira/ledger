@@ -1,4 +1,5 @@
 // Periodically tell authors what they need to do on PRs whose ball is with them (conflicts, red CI, change requests, open threads).
+import { isRelevant } from "../../packages/core/src/review-target.ts";
 import { join, resolve } from "node:path";
 import * as store from "./lib/store.ts";
 import { localConfig, org } from "./lib/org.ts";
@@ -6,7 +7,7 @@ import { runGh } from "./reviewctl/core.ts";
 import { exec } from "./lib/util.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-export const NUDGE_STATE = join(ROOT, "nudges.json");
+export const NUDGE_STATE = join(ROOT, "nudges");
 const HOUR = 3_600_000;
 // Pre-merge states where the agent only waits; approved/human_required/post-merge rows are not the author's turn.
 const WATCHED = new Set(["queued", "waiting_ci", "changes_requested"]);
@@ -24,7 +25,7 @@ export function nudgeConfig(cfg = localConfig()): { authors: Set<string>; interv
 export function candidates(rows: Row[], state: NudgeState, authors: Set<string>, now: number, intervalMs: number): Row[] {
   return rows.filter((r) => {
     const live = r.live ?? {};
-    if (!WATCHED.has(r.status) || live.state !== "OPEN" || live.isDraft || !authors.has(live.author?.login)) return false;
+    if (!isRelevant(r) || !WATCHED.has(r.status) || live.state !== "OPEN" || live.isDraft || !authors.has(live.author?.login)) return false;
     const idle = now - Date.parse(live.updatedAt ?? "") >= intervalMs;
     const last = state[r.url];
     return idle && (!last || now - Date.parse(last.at) >= intervalMs);
@@ -66,7 +67,7 @@ function fetchThreads(url: string): Row[] {
 export function nudgeTick(rows: Row[], now = Date.now()): string[] {
   const { authors, intervalMs } = nudgeConfig();
   if (!authors.size) return [];
-  const state = store.readJson<NudgeState>(NUDGE_STATE, {});
+  const state = store.map(NUDGE_STATE) as NudgeState;
   const sent: string[] = [];
   for (const row of candidates(rows, state, authors, now, intervalMs)) {
     try {
@@ -85,6 +86,6 @@ export function nudgeTick(rows: Row[], now = Date.now()): string[] {
       console.error(`error: nudge ${row.url}: ${(e as Error).message}`);
     }
   }
-  store.writeJson(NUDGE_STATE, state, 2);
+  store.setMap(NUDGE_STATE, state);
   return sent;
 }

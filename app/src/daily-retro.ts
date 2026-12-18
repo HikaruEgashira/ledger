@@ -34,13 +34,39 @@ function readFrom(path: string, offset: number): string {
   return buf.toString("utf8");
 }
 
+/** Per kind/runner over the given runs: starts per item is the downstream rerun cost the runner's verdicts cause. */
+export function runnerStats(runs: { event: string; url: string; kind?: string; provider?: string; exit_code?: number | null }[]) {
+  const out: Record<string, { starts: number; items: number; starts_per_item: number; ok: number; exits: number }> = {};
+  const items = new Map<string, Set<string>>();
+  for (const r of runs) {
+    const k = `${r.kind ?? "review"}/${r.provider ?? "unknown"}`;
+    const s = (out[k] ??= { starts: 0, items: 0, starts_per_item: 0, ok: 0, exits: 0 });
+    if (r.event === "start") (s.starts++, (items.get(k) ?? items.set(k, new Set()).get(k)!).add(r.url));
+    else (s.exits++, (s.ok += r.exit_code === 0 ? 1 : 0));
+  }
+  for (const [k, s] of Object.entries(out)) {
+    s.items = items.get(k)?.size ?? 0;
+    s.starts_per_item = s.items ? Math.round((s.starts / s.items) * 10) / 10 : 0;
+  }
+  return out;
+}
+
+type Run = { event: string; at: string; url: string; kind?: string; provider?: string; session_id?: string; exit_code?: number | null; head?: string; updated?: string };
+/** Alignment audit input: every URL's runs since the previous retro, in order, so the auditor judges loops and effect itself. */
+export function timeline(runs: Run[]) {
+  const out: Record<string, { at: string; event: string; kind: string; provider: string; session_id?: string; head?: string; updated?: string; exit_code?: number | null }[]> = {};
+  for (const r of [...runs].sort((x, y) => x.at.localeCompare(y.at)))
+    (out[r.url] ??= []).push({ at: r.at, event: r.event, kind: r.kind ?? "review", provider: r.provider ?? "unknown", session_id: r.session_id, head: r.head, updated: r.updated, exit_code: r.exit_code });
+  return out;
+}
+
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-export function retro(root = ROOT, now = new Date()): string {
+export function retro(root = ROOT, now = new Date()) {
   const log = join(root, "logs/reviewctl-serve.log");
-  const statePath = join(root, "logs/retro/state.json");
-  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { offset: 0 };
+  const statePath = join(root, "retro_state");
+  const state = store.doc<{ offset: number; at?: number }>(statePath, { offset: 0 });
   const size = existsSync(log) ? statSync(log).size : 0;
   const offset = state.offset <= size ? state.offset : 0;
   const events = new Counter(), errors = new Counter(), perPr = new Counter();
@@ -58,13 +84,15 @@ export function retro(root = ROOT, now = new Date()): string {
       if (event.error) errors.add(`${event.event}: ${errorClass(event.error)}`);
     }
   const statuses = new Counter(), lastErrors = new Counter();
-  for (const line of (store.readText(join(root, "pull_requests.jsonl")) ?? "").split("\n")) {
-    if (!line) continue;
-    const row = JSON.parse(line);
+  for (const row of store.rows(join(root, "pull_requests"))) {
     statuses.add(row.status);
     if (row.last_error) lastErrors.add(errorClass(row.last_error));
   }
   const today = localDate(now);
+  // One retro per batch of worker runs: key by the minute and judge runners on the runs since the previous retro.
+  const key = `${today} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const since = state.at ?? now.getTime() - 86_400_000;
+  const recent = store.rows<Run>(join(root, "runs")).filter((r) => Date.parse(r.at) > since);
   const summary = {
     date: today,
     events: events.top(),
@@ -72,12 +100,12 @@ export function retro(root = ROOT, now = new Date()): string {
     noisiest_prs: perPr.top(10),
     ledger_status: statuses.top(),
     ledger_last_errors: lastErrors.top(20),
+    runners: runnerStats(recent),
+    timeline: timeline(recent),
   };
-  const out = join(root, `logs/retro/${today}.json`);
-  mkdirSync(join(root, "logs/retro"), { recursive: true });
-  writeFileSync(out, JSON.stringify(summary, null, 2) + "\n");
-  writeFileSync(statePath, JSON.stringify({ offset: size }));
-  return out;
+  store.updateMap(join(root, "retro_summaries"), (m) => ({ ...m, [key]: summary }));
+  store.setDoc(statePath, { offset: size, at: now.getTime() });
+  return summary;
 }
 
-if (import.meta.main) console.log(retro());
+if (import.meta.main) console.log(JSON.stringify(retro(), null, 2));

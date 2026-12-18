@@ -18,6 +18,14 @@ describe("known errors", () => {
       "commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)",
       "request-changes-write-rejected-422",
     ],
+    [
+      "commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)",
+      "request-changes-integration-access-403",
+    ],
+    [
+      "guarded review withdrawal started; write outcome is not yet confirmed",
+      "withdrawal-started-marker",
+    ],
     ["GraphQL: Could not resolve to a Repository with the name 'acme/coderabbit'. (repository)", "repo-unresolved-transient"],
   ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));
   it("evidence escape with a confined path is a foreign-root run", () => {

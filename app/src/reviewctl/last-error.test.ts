@@ -8,7 +8,7 @@ const row = (last_error: string | null) => ({ ...newRow("https://github.com/exam
 
 describe("writeLedger last_error", () => {
   it("strips ANSI colour and stamps last_error_at only when the text changes", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "le-")), "pull_requests.jsonl");
+    const path = join(mkdtempSync(join(tmpdir(), "le-")), "pull_requests");
     writeLedger(path, [row("\u001b[91mERR\u001b[0m boom")]);
     const first = readLedger(path)[0];
     expect(first.last_error).toBe("ERR boom");

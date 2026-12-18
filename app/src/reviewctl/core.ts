@@ -1,3 +1,4 @@
+import { handOff } from "../escalation.ts";
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { localConfig, org } from "../lib/org.ts";
 import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
@@ -34,7 +35,7 @@ import {
 
 export const SCHEMA_VERSION = 1;
 export const ROOT = resolve(import.meta.dir, "../../..");
-export const DEFAULT_LEDGER = join(ROOT, "pull_requests.jsonl");
+export const DEFAULT_LEDGER = join(ROOT, "pull_requests");
 export const THREAD_METHODS = new Set(["gh", "unavailable"]);
 // Hash-locked artifacts recorded before thread verification moved to gh.
 export const LEGACY_THREAD_METHODS = new Set(["github-connector", "browser"]);
@@ -106,59 +107,31 @@ export function parsePrUrl(url: unknown): [string, number] {
 }
 
 export function readLedger(path: string): Obj[] {
-  const text = store.readText(path);
-  if (text === null) return [];
-  const rows: Obj[] = [];
-  text
-    .split(/\r\n|\r|\n/)
-    .forEach((raw, i) => {
-      if (!raw.trim()) return;
-      let row: unknown;
-      try {
-        row = JSON.parse(raw);
-      } catch (e) {
-        if (!(e instanceof SyntaxError)) throw e;
-        throw new ReviewCtlError(`${path}:${i + 1}: invalid JSON: ${e.message}`);
-      }
-      validateRow(row, `${path}:${i + 1}`);
-      rows.push(row as Obj);
-    });
-  if (new Set(rows.map((r) => r.url)).size !== rows.length)
+  const rows = store.rows<unknown>(path);
+  rows.forEach((row, i) => validateRow(row, `${path}#${i + 1}`));
+  if (new Set((rows as Obj[]).map((r) => r.url)).size !== rows.length)
     throw new ReviewCtlError(`${path}: duplicate pull request URL`);
-  return rows;
+  return rows as Obj[];
 }
 
-export function serializeLedger(rows: Obj[]): string {
-  return [...rows]
-    .sort(
-      (a, b) =>
-        a.priority - b.priority || compareStrings(a.added_at, b.added_at) || compareStrings(a.url, b.url),
-    )
-    .map((row) => stableStringify(row) + "\n")
-    .join("");
-}
+/** Ledger order: priority, then added_at, then URL. */
+export const sortLedger = (rows: Obj[]): Obj[] =>
+  [...rows].sort((a, b) => a.priority - b.priority || compareStrings(a.added_at, b.added_at) || compareStrings(a.url, b.url));
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /** Strips terminal colour from last_error and stamps last_error_at whenever the error text changes. */
 export function writeLedger(path: string, rows: Obj[]): void {
-  store.updateText(path, (body) => {
-    const before = new Map<string, unknown>();
-    for (const line of (body ?? "").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const r = JSON.parse(line);
-        before.set(r.url, r.last_error ?? null);
-      } catch {}
-    }
+  store.updateRows<Obj>(path, (stored) => {
+    const before = new Map<string, unknown>(stored.map((r) => [r.url, r.last_error ?? null]));
     const now = timestamp();
     for (const row of rows) {
       if (typeof row.last_error === "string") row.last_error = row.last_error.replace(ANSI, "");
       if (!row.last_error) delete row.last_error_at;
       else if (before.get(row.url) !== row.last_error || !row.last_error_at) row.last_error_at = now;
     }
-    return serializeLedger(rows);
-  });
+    return sortLedger(rows);
+  }, (r) => r.url);
 }
 
 export function validateRow(row: unknown, where = "ledger row"): void {
@@ -222,7 +195,8 @@ export function newRow(url: string, priority: number, now?: Micros): Obj {
     repository,
     pr_number: number,
     url: rstripSlash(url),
-    status: "queued",
+    // Mechanical intake never starts a review: an agent judges relevance first (reviewctl judge).
+    status: "candidate",
     priority,
     added_at: timestamp(now),
     last_synced_at: null,
@@ -772,6 +746,7 @@ export function validateArtifact(
       throw new ReviewCtlError("human_required needs an allowed human reason code");
     if (!nonEmptyString(dispatch.detail))
       throw new ReviewCtlError("human_required needs dispatch detail");
+    if (!opts.recorded) handOff("review", dispatch.detail);
   } else if (requiredHuman)
     throw new ReviewCtlError("human_dispatch.required conflicts with verdict");
   if (verdict === "approve") {
@@ -828,17 +803,26 @@ export function deriveDeliveryStatus(receipts: unknown): string {
   return status;
 }
 
-export function changeRequestActive(row: Obj, live: Obj): boolean {
+export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, agents: string[] = reviewAgents()): boolean {
   if (live.reviewDecision !== "CHANGES_REQUESTED") return false;
+  const all = live.changeRequestReviews;
+  // A review agent's request on an older commit is advisory, like its checks; unresolved threads still gate.
+  const isAgent = (login: unknown) => agents.some((a) => String(login || "").toLowerCase().startsWith(a.toLowerCase()));
+  const staleAgent = (r: Obj) => isAgent(r.login) && !!r.commit && !sameValue(r.commit, live.headRefOid);
+  if (Array.isArray(all) && all.length && all.every(staleAgent)) return false;
   // An old-head change request is superseded by approving the current head; evidence still forces re-review.
   const cr = row.change_request || {};
-  if (
-    cr.verification !== "confirmed" ||
-    cr.write_outcome !== "confirmed" ||
-    sameValue(cr.head_sha, live.headRefOid)
-  )
-    return true;
-  const blocking = live.changeRequestReviews;
+  if (cr.verification !== "confirmed" || cr.write_outcome !== "confirmed") return true;
+  const blocking = Array.isArray(all) ? all.filter((r: Obj) => !staleAgent(r)) : all;
+  if (sameValue(cr.head_sha, live.headRefOid)) {
+    // Same head: only a re-review recorded after my request, with mine the sole blocker, supersedes it.
+    let submitted = NaN;
+    try { submitted = parseTime(cr.submitted_at); } catch { /* unknown time keeps it active */ }
+    return !(
+      reviewedAt !== undefined && submitted > 0 && reviewedAt > submitted &&
+      Array.isArray(blocking) && blocking.length === 1 && sameValue(blocking[0].commit, cr.head_sha)
+    );
+  }
   if (blocking === null || blocking === undefined) return true;
   return !blocking.length || blocking.some((r: Obj) => !sameValue(r.commit, cr.head_sha));
 }
@@ -895,8 +879,11 @@ export function evaluate(
     failedReason = "failed checks: " + failed.join(", ");
     reasons.push(failedReason);
   }
-  if (changeRequestActive(row, live)) reasons.push("an active review requests changes");
   const artifact = loadArtifact(row, root);
+  let reviewedAtForChange: Micros | undefined;
+  try { if (artifact?.verdict === "approve") reviewedAtForChange = parseTime(artifact.reviewed_at); } catch { /* integrity check reports it */ }
+  const changeActive = changeRequestActive(row, live, reviewedAtForChange);
+  if (changeActive) reasons.push("an active review requests changes");
   const integrity: string[] = [];
   const threadReasons: string[] = [];
   let blocking: unknown[] = [];
@@ -928,7 +915,6 @@ export function evaluate(
   // GitHub computes mergeability lazily; UNKNOWN resolves on a later sync without a new review.
   const lazy = new Set(["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"]);
   const mergeReasons = reasons.filter((r) => r.startsWith("pull request merge"));
-  const changeActive = changeRequestActive(row, live);
   const { action, path } = reviewAction({
     artifact: artifact !== null,
     integrity: integrity.length > 0,

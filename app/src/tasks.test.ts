@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, advance, counterpartActivity, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -54,7 +54,7 @@ describe("tasks", () => {
     expect(taskTargets([{ ...base, for: "alice" }], t)[0]!.scope).toBe("watched");
     expect(taskTargets([{ ...base, ball: "theirs", follow_up_at: "2026-11-26T00:00:00Z" }], t)).toEqual([]);
     expect(taskTargets([{ ...base, ball: "theirs", follow_up_at: "2026-11-24T12:00:00Z" }], t).length).toBe(1);
-    const asked: TaskRow = { ...base, ball: "human", question: "q" };
+    const asked: TaskRow = { ...base, ball: "human", question: "q", rechecked_at: "2026-11-24T12:00:00Z" };
     expect(taskTargets([asked], t)).toEqual([]);
     expect(pendingTasks([asked], t).length).toBe(1);
     const answered = { ...asked, answer: { choice: "A", at: now, by: "human" as const } };
@@ -68,7 +68,7 @@ describe("tasks", () => {
 describe("watermark", () => {
   it("defaults to 14 days and only moves forward", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const t = Date.parse("2026-11-24T00:00:00Z");
     expect(readWatermark(ledger, t)).toBe(new Date(t - LOOKBACK_MS).toISOString());
     expect(advance(ledger, "2026-11-20T00:00:00Z", t)).toBe("2026-11-20T00:00:00Z");
@@ -125,6 +125,10 @@ describe("taskTargets quiet window", () => {
     expect(taskTargets([row({})], t0 + QUIET_MS - 1)).toEqual([]);
     expect(taskTargets([row({})], t0 + QUIET_MS).length).toBe(1);
   });
+  it("does not delay a review ask that names its PR", () => {
+    expect(taskTargets([row({ prs: ["https://github.com/o/r/pull/1"] })], t0 + 1).length).toBe(1);
+    expect(taskTargets([row({ prs: ["https://github.com/o/r/pull/1"], for: "someone" })], t0 + 1)).toEqual([]);
+  });
   it("does not delay my ball", () => {
     expect(taskTargets([row({ ball: "mine" })], t0 + 1).length).toBe(1);
   });
@@ -169,7 +173,7 @@ describe("monotonic activity", () => {
 describe("recent cursor", () => {
   it("keeps its own cursor bounded to a day and leaves the backfill cursor alone", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const t = Date.parse("2026-11-24T12:00:00Z");
     expect(readWatermark(ledger, t, "slack", "recent")).toBe("2026-11-23T12:00:00.000Z");
     advance(ledger, "2026-11-20T00:00:00Z", t);
@@ -212,7 +216,7 @@ describe("watched person's task", () => {
   });
   it("leaving it moves the ball to them; taking it over keeps the answer for the worker", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const row = (id: string) => ({ id, source: "slack", axis: "review", url: `https://x.slack.com/archives/C1/p${id}`, title: "t", counterpart: "", activity: "2026-12-01T00:00:00Z", ball: "human", for: "p", question: "p 宛: 巻き取るか", options: WATCHED_OPTIONS, synced_at: "" });
     writeTasks(ledger, [row("1"), row("2")]);
     decideTask(ledger, "1", LEAVE);
@@ -226,12 +230,31 @@ describe("watched person's task", () => {
 describe("sync phases", () => {
   it("splits keyword searches into their own run", () => {
     const { mkdtempSync } = require("node:fs");
-    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
     const src = loadSources().filter((s) => s.name === "slack");
     const main = syncPrompt(ledger, src, Date.now(), "main")!;
     expect(JSON.parse(main.slice(main.indexOf("["))).every((p: any) => p.keywords.length === 0)).toBe(true);
     const kw = syncPrompt(ledger, src, Date.now(), "keyword");
     if (kw) expect(JSON.parse(kw.slice(kw.indexOf("["))).every((p: any) => !("recent_from" in p) && !("people" in p))).toBe(true);
+  });
+});
+
+describe("watched threads", () => {
+  const r = (id: string, o: Partial<TaskRow> = {}) => ({ id, source: "slack", axis: "respond", url: `u${id}`, title: "t", counterpart: "", activity: `2026-12-0${id}T00:00:00Z`, ball: "theirs", ...o }) as TaskRow;
+  it("re-reads open conversations of the source, newest first, mine only", () => {
+    const rows = [r("1"), r("3"), r("2", { ball: "done" }), r("4", { via: "keyword" }), r("5", { for: "p" }), r("6", { source: "jira" })];
+    expect(watchedThreads(rows, "slack")).toEqual(["u3", "u1"]);
+    expect(watchedThreads(rows, "slack", 1)).toEqual(["u3"]);
+  });
+  it("puts them in the main run only", () => {
+    const { mkdtempSync } = require("node:fs");
+    const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
+    require("./tasks.ts").writeTasks(ledger, [r("1")]);
+    const src = loadSources().filter((s) => s.name === "slack");
+    const main = syncPrompt(ledger, src, Date.now(), "main")!;
+    expect(JSON.parse(main.slice(main.indexOf("[")))[0].watch).toEqual(["u1"]);
+    const mention = syncPrompt(ledger, src, Date.now(), "mention")!;
+    expect(JSON.parse(mention.slice(mention.indexOf("[")))[0].watch).toBeUndefined();
   });
 });
 
@@ -356,5 +379,70 @@ describe("owed replies (Group.lean)", () => {
   it("GR7: an owed reply whose timer fired wakes the primary", () => {
     const rows = [ticket, { ...thread, ball: "theirs" as const, owes: { to: "jira:SEC-1", since: at }, follow_up_at: "2026-12-01T00:00:00Z" }];
     expect(taskTargets(rows, Date.parse(at)).map((t) => t.url)).toEqual(["jira:SEC-1"]);
+  });
+});
+
+describe("slackInvolved", () => { const test = it;
+  const ids = new Set(["UME", "S123"]), none = new Set<string>();
+  const msg = (author: string, text: string) => ({ author, at: "2026-12-14T00:00:00Z", text });
+  test("a thread that never names me is not mine", () => {
+    expect(slackInvolved("slack:C1:1.1", [msg("B06BZFGERLY", "重複課金を確認してください <@UOTHER>")], ids, none, none)).toBe(false);
+  });
+  test("a missing thread is not evidence", () => {
+    expect(slackInvolved("slack:C1:1.1", undefined, ids, none, none)).toBe(false);
+  });
+  test("a mention of me or my group, or my own message, makes it mine", () => {
+    expect(slackInvolved("slack:C1:1.1", [msg("U2", "<@UME> 見てください")], ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C1:1.1", [msg("U2", "<!subteam^S123|@sec> 見てください")], ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C1:1.1", [msg("hikae", "返信")], ids, none, new Set(["hikae"]))).toBe(true);
+  });
+  test("DMs and alert channels are mine without a mention", () => {
+    expect(slackInvolved("slack:D1:1.1", undefined, ids, none, none)).toBe(true);
+    expect(slackInvolved("slack:C9:1.1", undefined, ids, new Set(["C9"]), none)).toBe(true);
+  });
+  test("an uninvolved row leaves the inbox", () => {
+    expect(ignoreReason({ id: "slack:C1:1.1", source: "slack", axis: "review", url: "u", title: "t", counterpart: "bot", ball: "theirs", activity: "1", intake_at: "", synced_at: "", involved: false } as any, new Set(), () => false, 0)).toBe("not_involved");
+  });
+});
+
+describe("ownEditCapped", () => {
+  const old = { activity: "2026-12-16T03:03:00Z", recorded_at: "2026-12-16T03:21:00Z" };
+  it("keeps an unthreaded edit made before the worker's record from waking the task", () => {
+    expect(ownEditCapped("2026-12-16T12:20+0900", false, old)).toBe(old.activity);
+  });
+  it("wakes on unthreaded activity after the record", () => {
+    expect(ownEditCapped("2026-12-16T03:30:00Z", false, old)).toBe("2026-12-16T03:30:00Z");
+  });
+  it("leaves threaded activity to counterpartActivity and rows never recorded", () => {
+    expect(ownEditCapped("2026-12-16T03:20:00Z", true, old)).toBe("2026-12-16T03:20:00Z");
+    expect(ownEditCapped("2026-12-16T03:20:00Z", false, { activity: old.activity })).toBe("2026-12-16T03:20:00Z");
+  });
+});
+
+describe("recheck of open questions", () => {
+  const t = Date.parse("2026-12-16T00:00:00Z");
+  const q = { ...(merge([], [I({ activity: "2026-12-15T00:00:00Z" })], now).rows[0]!), ball: "human", question: "q?", options: ["A"] } as TaskRow;
+  it("reads an unanswered question again once RECHECK_MS passed", () => {
+    expect(taskTargets([{ ...q, rechecked_at: "2026-12-15T00:00:00Z" }], t)).toEqual([]);
+    expect(taskTargets([{ ...q, rechecked_at: "2026-12-13T00:00:00Z" }], t)[0]!.priority).toBe(75);
+    expect(taskTargets([q], t).length).toBe(1);
+  });
+  it("leaves held and answered questions to their own flow", () => {
+    expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
+  });
+});
+
+describe("selfNamesIn", () => {
+  const thread = [
+    { author: "Rei", at: "2026-12-17T03:18:41Z", text: "<@U1|me [ai]> please review" },
+    { author: "me [ai]", at: "2026-12-17T03:31:59Z", text: "<@U2|Rei> done" },
+  ];
+  it("a renamed self poster named in a mention caps activity at the counterpart", () => {
+    const self = selfNamesIn(thread, new Set(["me [old]"]), ["U1"]);
+    expect(self.has("me [ai]")).toBe(true);
+    expect(counterpartActivity("2026-12-17T03:31:59Z", thread, self)).toBe("2026-12-17T03:18:41Z");
+  });
+  it("mentions of other people do not become self", () => {
+    expect(selfNamesIn(thread, new Set(), ["U1"]).has("Rei")).toBe(false);
   });
 });

@@ -28,6 +28,8 @@ export function reconcileJob<J extends Job>(job: J, t: Target | undefined, now: 
   // A new head, PR activity or a CI outcome change is new work with a fresh budget.
   if (t.head !== job.head || (t.updated !== job.updated && !ownWrite)) return { job: null, succeeded: false };
   const base = ownWrite ? { ...job, updated: t.updated } : job;
+  if (base.state === "running" && base.error === "worker_auth_unavailable")
+    return { job: { ...base, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, base.attempts - 1), next_at: undefined, error: undefined }, succeeded: false };
   if (base.state === "running" && base.exit_code !== 0 && base.rate_limited_until)
     return { job: { ...base, pid: undefined, finished_at: iso, state: "waiting", attempts: Math.max(0, base.attempts - 1), next_at: base.rate_limited_until, rate_limited_until: undefined }, succeeded: false };
   if (base.state === "running" && base.exit_code !== 0 && base.nudge_session)
@@ -45,8 +47,8 @@ export function reconcileJob<J extends Job>(job: J, t: Target | undefined, now: 
     // A hold settled before the requested rule (or before the request arrived) is still a silent hold on a requested PR.
     return { job: { ...base, requested: t.requested, editable: t.editable, state: base.attempts >= MAX_ATTEMPTS ? "exhausted" : "waiting", next_at: undefined }, succeeded: false };
   }
-  if (base.kind === "authored" && base.state === "done") {
-    // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN), so the work is not done.
+  if ((base.kind === "authored" || base.kind === "judge") && base.state === "done") {
+    // Still my turn at the same key: the verdict was transient (e.g. mergeable UNKNOWN) or never recorded, so the work is not done.
     const out = base.attempts >= MAX_ATTEMPTS;
     return { job: { ...base, state: out ? "exhausted" : "waiting", next_at: out ? undefined : new Date(now + BACKOFF_MS).toISOString() }, succeeded: false };
   }

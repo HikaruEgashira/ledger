@@ -25,6 +25,14 @@ describe("logs", () => {
       ["info", "https://github.com/example-org/b/pull/2"],
     ]);
   });
+  it("attributes Codex messages to the thread's PR", () => {
+    const out = parseWorker([
+      JSON.stringify({ type: "system", subtype: "init", session_id: "thread-1", prompt: "https://github.com/example-org/c/pull/3" }),
+      JSON.stringify({ type: "item.completed", thread_id: "thread-1", item: { type: "agent_message", text: "review complete" } }),
+      JSON.stringify({ type: "turn.completed", thread_id: "thread-1" }),
+    ]);
+    expect(out.map((e) => [e.msg, e.links[0]])).toEqual([["review complete", "https://github.com/example-org/c/pull/3"]]);
+  });
   it("filters by minimum level, source and text", () => {
     const es = [
       { source: "a", level: "error" as const, ts: null, links: [], msg: "boom" },
@@ -80,20 +88,6 @@ describe("sqlite store", () => {
     expect(ingestLogs(db, root, "2026-11-24T00:02:00Z")).toBe(0);
     const [e] = queryLogs(db);
     expect([e.level, e.ts, e.links]).toEqual(["error", "2026-11-24T00:01:00Z", ["https://x.atlassian.net/browse/PROJ-3"]]);
-  });
-  it("keeps ledgers in the store, migrating a legacy file once", async () => {
-    const store = await import("./lib/store.ts");
-    const root = mkdtempSync(join(tmpdir(), "rf-"));
-    const p = join(root, "tasks.jsonl");
-    writeFileSync(p, JSON.stringify({ id: "jira:A-1", url: "u1", title: "t" }) + "\n");
-    expect(store.readText(p)).toContain('"u1"');
-    expect(existsSync(p)).toBe(false);
-    expect(existsSync(p + ".migrated")).toBe(true);
-    store.appendText(join(root, "logs/h.jsonl"), "{}\n");
-    expect(store.storeDb(root).query("SELECT file, key, data ->> '$.title' AS t FROM records ORDER BY file").all()).toEqual([
-      { file: "logs/h.jsonl", key: "0", t: null },
-      { file: "tasks.jsonl", key: "u1", t: "t" },
-    ]);
   });
   it("filters by window and keeps undated entries only for the month view", () => {
     const now = Date.parse("2026-11-03T00:00:00Z");

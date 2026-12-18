@@ -10,14 +10,18 @@ import { readLedger, toCard } from "./ledger.ts";
 import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, escalateStuck, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
-import { applySso, pausePath, revokedApps, SSO_CHECK_MS, ssoApps } from "./lib/token-sso.ts";
+import { applySso, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
 import { cadenceMs, humanTimes, profile, type Profile } from "./lib/cadence.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
-import { CONCURRENCY, readQueue, tick } from "./queue.ts";
+import { CONCURRENCY, pausedUntil, readQueue, tick } from "./queue.ts";
+import { githubBudget } from "./lib/github-budget.ts";
+import { runnerFor } from "./lib/runner.ts";
+import { allCommands } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
+import { tick as tickJobs } from "./scheduler.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
@@ -33,7 +37,7 @@ const CSP =
 
 const { values: args } = parseArgs({
   options: {
-    ledger: { type: "string", default: join(ROOT, "pull_requests.jsonl") },
+    ledger: { type: "string", default: join(ROOT, "pull_requests") },
     host: { type: "string", default: "127.0.0.1" },
     port: { type: "string", default: "8765" },
     interval: { type: "string", default: "60" },
@@ -122,7 +126,7 @@ async function securityTick(): Promise<void> {
 const AUTO_MERGE_APP: unknown = localConfig().authored_auto_merge_app;
 // Responding to own PRs whose ball is with the author is opt-in: authored_respond = true.
 const RESPOND = localConfig().authored_respond === true;
-// Work-tool inbox (skills/sources): launchd review-task-sync fills tasks.jsonl; the queue runs workers for tasks whose ball is mine.
+// Work-tool inbox (skills/sources): the task-sync job (scheduler.ts) fills the tasks table; the queue runs workers for tasks whose ball is mine.
 const TASKS = localConfig().tasks_respond === true;
 async function authoredTick(): Promise<void> {
   const script = join(ROOT, "app/src/authored-prs.ts");
@@ -195,7 +199,7 @@ async function queueLoop() {
   }
 }
 // Worker health: a failure streak of the agent runner shows a dashboard banner; credentials are the runner's concern.
-let health: WorkerHealth = readHealth(join(ROOT, "logs", "worker-health.json"));
+let health: WorkerHealth = readHealth(join(ROOT, "worker_health"));
 function healthCheck() {
   try {
     const r = healthTick(ROOT);
@@ -208,21 +212,42 @@ function healthCheck() {
 // ghtkn apps that lost the org's SAML grant fail every worker the same way: pause starts until re-authorized.
 async function ssoLoop() {
   for (;;) {
+    const cfg = localConfig(join(ROOT, "config/config.toml"));
     const o = configuredOrg();
-    if (o && Bun.which("gh")) {
+    if (o) {
       try {
         const exec = async (cmd: string[], env: Record<string, string | undefined>) => {
           const p = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
           const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
           return { code, out: out + err };
         };
-        const revoked = await revokedApps(ssoApps(localConfig(), o), o, exec);
-        const changed = applySso(pausePath(ROOT), revoked, Date.now());
-        if (changed === "paused") console.error(JSON.stringify({ event: "TOKEN_SSO_REVOKED", apps: revoked }));
+        const now = Date.now();
+        const probe = await probeApps(ssoApps(cfg, o), o, exec, cfg.gh_path ?? "gh");
+        const changed = probe.unavailable.length ? null : applySso(pausePath(ROOT), probe.revoked, now);
+        if (changed === "paused") console.error(JSON.stringify({ event: "TOKEN_SSO_REVOKED", apps: probe.revoked }));
         if (changed === "resumed") console.log(JSON.stringify({ event: "TOKEN_SSO_RESTORED" }));
+        const blockers = [
+          ...(probe.revoked.length ? [`ghtkn SSO revoked: ${probe.revoked.join(",")}`] : []),
+          ...(probe.unavailable.length ? [`ghtkn unavailable: ${probe.unavailable.join(",")}`] : []),
+        ];
+        for (const command of allCommands(cfg)) {
+          const runner = runnerFor(command), check = runner.preflight(command);
+          if (!check) continue;
+          const p = Bun.spawn(check.cmd, { cwd: ROOT, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+          const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+          if (!check.ok(o + e, code)) blockers.push(`${runner.name} runner unavailable (${command[0]})`);
+        }
+        const budget = githubBudget(0, now, cfg);
+        if (budget.starts === 0) blockers.push(budget.reason ?? "GitHub rate limit unavailable");
+        if (pausedUntil(ROOT) > now) blockers.push("worker rate limit active");
+        const { previous, current } = writeWorkerReadiness(ROOT, blockers, now);
+        if (previous.ready !== current.ready) console.log(JSON.stringify({ event: current.ready ? "WORKER_READINESS_READY" : "WORKER_READINESS_BLOCKED", blockers: current.blockers }));
       } catch (e) {
+        writeWorkerReadiness(ROOT, [`preflight failed: ${(e as Error).message}`]);
         console.error(`error: sso check: ${(e as Error).message}`);
       }
+    } else {
+      writeWorkerReadiness(ROOT, ["GitHub organization is not configured"]);
     }
     await Bun.sleep(SSO_CHECK_MS);
   }
@@ -449,7 +474,22 @@ Bun.serve({
   fetch: (req) => asset(new URL(req.url).pathname),
 });
 console.error(`http://${args.host}:${args.port}/`);
+const priorReadiness = readWorkerReadiness(ROOT);
+writeWorkerReadiness(ROOT, priorReadiness.ready ? ["preflight pending"] : priorReadiness.blockers);
+// Syncs and pollers run here (app/src/scheduler.ts); launchd only keeps serve itself alive.
+async function jobsLoop() {
+  for (;;) {
+    try {
+      const started = tickJobs(ROOT, localConfig(join(ROOT, "config/config.toml")));
+      if (started.length) console.log(JSON.stringify({ event: "JOBS_STARTED", jobs: started }));
+    } catch (e) {
+      console.error(`error: jobs: ${(e as Error).message}`);
+    }
+    await Bun.sleep(15_000);
+  }
+}
 void loop();
+void jobsLoop();
 void queueLoop();
 void ssoLoop();
 void authoredLoop();

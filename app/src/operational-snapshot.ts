@@ -173,15 +173,17 @@ export function snapshot(root: string, output: string, receipts?: string, public
   try {
     const cutoff = Date.now() * 1000;
     const observed_at = Math.floor(cutoff / 1_000_000);
-    const rows = db.query<{ data: string }, []>("SELECT data FROM records WHERE file = 'pull_requests.jsonl'").all();
+    const table = (name: string): Row[] | null =>
+      db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+        ? db.query<{ data: string }, []>(`SELECT json(data) data FROM ${name} ORDER BY pos`).all().map(({ data }) => JSON.parse(data))
+        : null;
+    const rows = table("pull_requests") ?? [];
     if (!rows.length) throw new Error("No pull request records");
-    const hasFiles = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'").get();
-    const history = (name: string) => lines(hasFiles ? db.query<{ body: string }, [string]>("SELECT body FROM files WHERE name=?").get(`logs/${name}.jsonl`)?.body ?? null : null);
     const log = (name: string) => existsSync(join(root, "logs", name)) ? readFileSync(join(root, "logs", name), "utf8") : null;
-    const counts = summarize(rows.map(({ data }) => JSON.parse(data)), lines(log("runs.jsonl")) as RunRecord[] | null,
+    const counts = summarize(rows, table("runs") as RunRecord[] | null,
       lines(log("reviewctl-serve.error.log"), true), {
         root: realpathSync(root), cutoff, worker: log("review-poller/worker.log"),
-        history: history("task-decisions"), intake: history("security-escalations"),
+        history: table("task_decisions"), intake: table("security_escalations"),
         evidence: receipts && publicKey ? signedEvidence(JSON.parse(readFileSync(receipts, "utf8")), readFileSync(publicKey, "utf8"), cutoff) : undefined,
       });
     mkdirSync(output, { mode: 0o700 });

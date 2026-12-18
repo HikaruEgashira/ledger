@@ -4,11 +4,14 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## port: `worker_command`
 
-`config/config.toml` の `worker_command` が唯一の runner port である。
+`config/config.toml` の `worker_command` が runner port である。`[worker_commands]` で kind (review, authored, task, triage, security, judge, retro) ごとに上書きでき、指定のない kind は `worker_command` を使う。`escalate` を設定すると、各 job の最後の試行と、worker が人に上げようとした判断（`gate` / `human_required`）はその runner に引き継がれ、人に上げられるのは `escalate` の runner だけになる。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
 
-- 末尾の 2 要素は `-p` と既定のプロンプトである。ledger はこの 2 要素を差し替えて実行する (`app/src/lib/worker.ts` の `oneShot`)。
-- `--model`、`--effort`、`--output-format` を受け付ける runner であれば、ledger はバッチ処理用にこれらを上書きする。
-- runner は標準出力に stream-json の `{"type":"result","is_error":...}` 行を出す。ledger はこの行だけを見て worker の健全性を判断する。
+- adapter は `worker_command` から選ばれる (`runnerFor`)。現在は Claude Code (`... -p <prompt>`, 既定) と Codex CLI (`codex exec --json ... <prompt>`)。
+- adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
+- セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
+- 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
+- Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
+- 新しい runner は adapter を 1 つ追加し、`RUNNERS` に登録する。
 
 ## 資格情報 (credential provider)
 
@@ -20,7 +23,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## worker の健全性
 
-`app/src/worker-health.ts` は worker log (`logs/review-poller/worker.log`) の result 行を読み、3 回連続で失敗すると `logs/worker-health.json` に `failing_since` と `reason` を記録する。dashboard は SSE の `worker` イベントで banner を出し、次の成功で消す。失敗の理由 (認証切れ、利用上限、ネットワーク) は区別しない。`reason` に runner 自身のエラー文が入るので、それを見て runner 側を直す。
+`app/src/worker-health.ts` は worker log (`logs/review-poller/worker.log`) の result 行を読み、3 回連続で失敗すると SQLite の `docs` テーブルの `worker_health` に `failing_since` と `reason` を記録する。dashboard は SSE の `worker` イベントで banner を出し、次の成功で消す。失敗の理由 (認証切れ、利用上限、ネットワーク) は区別しない。`reason` に runner 自身のエラー文が入るので、それを見て runner 側を直す。
 
 ## ローカルの既定構成
 

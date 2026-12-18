@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
@@ -95,14 +96,14 @@ import { CLOSE, HOLD, RETRY, decide, pendingDecisions, readDecisions, readDispat
 
 test("decide releases the head and rejects stale answers", () => {
   const dir = mkdtempSync(pj(tmpdir(), "dec-"));
-  const ledger = pj(dir, "authored_prs.jsonl");
+  const ledger = pj(dir, "authored_prs");
   md(pj(dir, "logs"));
-  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "A or B?", at: "2026-01-01T00:00:00Z", options: ["A", "B"] } }));
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "A or B?", at: "2026-01-01T00:00:00Z", options: ["A", "B"] } });
   const row = arow({ url: "u", head_sha: "h" });
   expect(pendingDecisions([row], readDispatched(ledger), {})[0].options).toEqual(["A", "B", RETRY, CLOSE, HOLD]);
   expect(() => decide(ledger, "u", "old", "A")).toThrow();
   expect(() => decide(ledger, "u", "h", "C")).toThrow();
-  wf(ledger, JSON.stringify(row) + "\n");
+  store.setRows(ledger, [row]);
   decide(ledger, "u", "h", "A");
   expect(readDispatched(ledger).u).toBeUndefined();
   expect(authoredTargets([row], readDispatched(ledger), readDecisions(ledger))[0].updated).toContain(readDecisions(ledger).u.at);
@@ -110,9 +111,9 @@ test("decide releases the head and rejects stale answers", () => {
 
 test("decide accepts free-text answers only when marked custom", () => {
   const dir = mkdtempSync(pj(tmpdir(), "dec-"));
-  const ledger = pj(dir, "authored_prs.jsonl");
+  const ledger = pj(dir, "authored_prs");
   md(pj(dir, "logs"));
-  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "q", at: "t" } }));
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "q", at: "t" } });
   expect(() => decide(ledger, "u", "h", "free text")).toThrow();
   expect(() => decide(ledger, "u", "h", "  ", true)).toThrow();
   expect(decide(ledger, "u", "h", " free text ", true).choice).toBe("free text");
@@ -144,9 +145,9 @@ test("stackPlan merges stacked PRs only together from the top", () => {
 import { escalateStuck } from "./authored-prs.ts";
 test("escalateStuck hands an exhausted own PR to a human once", () => {
   const dir = mkdtempSync(pj(tmpdir(), "esc-"));
-  const ledger = pj(dir, "authored_prs.jsonl");
+  const ledger = pj(dir, "authored_prs");
   md(pj(dir, "logs"));
-  wf(ledger, JSON.stringify(arow({ url: "u", head_sha: "h", reason: "conflicting" })) + "\n");
+  store.setRows(ledger, [arow({ url: "u", head_sha: "h", reason: "conflicting" })]);
   const job = { url: "u", kind: "authored" as const, scope: "authored", head: "h", updated: "x", priority: 60, state: "exhausted" as const, attempts: 3, enqueued_at: "" };
   expect(escalateStuck(ledger, { u: { ...job, state: "done" } })).toEqual([]);
   expect(escalateStuck(ledger, { u: job })).toEqual(["u"]);
@@ -156,7 +157,7 @@ test("escalateStuck hands an exhausted own PR to a human once", () => {
 
 import { readAuthored, writeAuthored } from "./authored-prs.ts";
 test("sync writes are visible to merge's ledger read even after the store holds an older copy", () => {
-  const path = pj(mkdtempSync(pj(tmpdir(), "auth-")), "authored_prs.jsonl");
+  const path = pj(mkdtempSync(pj(tmpdir(), "auth-")), "authored_prs");
   writeAuthored(path, [{ url: "u1" } as AuthoredRow]);
   writeAuthored(path, [{ url: "u1" } as AuthoredRow, { url: "u2" } as AuthoredRow]);
   expect(readAuthored(path).map((r) => r.url)).toEqual(["u1", "u2"]);
@@ -196,11 +197,11 @@ test("toRow: suppressed head ignores failing checks, a new head re-arms", () => 
 import { activityKey, park, readParked } from "./authored-prs.ts";
 test("park holds the head without a question until a push or new reviewer activity", () => {
   const dir = mkdtempSync(pj(tmpdir(), "park-"));
-  const ledger = pj(dir, "authored_prs.jsonl");
+  const ledger = pj(dir, "authored_prs");
   md(pj(dir, "logs"));
   const row = arow({ url: "u", head_sha: "h", reason: "ci_failed" });
-  wf(ledger, JSON.stringify(row) + "\n");
-  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "q", at: "t" } }));
+  store.setRows(ledger, [row]);
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "q", at: "t" } });
   expect(() => park(ledger, "u", " ")).toThrow("--note");
   expect(park(ledger, "u", "承認待ち").activity).toBe(activityKey(row));
   const p = readParked(ledger);
@@ -214,11 +215,11 @@ test("park holds the head without a question until a push or new reviewer activi
 
 test("hold parks the head and drops the question", () => {
   const dir = mkdtempSync(pj(tmpdir(), "hold-"));
-  const ledger = pj(dir, "authored_prs.jsonl");
+  const ledger = pj(dir, "authored_prs");
   md(pj(dir, "logs"));
   const row = arow({ url: "u", head_sha: "h" });
-  wf(ledger, JSON.stringify(row) + "\n");
-  wf(pj(dir, "logs", "authored-dispatched.json"), JSON.stringify({ u: { head: "h", reason: "wait?", at: "2026-01-01T00:00:00Z" } }));
+  store.setRows(ledger, [row]);
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "wait?", at: "2026-01-01T00:00:00Z" } });
   decide(ledger, "u", "h", HOLD);
   expect(pendingDecisions([row], readDispatched(ledger), readDecisions(ledger))).toEqual([]);
   expect(readParked(ledger).u?.note).toBe("Hold: wait?");

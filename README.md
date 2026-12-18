@@ -37,12 +37,16 @@ flowchart LR
   worker --> done["完了"]
 ```
 
-レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。
+レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認・nudge に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
 
 ```mermaid
 stateDiagram-v2
   direction LR
-  [*] --> queued
+  [*] --> candidate: poller・GitHub のレビュー依頼から機械的に取り込む
+  [*] --> queued: task の worker が会話から担当と判断して渡す（tasks.ts review）
+  candidate --> queued: agent が文脈から自分の担当と判断（reviewctl judge）
+  candidate --> dismissed: agent が担当外と判断
+  dismissed --> [*]
   queued --> ready_to_approve: レビューで承認可
   queued --> waiting_ci: CI 待ちだけが残る
   queued --> changes_requested: 変更要求
@@ -73,7 +77,7 @@ stateDiagram-v2
 
 - **ledger** は全カードを状態別に表示する。リポジトリ、タイトル、番号で検索できる。
 - **dashboard** は初期画面である。台帳の累積フローと、このホストで有効にした拡張を表示する。
-- **decide**: 人の判断待ちに回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。
+- **decide**: 人の判断待ちは ledger の `human_required` に並び、サイドパネルから回答します。同じ質問は GitHub の通知 Issue（`notify_repo` と `notify_user` を設定した場合）にも bot が起票して利用者を assign し、その Issue へのコメントでも回答できます。
 
 スクリーンショットはデモデータです（`bun app/src/demo.ts`）。
 
@@ -90,7 +94,7 @@ bun --no-install app/src/reviewctl/cli.ts list
 cd app && bun run start
 ```
 
-画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で同期と画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。
+画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。同期と poller は serve が `app/src/scheduler.ts` で回す。
 
 ## 詳細
 
@@ -102,4 +106,12 @@ cd app && bun run start
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [agent runner の設定](docs/agent-runner.md)
 
-Dashboard は台帳の累積フロー、Task 件数と期末未完了 Task の年齢分布を標準で表示する。Task の件数と年齢は `logs/task-events.jsonl` に記録した遷移履歴（作成・close・再open）から集計し、記録開始前に作成された Task は集計対象外とする。day・week・hour で期間を切り替える。Task の集計は日別と時間別である。箱は第1〜第3四分位数、中央の線は中央値、ひげの両端は最小値と最大値を表す。ホスト固有の拡張は `config/config.toml` の `dashboard_plugins` で選ぶ。Performance Monitoring は直近24時間の実測値を表示する。ポイントを指すかタップするか、グラフにフォーカスして左右キーを押すと、観測時刻と値を確認できる。
+Dashboard は台帳の累積フロー、Task 件数と期末未完了 Task の年齢分布を標準で表示する。Task の件数と年齢は SQLite の `task_events` テーブルに記録した遷移履歴（作成・close・再open）から集計し、記録開始前に作成された Task は集計対象外とする。day・week・hour で期間を切り替える。Task の集計は日別と時間別である。箱は第1〜第3四分位数、中央の線は中央値、ひげの両端は最小値と最大値を表す。ホスト固有の拡張は `config/config.toml` の `dashboard_plugins` で選ぶ。Performance Monitoring は直近24時間の実測値を表示する。ポイントを指すかタップするか、グラフにフォーカスして左右キーを押すと、観測時刻と値を確認できる。
+
+## Host extensions
+
+公開リポジトリは汎用の core だけを持つ。組織固有の手順・名前は gitignore された `extensions/` に置く。
+
+- `extensions/<core のパス>`（例: `extensions/skills/respond-tasks/SKILL.md`）があると、worker は core の skill に続けてそれを読む。
+- `extensions/skills/sources/<name>/SOURCE.md` は connector を追加する。同名なら core の connector を置き換える。
+- 組織固有の値（org、通知先など）は `config/config.toml` に置く。

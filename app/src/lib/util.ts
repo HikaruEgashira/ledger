@@ -1,4 +1,4 @@
-// Ledger serialization, time, and lock helpers (stable JSON format of pull_requests.jsonl).
+// Ledger serialization, time, and lock helpers (stable serialization for digests and output).
 import { isDeepStrictEqual } from "node:util";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 

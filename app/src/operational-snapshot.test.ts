@@ -12,8 +12,8 @@ test("export keeps absent sources unknown, excludes payloads and never overwrite
   const root = mkdtempSync(join(tmpdir(), "snapshot-"));
   try {
     const db = new Database(join(root, "review-factory.db"));
-    db.exec("CREATE TABLE records(file TEXT, data TEXT)");
-    db.run("INSERT INTO records VALUES ('pull_requests.jsonl', ?)", [JSON.stringify({ url: "private", approval: { approved_at: "2026-01-01" } })]);
+    db.exec("CREATE TABLE pull_requests(key TEXT, pos INTEGER, data BLOB)");
+    db.run("INSERT INTO pull_requests VALUES ('private', 0, jsonb(?))", [JSON.stringify({ url: "private", approval: { approved_at: "2026-01-01" } })]);
     db.close();
     const output = join(root, "new");
     snapshot(root, output);

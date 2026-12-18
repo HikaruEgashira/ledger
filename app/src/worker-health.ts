@@ -1,8 +1,10 @@
 // Worker health: the agent runner (config worker_command) owns its own credentials and login. ledger only watches its
 // results: a streak of failed runs raises a dashboard banner until a run succeeds again. No provider-specific matching.
+import * as store from "./lib/store.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
+import { parseLine } from "./lib/runner.ts";
 
 /** Consecutive failed results before flagging; one failure can be a blip. */
 export const FAIL_STREAK = 3;
@@ -15,17 +17,12 @@ export interface WorkerHealth {
   reason?: string;
 }
 
-/** Runner results newest last (stream-json `type: "result"` lines). */
+/** Finished turns of any runner, newest last; the digest identifies the line. */
 export function results(log: string): { error: boolean; text: string; digest: string }[] {
-  const out: { error: boolean; text: string; digest: string }[] = [];
-  for (const line of log.split("\n")) {
-    if (!line.includes('"result"')) continue;
-    try {
-      const o = JSON.parse(line);
-      if (o?.type === "result" && typeof o.is_error === "boolean") out.push({ error: o.is_error, text: o.is_error ? String(o.result ?? "").slice(0, 200) : "", digest: createHash("sha256").update(line).digest("hex") });
-    } catch {}
-  }
-  return out;
+  return log.split("\n").flatMap((line) => {
+    const r = parseLine(line)?.result;
+    return r ? [{ ...r, digest: createHash("sha256").update(line).digest("hex") }] : [];
+  });
 }
 
 /** Next state: failing after FAIL_STREAK failures in a row, healthy once the newest result succeeds. */
@@ -54,20 +51,19 @@ function tail(path: string): string {
 
 export function readHealth(path: string): WorkerHealth {
   try {
-    return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { failing_since: null };
+    return store.doc<WorkerHealth>(path, { failing_since: null });
   } catch {
     return { failing_since: null };
   }
 }
 
 export function healthTick(root: string, now = new Date().toISOString()) {
-  const path = join(root, "logs", "worker-health.json");
+  const path = join(root, "worker_health");
   const prev = readHealth(path);
   const observed = results(tail(join(root, "logs/review-poller/worker.log")));
   const state = judge(prev, observed, now);
   if (JSON.stringify(state) !== JSON.stringify(prev)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(state, null, 1));
+    store.setDoc(path, state);
   }
   const started = !prev.failing_since && !!state.failing_since;
   const cleared = !!prev.failing_since && !state.failing_since;

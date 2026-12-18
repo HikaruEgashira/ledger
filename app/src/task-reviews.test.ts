@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { askReviews, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
 import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
@@ -15,7 +16,7 @@ test("a request naming a PR waits on the review ledger, linked to it", () => {
   const r = row();
   expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(true);
   expect(r).toMatchObject({ ball: "theirs", reviews: [PR], links: [PR] });
-  expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(false);
+  expect(linkReviews(r, [], "2026-12-03T00:00:00Z")).toBe(false);
 });
 
 test("the task comes back once the ledger settles every PR", () => {
@@ -29,41 +30,39 @@ test("the task comes back once the ledger settles every PR", () => {
 
 test("mention phase searches only the recent window", () => {
   const { mkdtempSync } = require("node:fs");
-  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks.jsonl`;
+  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/tasks-`)}/tasks`;
   const p = syncPrompt(ledger, loadSources().filter((s) => s.name === "slack"), Date.now(), "mention")!;
   const run = JSON.parse(p.slice(p.indexOf("[")));
   expect(Object.keys(run[0]).sort()).toEqual(["connector", "mcp", "recent_from", "source"]);
 });
 
 test("validate drops non-PR prs", () => {
-  const v = validate({ source: "slack", axis: "review", url: "https://example.slack.com/archives/C00000000/p1796122906605269", activity: "1", ball: "triage", prs: ["nope"] });
+  const v = validate({ source: "slack", axis: "review", url: "https://example.slack.com/archives/C00000000/p1700000000000000", activity: "1", ball: "triage", prs: ["nope"] });
   expect(v.prs).toBeUndefined();
 });
 
-test("only my open review requests owe an intake, until linked", async () => {
-  const { owedReviews } = await import("./tasks.ts");
-  expect(owedReviews(row({ prs: [PR] }))).toEqual([PR]);
-  expect(owedReviews(row({ prs: [PR], reviews: [PR] }))).toEqual([]);
-  expect(owedReviews(row({ prs: [PR], for: "x" }))).toEqual([]);
-  expect(owedReviews(row({ prs: [PR], via: "keyword" }))).toEqual([]);
+test("only a worker's hand-off owes an intake, never a PR the thread merely names", () => {
+  expect(owedReviews(row({ prs: [PR], ball: "mine" }))).toEqual([]);
+  expect(owedReviews(row({ review_asks: [PR] }))).toEqual([PR]);
+  expect(owedReviews(row({ review_asks: [PR], for: "x" }))).toEqual([]);
+  expect(owedReviews(row({ review_asks: [PR], via: "keyword" }))).toEqual([]);
 });
 
-test("a re-request naming an already-reviewed PR goes back to the ledger instead of reporting the old verdict", () => {
-  const r = row({ ball: "done", reviews: [PR], prs: [PR], activity: "1.2", reviews_activity: "1.2" });
+test("new thread activity on a reviewed PR is not a re-request until a worker hands it over again", () => {
+  const r = row({ ball: "done", reviews: [PR], prs: [PR], activity: "1.3", reviews_activity: "1.2" });
   expect(owedReviews(r)).toEqual([]);
-  r.activity = "1.3";
-  r.ball = "triage";
-  expect(owedReviews(r)).toEqual([PR]);
+  r.review_asks = [PR];
   expect(linkReviews(r, [PR], "2026-12-03T00:00:00Z")).toBe(true);
   expect(r).toMatchObject({ ball: "theirs", reviews_activity: "1.3", note: "再レビュー依頼をレビュー台帳へ連携" });
+  expect(r.review_asks).toBeUndefined();
   expect(owedReviews(r)).toEqual([]);
 });
 
 test("a re-request reopens a changes_requested row in the review ledger", () => {
   const { mkdtempSync, writeFileSync } = require("node:fs");
-  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/rr-`)}/pull_requests.jsonl`;
+  const ledger = `${mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/rr-`)}/pull_requests`;
   const PR = "https://github.com/example-org/x/pull/105";
-  writeFileSync(ledger, "");
+  store.setRows(ledger, []);
   const view = () => ({ url: PR, state: "OPEN", isDraft: false, checks: [], baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), updatedAt: "2026-12-03T00:00:00Z" });
   expect(askReviews([PR], "t1", ledger, view as any).added).toEqual([PR]);
   const { readLedger, writeLedger } = require("./reviewctl/core.ts");

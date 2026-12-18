@@ -1,2 +1,3 @@
 - repoはgh q get owner/repoで取得 ~/ghq/github.com/owner/repo で管理
 - worktreeはgh wt add
+- 永続化は `review-factory.db`（SQLite）のテーブルだけ。JSON / JSONL ファイルで保存しない。台帳は `pull_requests`・`authored_prs`・`tasks`、worker の queue は `queue` テーブル。`bun app/src/lib/store.ts tables` で一覧、`rows <table>` で中身を見る。集計は `sqlite3 review-factory.db` で `status` などの列を直接引く

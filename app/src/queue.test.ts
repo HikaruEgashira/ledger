@@ -1,4 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
+import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,22 +20,26 @@ describe("cold-start queue ticks", () => {
     writeFileSync(gh, '#!/bin/sh\necho called > "$0.called"\n', { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), `gh_path = ${JSON.stringify(gh)}`);
     mkdirSync(join(root, "logs"));
-    writeFileSync(queuePath(root), JSON.stringify(plan({}, [T(1)], 0, dead).queue));
+    store.setMap(queuePath(root), plan({}, [T(1)], 0, dead).queue);
     for (let i = 0; i < 6; i++) expect(tick(root, [], i * 15_000)).toEqual([]);
     expect(readQueue(root)).toEqual({});
     expect(existsSync(gh + ".called")).toBe(false);
     expect(existsSync(join(root, "logs/review-poller"))).toBe(false);
   });
 
-  it("runs the first worker with gh missing and reconciles its failed exit into backoff", async () => {
+  it("runs a worker after readiness and rate-limit preflight pass, then reconciles its failed exit", async () => {
     const root = mkdtempSync(join(tmpdir(), "queue-dispatch-"));
     mkdirSync(join(root, "config"));
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    store.setDoc(join(root, "worker_readiness"), { ready: true, checked_at: "", blockers: [] });
+    const gh = join(root, "gh");
+    writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), [
-      `gh_path = ${JSON.stringify(join(root, "missing-gh"))}`,
+      `gh_path = ${JSON.stringify(gh)}`,
       'worker_command = ["/bin/sh", "-c", "echo local-worker; exit 1", "review"]',
     ].join("\n"));
     const url = T(1).url;
-    const rows = [{ url, status: "queued", intake: { scope: "s", head_sha: "h" } }];
+    const rows = [{ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }];
     expect(tick(root, rows, 0).map((j) => j.url)).toEqual([url]);
     const deadline = Date.now() + 3000;
     while (readQueue(root)[url]?.exit_code == null && Date.now() < deadline) await Bun.sleep(10);
@@ -42,6 +47,23 @@ describe("cold-start queue ticks", () => {
     expect(readFileSync(exitPath(root, url), "utf8")).toBe("1\n");
     expect(tick(root, rows, 1)).toEqual([]);
     expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
+  });
+
+  it("retries a clean judge run that left the PR still awaiting a verdict", () => {
+    const t = { ...T(1), kind: "judge" as const, updated: "" };
+    const job = { ...t, state: "done" as const, attempts: 1, enqueued_at: "", exit_code: 0 };
+    const { queue } = plan({ [t.url]: job }, [t], 10, dead, 50, 5, () => 0);
+    expect(queue[t.url]).toMatchObject({ state: "waiting", next_at: new Date(10 + BACKOFF_MS).toISOString() });
+    const spent = plan({ [t.url]: { ...job, attempts: MAX_ATTEMPTS } }, [t], 10, dead, 50, 5, () => 0);
+    expect(spent.queue[t.url].state).toBe("exhausted");
+  });
+
+  it("returns ghtkn auth failures to waiting without spending an attempt", () => {
+    const url = T(1).url;
+    const job = { ...T(1), state: "running" as const, attempts: 1, enqueued_at: "", pid: 1, exit_code: 1, error: "worker_auth_unavailable" };
+    const { queue, start } = plan({ [url]: job }, [T(1)], 10, dead, 50, 5, () => 0);
+    expect(queue[url]).toMatchObject({ state: "waiting", attempts: 0, error: undefined });
+    expect(start).toEqual([]);
   });
 });
 
@@ -82,6 +104,11 @@ describe("queue plan", () => {
 });
 
 describe("requested reviews", () => {
+  it("starts a requested judge ahead of an older backlog", () => {
+    const backlog = plan({}, [T(1), T(2)], 0, dead, 0).queue;
+    const asked = { ...T(3), kind: "judge" as const, requested: true };
+    expect(plan(backlog, [T(1), T(2), asked], 1, dead, 1).start.map((j) => j.url)).toEqual([asked.url]);
+  });
   const run = (t: Target) => {
     const r = plan({}, [t], 0, dead);
     r.start[0].pid = 9;
@@ -100,7 +127,7 @@ describe("requested reviews", () => {
     expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
   });
   it("treats dependency bot PRs as editable and reopens their silent holds", () => {
-    const row = { url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, live: { author: { login: "app/dependabot" } } };
+    const row = { url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, live: { author: { login: "app/dependabot" } } };
     const t = targets([row], none)[0];
     expect(t.editable).toBe(true);
     const done: Queue = { [t.url]: { ...t, state: "done", attempts: 1, enqueued_at: "", exit_code: 0 } };
@@ -110,7 +137,7 @@ describe("requested reviews", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });
   it("marks requested only for queued rows with an active request", () => {
-    const row = (active: boolean) => ({ url: T(1).url, status: "queued", intake: { scope: "s", head_sha: "h" }, review_request: { active } });
+    const row = (active: boolean) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, review_request: { active } });
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false)], none)[0].requested).toBeUndefined();
     // A scope that excludes the repo still keeps a PR GitHub asked me to review.
@@ -120,7 +147,7 @@ describe("requested reviews", () => {
   });
   it("keeps a PR another tool asked me to review even when a peer already reviewed it", () => {
     const live = { author: { login: "dev" }, latestReviews: [{ author: { login: "peer" }, state: "COMMENTED" }] };
-    const row = (extra: object) => ({ url: T(1).url, status: "queued", intake: { head_sha: "h" }, live, ...extra });
+    const row = (extra: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { head_sha: "h" }, live, ...extra });
     expect(targets([row({})], none, new Set())).toEqual([]);
     const asked = targets([row({ review_requests: [{ source: "jira", from: "OPS-1", strength: "required" }] })], none, new Set());
     expect(asked.map((t) => [t.scope, t.requested])).toEqual([["direct", true]]);
@@ -172,17 +199,17 @@ describe("takenByOther", () => {
     expect(takenByOther(r("dev", [rv("peer", "APPROVED")]), me)).toBe(false);
   });
   it("drops unrequested queued rows only", () => {
-    const row = (o: object) => ({ url: T(1).url, status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
+    const row = (o: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
     expect(targets([row({})], none, me).length).toBe(0);
     expect(targets([row({ review_request: { active: true } })], none, me).length).toBe(1);
   });
   it("skips a head I already approved on GitHub, even without ledger evidence", () => {
-    const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
+    const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
     expect(targets([mine("h")], none, me).length).toBe(0);
     expect(targets([mine("old")], none, me).length).toBe(1);
     expect(targets([mine("h", "peer")], none, me).length).toBe(1);
     // gh pr view: latestReviews carries an empty commit.oid; the head is in reviews.
-    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
+    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
     const rev = (state: string, oid: string, login = "me") => ({ author: { login }, state, commit: { oid } });
     expect(targets([gh([rev("APPROVED", "h")])], none, me).length).toBe(0);
     expect(targets([gh([rev("APPROVED", "h"), rev("COMMENTED", "h")])], none, me).length).toBe(0);
@@ -195,15 +222,21 @@ describe("takenByOther", () => {
 
 describe("queue targets", () => {
   const row = (o: object) => ({ url: "https://github.com/example-org/r/pull/1", priority: 50, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h" }, ...o });
+  it("hands unjudged rows to a judge run, never to review", () => {
+    expect(targets([row({ status: "candidate" })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "candidate", review_request: { active: true } })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "queued" })], none).map((t) => t.kind)).toEqual(["judge"]);
+    expect(targets([row({ status: "dismissed" })], none)).toEqual([]);
+  });
   it("picks queued rows (unscoped ones as direct) and pending verifications, skipping approved heads", () => {
     expect(targets([row({ status: "queued" })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: "e" })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "confirmed" }, evidence_sha256: null })], none).length).toBe(1);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, approval: { head_sha: "h", verification: "write-rejected" }, evidence_sha256: "e" })], none).length).toBe(1);
     expect(targets([row({ status: "approval_pending_verification", approval: { head_sha: "h", verification: "pending" } })], none).length).toBe(1);
-    expect(targets([row({ status: "queued", intake: {} })], none)[0].scope).toBe("direct");
-    expect(targets([row({ status: "queued", live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
-    expect(targets([row({ status: "queued", intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, intake: {} })], none)[0].scope).toBe("direct");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, live: { headRefOid: "h", isDraft: true } })], none).length).toBe(0);
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, intake: {}, review_request: { active: true } })], none)[0].scope).toBe("direct");
     const ex = scopeExcluder([{ name: "s", exclude_repo_patterns: ["example-org/infra-*"] }]);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "s")).toBe(true);
     expect(ex("https://github.com/example-org/infra-a/pull/1", "other")).toBe(true);
@@ -215,7 +248,16 @@ describe("queue targets", () => {
     const aged = scopeExcluder([{ name: "s", max_age_days: 30 }], Date.parse("2026-12-01T00:00:00Z"));
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-10-01T00:00:00Z")).toBe(true);
     expect(aged("https://github.com/example-org/app/pull/1", "s", "2026-11-20T00:00:00Z")).toBe(false);
-    expect(targets([row({ status: "queued", evidence_sha256: "e" })], none)[0].evidence).toBe("e");
+    expect(targets([row({ status: "queued", relevance: { verdict: "relevant" }, evidence_sha256: "e" })], none)[0].evidence).toBe("e");
+  });
+  it("leaves an unrequested PR to its author while my change request stands on the head", () => {
+    const me = new Set(["me"]);
+    const cr = (head: string, state = "CHANGES_REQUESTED", extra = {}) =>
+      row({ status: "queued", relevance: { verdict: "relevant" }, change_request: { head_sha: "h", write_outcome: "confirmed" }, live: { headRefOid: head, latestReviews: [{ author: { login: "me" }, state }] }, ...extra });
+    expect(targets([cr("h")], none, me)).toEqual([]);
+    expect(targets([cr("new")], none, me).length).toBe(1);
+    expect(targets([cr("h", "DISMISSED")], none, me).length).toBe(1);
+    expect(targets([cr("h", "CHANGES_REQUESTED", { review_request: { active: true } })], none, me)[0].requested).toBe(true);
   });
 });
 
@@ -252,6 +294,13 @@ describe("queue outage recovery", () => {
     expect(r.start[0].attempts).toBe(1);
     expect(r.queue[T(1).url].revivals).toBe(1);
   });
+  it("does not revive an exhausted task because an unrelated worker succeeded", () => {
+    const t: Target = { ...T(1), kind: "task" };
+    const task = { ...t, state: "exhausted" as const, attempts: MAX_ATTEMPTS, enqueued_at: "" };
+    const r = plan({ [t.url]: task, ...finishing(0) }, [t], 1, dead);
+    expect(r.queue[t.url].state).toBe("exhausted");
+    expect(r.start).toEqual([]);
+  });
   it("keeps exhausted jobs while workers still fail or the revival budget is spent", () => {
     expect(plan({ ...exhausted(), ...finishing(1) }, [T(1), T(2)], 1, dead).queue[T(1).url].state).toBe("exhausted");
     expect(plan({ ...exhausted(MAX_REVIVALS), ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
@@ -260,10 +309,14 @@ describe("queue outage recovery", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0 } };
     expect(plan({ ...held, ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
   });
-  it("revives a requested review whose clean exits left no verdict (e.g. auth locked)", () => {
+  it("does not revive an exhausted requested hold after an unrelated worker succeeds", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0, requested: true } };
     const r = plan({ ...held, ...finishing(0) }, [{ ...T(1), requested: true }], 1, dead);
-    expect(r.start.map((j) => j.url)).toEqual([T(1).url]);
+    expect(r.queue[T(1).url].state).toBe("exhausted");
+    expect(r.start).toEqual([]);
+
+    const changed = plan(r.queue, [{ ...T(1), updated: "u2", requested: true }], 2, dead);
+    expect(changed.start.map((j) => j.url)).toEqual([T(1).url]);
   });
   it("does not revive a job that already failed while other workers succeeded", () => {
     const failed: Queue = { [T(1).url]: { ...T(1), state: "waiting", attempts: 1, enqueued_at: "", next_at: new Date(Date.now() + BACKOFF_MS).toISOString() } };
@@ -303,7 +356,7 @@ describe("authored concurrency", () => {
 });
 
 describe("queue CI key", () => {
-  const row = (checks: any) => ({ url: "u", status: "queued", intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", updatedAt: "t", checks } });
+  const row = (checks: any) => ({ url: "u", status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", updatedAt: "t", checks } });
   it("re-enqueues a held job once CI finishes without a PR update", () => {
     const [pending] = targets([row([{ name: "Pytest", state: "pending" }])], none);
     const r = plan({}, [pending], 0, dead);
@@ -391,6 +444,7 @@ describe("usage limit", () => {
   });
   it("falls back without a reset time and ignores other output", () => {
     expect(rateLimitUntil(line("rate limited"), 0)).toBe(RATE_LIMIT_FALLBACK_MS);
+    expect(rateLimitUntil(JSON.stringify({ type: "turn.failed", error: { message: "Codex usage limit reached" } }), 0)).toBe(RATE_LIMIT_FALLBACK_MS);
     expect(rateLimitUntil(JSON.stringify({ type: "result", api_error_status: 500 }), 0)).toBeNull();
     expect(rateLimitUntil("", 0)).toBeNull();
   });
@@ -409,7 +463,7 @@ describe("usage limit", () => {
     const job = r.queue[T(1).url];
     job.pid = 9;
     mkdirSync(join(root, "logs"), { recursive: true });
-    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    store.setMap(queuePath(root), r.queue);
     const before = Date.now();
     recordExit(root, T(1).url, 9, 78);
     const until = pausedUntil(root);
@@ -423,7 +477,7 @@ describe("usage limit", () => {
     r.queue[T(1).url].pid = 9;
     mkdirSync(join(root, "logs/review-poller"), { recursive: true });
     writeFileSync(join(root, "logs/review-poller/worker.log"), "gh: Resource protected by organization SAML enforcement. Your token's access was revoked.\n");
-    writeFileSync(queuePath(root), JSON.stringify(r.queue));
+    store.setMap(queuePath(root), r.queue);
     const before = Date.now();
     recordExit(root, T(1).url, 9, 0);
     expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
@@ -453,6 +507,7 @@ describe("wait ending", () => {
   });
   test("resume swaps the prompt and keeps the session", () => {
     expect(resumeArgs(["claude", "-p", "task"], "s", "go")).toEqual(["claude", "--resume", "s", "-p", "go"]);
+    expect(resumeArgs(["/opt/homebrew/bin/codex", "exec", "--json", "task"], "s", "go")).toEqual(["/opt/homebrew/bin/codex", "exec", "--disable", "apps", "--json", "resume", "s", "go"]);
   });
 });
 

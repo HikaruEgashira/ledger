@@ -107,36 +107,36 @@ for (let m = 0; m < 128; m++)
   scopes += scopeExcluded({ known: !!(m & 1), direct: !!(m & 2), anyScopes: !!(m & 4), repoExcluded: !!(m & 8), restricted: !!(m & 16), allowed: !!(m & 32), tooOld: !!(m & 64) }) ? "1" : "0";
 assert.equal(scopes, model.scope_table, "scopeExcluded vs Review.scopeExcluded");
 // Targets: the decision on facts, and the facts read off a real ledger row.
-const STATUS = ["queued", "approval_pending_verification", "other"];
+const STATUS = ["candidate", "queued", "approval_pending_verification", "other"];
 const VERIF = ["none", "pending", "rejected", "unknown", "landed"];
 const RAW_VERIF = [undefined, "pending", "write-rejected", "write-outcome-unknown", "verified"];
-const K = (k) => (k === "review" ? "r" : k === "verify" ? "v" : "-");
+const K = (k) => (k === "triage" ? "t" : k === "review" ? "r" : k === "verify" ? "v" : "-");
 let facts = "", fromRows = "";
-for (let k = 0; k < 3 * 5 * 32; k++) {
-  const m = Math.floor(k / 15);
-  const f = { status: STATUS[k % 3], verification: VERIF[Math.floor(k / 3) % 5], excluded: !!(m & 1), draft: !!(m & 2),
-    admitted: !!(m & 4), approvedSame: !!(m & 8), evidence: !!(m & 16) };
+for (let k = 0; k < 4 * 5 * 64; k++) {
+  const m = Math.floor(k / 20);
+  const f = { status: STATUS[k % 4], verification: VERIF[Math.floor(k / 4) % 5], excluded: !!(m & 1), draft: !!(m & 2),
+    admitted: !!(m & 4), approvedSame: !!(m & 8), evidence: !!(m & 16), relevant: !!(m & 32) };
   facts += K(targetKind(f));
   const head = "a".repeat(40);
   const row = { url: "u", status: f.status === "other" ? "approved" : f.status,
     live: { headRefOid: head, isDraft: f.draft, author: { login: "dev" },
       latestReviews: f.admitted ? [] : [{ author: { login: "peer" }, state: "COMMENTED" }] },
-    approval: { head_sha: f.approvedSame ? head : "b".repeat(40), verification: RAW_VERIF[Math.floor(k / 3) % 5] },
-    evidence_sha256: f.evidence ? "e" : null };
+    approval: { head_sha: f.approvedSame ? head : "b".repeat(40), verification: RAW_VERIF[Math.floor(k / 4) % 5] },
+    evidence_sha256: f.evidence ? "e" : null, ...(f.relevant ? { relevance: { verdict: "relevant" } } : {}) };
   fromRows += K(targetKind(targetFacts(row, () => f.excluded, new Set(["me"]))));
 }
 assert.equal(facts, model.target_table, "targetKind vs Review.targetKind");
 assert.equal(fromRows, model.target_table, "targetFacts on ledger rows vs Review.targetKind");
 // Reconciliation: same enumeration as Conformance.lean JOBS × targets.
 assert.equal(MAX_ATTEMPTS, model.max_attempts, "MAX_ATTEMPTS");
-const JS = ["waiting", "running", "done", "exhausted"], JK = [undefined, "authored", "task"];
+const JS = ["waiting", "running", "done", "exhausted"], JK = [undefined, "authored", "task", "judge"];
 const JC = { waiting: "w", running: "r", done: "d", exhausted: "x" };
 const NOWR = Date.parse("2026-12-04T12:00:00Z");
 const jobs = [null];
-for (let k = 0; k < 4 * 3 * 2 * 128; k++) {
-  const m = Math.floor(k / 24), bit = (n, i) => !!((n >> i) & 1);
-  jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 12), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
-    updated: `2026-12-04T10:00:0${+bit(m, 1)}Z|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 3], pid: bit(m, 3) ? 1 : 2,
+for (let k = 0; k < 4 * 4 * 2 * 128; k++) {
+  const m = Math.floor(k / 32), bit = (n, i) => !!((n >> i) & 1);
+  jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 16), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
+    updated: `2026-12-04T10:00:0${+bit(m, 1)}Z|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 4], pid: bit(m, 3) ? 1 : 2,
     exit_code: bit(m, 4) ? 0 : 1, rate_limited_until: bit(m, 5) ? "2026-12-04T13:00:00Z" : undefined,
     nudge_session: bit(m, 6) ? "s" : undefined, enqueued_at: "", priority: 50, scope: "s" });
 }

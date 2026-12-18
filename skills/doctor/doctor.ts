@@ -6,12 +6,14 @@ import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
-import { readText, updateText } from "../../app/src/lib/store.ts";
+import { doc, updateMap } from "../../app/src/lib/store.ts";
 import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { readTasks } from "../../app/src/tasks.ts";
+import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
 const root = resolve(import.meta.dir, "../..");
-const jobs = ["reviewctl-serve", "review-team-poller", "review-request-sync", "review-direct-sync", "review-task-sync", "review-mention-sync", "review-decide-gh"];
+// Only serve is a launchd agent; it runs the syncs and pollers (app/src/scheduler.ts), checked as `job_stalled`.
+const jobs = ["reviewctl-serve"];
 function serviceLabels() {
   const config = localConfig();
   if (!config.launchd_label_prefix) throw new Error("Set launchd_label_prefix in config/config.toml");
@@ -27,7 +29,7 @@ function serviceState(label: string) {
 interface Item { source: string; status: string; since: string | null; last_error?: string | null }
 function owed() {
   const items = new Map<string,Item>();
-  const ledger = new Map(readLedger(join(root,"pull_requests.jsonl")).map(r => [r.url,r]));
+  const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
   for (const [url,r] of ledger) {
     if (["queued","error","recovering","approval_pending_verification"].includes(r.status) && (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft)
       items.set(url,{ source:"ledger", status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
@@ -58,7 +60,8 @@ function scan(hours: number) {
     const state = serviceState(label);
     if (!["running","not running"].includes(state)) facts.push({ kind:"service", label, state });
   }
-  const health = JSON.parse(readText(join(root,"logs/worker-health.json")) || "{}");
+  for (const j of stalledJobs(root, localConfig(), now)) facts.push({ kind:"job_stalled", job:j.name, last_start:j.last });
+  const health = doc<Record<string, any>>(join(root,"worker_health"), {});
   if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
   const queue = readQueue(root);
   for (const [key,item] of owed()) {
@@ -92,11 +95,10 @@ async function revive(urls: string[], execute: boolean) {
   for (let i = 0; i < 30 && run("launchctl","print",label).status === 0; i++) await Bun.sleep(1000);
   if (run("launchctl","print",label).status === 0) throw new Error("reviewctl-serve is still running");
   try {
-    updateText(join(root,"logs/queue.json"), body => {
-      if (!body) throw new Error("queue is missing");
-      const queue = JSON.parse(body);
-      resetJobs(queue,urls);
-      return JSON.stringify(queue,null,2);
+    updateMap<Job>(join(root,"queue"), queue => {
+      if (!Object.keys(queue).length) throw new Error("queue is missing");
+      resetJobs(queue as Queue,urls);
+      return queue;
     });
   } finally {
     const boot = run("launchctl","bootstrap",dom,join(homedir(),"Library/LaunchAgents",serve + ".plist"));

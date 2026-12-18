@@ -123,24 +123,24 @@ def scopeTable : String := String.join <| (List.range 128).map fun m =>
   b (Review.scopeExcluded (Review.ScopeFacts.mk (m % 2 == 1) ((m / 2) % 2 == 1) ((m / 4) % 2 == 1)
     ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) ((m / 32) % 2 == 1) ((m / 64) % 2 == 1)))
 
-def TSTATUS : List Review.Status := [.queued, .approvalPending, .other]
+def TSTATUS : List Review.Status := [.candidate, .queued, .approvalPending, .other]
 def TVERIF : List Review.Verification := [.none, .pending, .rejected, .unknown, .landed]
 def kchar : Option Review.Kind → String
-  | none => "-" | some .review => "r" | some .verify => "v"
-/-- Row k: status = k % 3, verification = (k / 3) % 5, then bits excluded, draft, admitted, approvedSame, evidence. -/
-def targetTable : String := String.join <| (List.range (3 * 5 * 32)).map fun k =>
-  let m := k / 15
-  kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 3]! (m % 2 == 1) ((m / 2) % 2 == 1)
-    ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 3) % 5]!))
+  | none => "-" | some .triage => "t" | some .review => "r" | some .verify => "v"
+/-- Row k: status = k % 4, verification = (k / 4) % 5, then bits excluded, draft, admitted, approvedSame, evidence, relevant. -/
+def targetTable : String := String.join <| (List.range (4 * 5 * 64)).map fun k =>
+  let m := k / 20
+  kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 4]! (m % 2 == 1) ((m / 2) % 2 == 1)
+    ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 4) % 5]! ((m / 32) % 2 == 1)))
 
 /-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
 def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]
-def KINDS : List Reconcile.Kind := [.review, .authored, .task]
+def KINDS : List Reconcile.Kind := [.review, .authored, .task, .judge]
 def bits (n k : Nat) : Bool := (n >>> k) % 2 == 1
-def JOBS : List Reconcile.Job := (List.range (4 * 3 * 2 * 128)).map fun k =>
-  let m := k / 24
-  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 12) 0 then 3 else 0) (if bits m 0 then 1 else 0)
-    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 3]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
+def JOBS : List Reconcile.Job := (List.range (4 * 4 * 2 * 128)).map fun k =>
+  let m := k / 32
+  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 16) 0 then 3 else 0) (if bits m 0 then 1 else 0)
+    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 4]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
 def jchar : Reconcile.JState → String
   | .waiting => "w" | .running => "r" | .done => "d" | .exhausted => "x"
 def jout : Option Reconcile.Job → String
