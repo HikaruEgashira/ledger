@@ -98,7 +98,7 @@ export function dashboardPanels(enabled: Set<string>) {
     return [chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
       chart("Performance Monitoring · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")];
   },true);
-  panel(["host-health"],()=>"/api/host-load?hours=24",(data,now) => {
+  panel(["host-load"],()=>"/api/host-load?hours=24",(data,now) => {
     const {rows,top} = data as unknown as {rows: Row[]; top: {name: string; pct: number}[]};
     const list = element("section");
     list.className = "panel metric";
