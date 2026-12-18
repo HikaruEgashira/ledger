@@ -60,6 +60,10 @@ export interface TaskRow {
   answer?: { choice: string; at: string; by: "human" | "auto" };
   /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
   rechecked_at?: string;
+  /** Rechecks in a row that found the source activity unchanged; each doubles the next recheck interval. */
+  recheck_streak?: number;
+  /** Source activity seen at the last recheck. */
+  recheck_activity?: string;
   /** Rechecks that judged the open question still worth keeping; STALE_EVALS of them end in a give-up. */
   rechecks?: number;
   note?: string;
@@ -238,13 +242,22 @@ const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.pri
 export const QUIET_MS = 10 * 60_000;
 /** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
 export const RECHECK_MS = 2 * 86_400_000;
+const recheckMs = (r: TaskRow) => RECHECK_MS * 2 ** Math.min(r.recheck_streak ?? 0, 3);
 /** Rechecks before a still-open human task is given up as stale, so evaluation ends (Autonomy.lean `staleBound`). */
 export const STALE_EVALS = 3;
-const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - RECHECK_MS);
+const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r));
 export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && (r.rechecks ?? 0) < STALE_EVALS;
 /** Human tasks whose evaluations ran out: closed as stale without another evaluation. */
 export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
   rows.filter((r) => waitingHuman(r, now) && (r.rechecks ?? 0) >= STALE_EVALS).map((r) => r.id);
+/** A recheck that left the question standing: counts one evaluation; unchanged activity backs off (2,4,8,16 days), new activity resets. */
+export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
+  ...r,
+  rechecked_at: at,
+  rechecks: (r.rechecks ?? 0) + 1,
+  recheck_streak: r.recheck_activity === r.activity ? (r.recheck_streak ?? 0) + 1 : 0,
+  recheck_activity: r.activity,
+});
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
   const rows = inScope(all, now, true);
@@ -814,7 +827,7 @@ if (import.meta.main) {
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
-    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined, rechecked_at: new Date().toISOString() }));
+    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined, rechecked_at: new Date().toISOString(), recheck_streak: 0, recheck_activity: r.activity }));
     settleGroup(path, id!);
     console.log(`dispatched\t${id}`);
     process.exit(0);
@@ -833,7 +846,7 @@ if (import.meta.main) {
   }
   // A recheck that left the question standing restarts its timer, so it is not read again at once.
   const r = recheckDue(readTasks(path).find((r) => r.id === id) ?? ({} as TaskRow))
-    ? update(path, id!, (x) => ({ ...x, rechecked_at: new Date().toISOString(), rechecks: (x.rechecks ?? 0) + 1 }))
+    ? update(path, id!, (x) => restartRecheck(x, new Date().toISOString()))
     : readTasks(path).find((r) => r.id === id);
   const ok = settled(r);
   // A run that left the primary settled covers its members even when it had nothing new to record.
