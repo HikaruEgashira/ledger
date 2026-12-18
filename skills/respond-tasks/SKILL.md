@@ -158,7 +158,8 @@ A task whose ball is already `human` with an unanswered `question` reaches you e
 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
-- Still open as asked: change nothing and run `check`; it restarts the recheck timer. Never re-dispatch the same question or post anything in the source.
+- Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
+- Still open as asked and worth keeping: change nothing and run `check`; it restarts the recheck timer and counts one evaluation. After `STALE_EVALS` evaluations the task is closed as stale without another one. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 

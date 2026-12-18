@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -429,5 +429,12 @@ describe("recheck of open questions", () => {
   });
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
+  });
+  it("stops evaluating after STALE_EVALS rechecks and gives the task up", () => {
+    const old = { ...q, rechecked_at: "2026-12-13T00:00:00Z" };
+    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS - 1 }], t)).toEqual([]);
+    expect(taskTargets([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([]);
+    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([old.id]);
+    expect(staleGaveUp([{ ...q, rechecks: STALE_EVALS, rechecked_at: "2026-12-15T12:00:00Z" }], t)).toEqual([]);
   });
 });
