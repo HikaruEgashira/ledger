@@ -418,6 +418,9 @@ function syncDirectRequests(
       // observed_at is the queue's human-event trigger: activity on the same head must not re-run a review.
       if (event === "REQUEST_UPDATED" && sameValue(previous.head_sha, meta.head_sha) && sameValue(previous.reviewer, meta.reviewer))
         meta.observed_at = previous.observed_at;
+      // Still listed with no verdict of mine since the last sighting is the same request, not a new human event.
+      if (event === "REQUEST_READDED" && sameValue(previous.head_sha, meta.head_sha) && !verdictSince(row, previous.observed_at))
+        meta.observed_at = previous.observed_at;
       row.review_request = meta;
       row.status = reopenOnRequest(row.status);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
@@ -522,6 +525,13 @@ const PROGRAM: Program<Args> = {
     },
   },
 };
+
+/** Whether a verdict of mine was written after `since`: GitHub drops my request on review, so only then is a listed request a re-request. */
+export function verdictSince(row: Record<string, any>, since: unknown): boolean {
+  const t = Date.parse(String(since ?? ""));
+  if (!Number.isFinite(t)) return true;
+  return [row.change_request?.submitted_at, row.approval?.approved_at].some((v) => Date.parse(String(v ?? "")) > t);
+}
 
 export const main = (argv: string[]): number =>
   runProgram(PROGRAM, argv, [ReviewRequestError, ReviewCtlError]);

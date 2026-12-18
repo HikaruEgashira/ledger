@@ -1,5 +1,20 @@
 import { describe, expect, it, test } from "bun:test";
-import { dedupeByUrl, dismissedReview } from "./review-requests.ts";
+import { dedupeByUrl, dismissedReview, verdictSince } from "./review-requests.ts";
+
+describe("verdictSince", () => {
+  const seen = "2026-12-18T07:41:11Z";
+  it("keeps a still-listed request as the same event when my last verdict predates the sighting", () => {
+    expect(verdictSince({ change_request: { submitted_at: "2026-12-18T00:31:35Z" } }, seen)).toBe(false);
+    expect(verdictSince({}, seen)).toBe(false);
+  });
+  it("treats a request listed after a newer verdict of mine as a re-request", () => {
+    expect(verdictSince({ change_request: { submitted_at: "2026-12-18T07:50:00Z" } }, seen)).toBe(true);
+    expect(verdictSince({ approval: { approved_at: "2026-12-18T07:50:00Z" } }, seen)).toBe(true);
+  });
+  it("refreshes when the previous sighting time is unknown", () => {
+    expect(verdictSince({}, undefined)).toBe(true);
+  });
+});
 
 const sha = "a".repeat(40);
 const pr = (reviews: object[], hasNextPage = false) => ({
