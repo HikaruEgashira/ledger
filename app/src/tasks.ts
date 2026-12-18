@@ -64,6 +64,8 @@ export interface TaskRow {
   recheck_streak?: number;
   /** Source activity seen at the last recheck. */
   recheck_activity?: string;
+  /** Rechecks that judged the open question still worth keeping; STALE_EVALS of them end in a give-up. */
+  rechecks?: number;
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
   links?: string[];
@@ -241,12 +243,18 @@ export const QUIET_MS = 10 * 60_000;
 /** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
 export const RECHECK_MS = 2 * 86_400_000;
 const recheckMs = (r: TaskRow) => RECHECK_MS * 2 ** Math.min(r.recheck_streak ?? 0, 3);
-export const recheckDue = (r: TaskRow, now = Date.now()) =>
-  r.ball === "human" && !!r.question && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r));
-/** A recheck that left the question standing: unchanged activity backs off (2,4,8,16 days), new activity resets. */
+/** Rechecks before a still-open human task is given up as stale, so evaluation ends (Autonomy.lean `staleBound`). */
+export const STALE_EVALS = 3;
+const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r));
+export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && (r.rechecks ?? 0) < STALE_EVALS;
+/** Human tasks whose evaluations ran out: closed as stale without another evaluation. */
+export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
+  rows.filter((r) => waitingHuman(r, now) && (r.rechecks ?? 0) >= STALE_EVALS).map((r) => r.id);
+/** A recheck that left the question standing: counts one evaluation; unchanged activity backs off (2,4,8,16 days), new activity resets. */
 export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
   ...r,
   rechecked_at: at,
+  rechecks: (r.rechecks ?? 0) + 1,
   recheck_streak: r.recheck_activity === r.activity ? (r.recheck_streak ?? 0) + 1 : 0,
   recheck_activity: r.activity,
 });
@@ -419,6 +427,19 @@ const selfAuthors = () => {
   const v: unknown = localConfig().task_self_authors;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
 };
+/** My Slack IDs (`self_ids`, else `notify_slack_user`). */
+function slackSelfIds(): string[] {
+  const self = sourceList("slack", "self_ids");
+  const notify: unknown = localConfig().notify_slack_user;
+  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  return self;
+}
+/** Self names plus the display names a thread's `<@ID|name>` mentions give my IDs, so a renamed poster still counts as me. */
+export function selfNamesIn(thread: { text: string }[] | undefined, self: Set<string>, ids: string[]): Set<string> {
+  const out = new Set(self);
+  for (const m of thread ?? []) for (const [, id, name] of m.text.matchAll(/<@([A-Z0-9]+)\|([^>]+)>/g)) if (ids.includes(id!)) out.add(name!);
+  return out;
+}
 /** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
 export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
   if (!thread?.length || !self.size) return activity;
@@ -492,9 +513,7 @@ const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
 /** Slack IDs that make a thread mine: me (config `task_slack_self_ids`, default `notify_slack_user`), watched people, and `task_slack_mention_ids` (my user groups). */
 export function slackInvolvedIds(): Set<string> {
-  const self = sourceList("slack", "self_ids");
-  const notify: unknown = localConfig().notify_slack_user;
-  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  const self = slackSelfIds();
   return new Set([...self, ...sourcePeople("slack").map((p) => p.id), ...sourceList("slack", "mention_ids")]);
 }
 /** A Slack thread is mine only when it is a DM, an alert or own channel (`task_slack_own_channels`), or a message there names or is written by one of `ids`; a missing thread is not evidence. */
@@ -625,6 +644,12 @@ function closeStale(path: string): void {
     writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, follow_up_at: undefined, note: `stale: ${days}日相手待ちのまま動きなし` } : r)));
     for (const id of ids) console.log(`stale-done\t${id}`);
   });
+  withLedgerLock(path, () => {
+    const rows = readTasks(path), ids = new Set(staleGaveUp(rows));
+    if (!ids.size) return;
+    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: ${STALE_EVALS}回評価しても human のまま gave up` } : r)));
+    for (const id of ids) console.log(`stale-gave-up\t${id}`);
+  });
 }
 
 function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
@@ -717,7 +742,7 @@ if (import.meta.main) {
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const self = selfAuthors();
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
-      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, self) }));
+      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, i.source === "slack" ? selfNamesIn(i.thread, self, slackSelfIds()) : self) }));
     // Searches can ignore their filters (Codex's Slack search returned every channel for `<@me>`): only threads that involve me become tasks.
     const ids = slackInvolvedIds(), alerts = new Set([...sourceAlertChannels("slack"), ...sourceList("slack", "own_channels")]);
     for (const i of incoming) if (i.source === "slack" && !i.via) i.involved = slackInvolved(i.id, i.thread, ids, alerts, self);
@@ -727,7 +752,7 @@ if (import.meta.main) {
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
       const rows = readTasks(path), have = new Set(rows.map((r) => r.id)), prev = new Map(rows.map((r) => [r.id, r]));
-      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.length, prev.get(i.id)) })), now);
+      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.some((m) => m.at), prev.get(i.id)) })), now);
       writeTasks(path, m.rows);
       return m;
     });
