@@ -160,12 +160,13 @@ exit 1
     expect(readLedger(ledger)[0].status).toBe("delivery_abandoned");
   });
 
-  it("keeps an old recovering delivery for a human", () => {
+  it("keeps dispatching an old recovering delivery to the agent", () => {
     seed("github-actions", A, "recovering", 4 * 24 * 60);
     expect(run("due", "--auto")).toBe(0);
     const row = readLedger(ledger)[0];
     expect(row.status).toBe("recovering");
-    expect(row.last_error).toContain("gave up");
+    expect(row.last_error ?? "").not.toContain("gave up");
+    expect(out.join("\n")).toContain('"status":"recovering"');
   });
 
   it("abandons merges we never approved", () => {
