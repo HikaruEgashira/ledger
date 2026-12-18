@@ -1,10 +1,10 @@
 import { summarize } from "../operational-snapshot.ts";
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluate } from "./core.ts";
+import { evaluate, lazyOnlyChange } from "./core.ts";
 
 const URL = "https://github.com/example-org/x/pull/1";
 const A = "a".repeat(40);
@@ -81,4 +81,37 @@ it("retains contradictions even among missing gates and absent artifacts", () =>
   expect(mixed({ checks_observed: 0 }).gates_revalidated).toBeNull();
   for (const gate of [{ failed: 1 }, { pending: 1 }, { change_requested: true }, { evaluated_at: "2026-11-28T00:00:00Z" }])
     expect(mixed(gate).gates_revalidated).toBe(false);
+});
+
+describe("lazyOnlyChange", () => {
+  const unknown = ["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"];
+  it("refuses a change request grounded only in UNKNOWN mergeability", () => {
+    const { row, root } = setup({ mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" });
+    expect(lazyOnlyChange(row, unknown, root)).toBe(true);
+  });
+  it("keeps a change request with a computed merge block", () => {
+    const { row, root } = setup({ mergeable: "CONFLICTING" });
+    expect(lazyOnlyChange(row, ["pull request mergeability is CONFLICTING"], root)).toBe(false);
+  });
+  it("keeps a change request backed by an open blocking finding", () => {
+    const { row, root } = setup({ mergeable: "UNKNOWN" });
+    const artifact = JSON.parse(readFileSync(join(root, "a.json"), "utf8"));
+    const body = JSON.stringify({ ...artifact, verdict: "changes_requested", findings: [{ status: "open", severity: "High", summary: "x" }] });
+    writeFileSync(join(root, "a.json"), body);
+    row.evidence_sha256 = createHash("sha256").update(body).digest("hex");
+    expect(lazyOnlyChange(row, unknown.slice(0, 1), root)).toBe(false);
+  });
+  it("ignores an empty reason list", () => {
+    const { row, root } = setup({});
+    expect(lazyOnlyChange(row, [], root)).toBe(false);
+  });
+});
+
+describe("change request support", () => {
+  it("rejects a changes_requested verdict once no live blocker or finding remains", async () => {
+    const { unsupportedChangeRequest } = await import("./core.ts");
+    const { row, root } = setup({});
+    expect(unsupportedChangeRequest(row, ["review evidence requests changes"], root)).toBe(true);
+    expect(unsupportedChangeRequest(row, ["failed checks: lint"], root)).toBe(false);
+  });
 });

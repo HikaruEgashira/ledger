@@ -772,6 +772,12 @@ export const blockingFindings = (artifact: Obj): Obj[] =>
       f.status === "open" && ["critical", "high", "medium"].includes(f.severity.toLowerCase()),
   );
 
+/** A change request needs a live blocker or an open blocking finding; a verdict alone may restate CI that has since gone green. */
+export function unsupportedChangeRequest(row: Obj, reasons: string[], root = ROOT): boolean {
+  const artifact = loadArtifact(row, root);
+  return reasons.length === 1 && reasons[0] === "review evidence requests changes" && (!artifact || !blockingFindings(artifact).length);
+}
+
 export function deriveDeliveryStatus(receipts: unknown): string {
   if (!Array.isArray(receipts) || receipts.some((r) => !isObj(r)))
     throw new ReviewCtlError("delivery receipts ledger field is invalid");
@@ -845,6 +851,16 @@ export type Action =
   | "wait_ci"
   | "approve";
 
+// GitHub computes mergeability lazily; UNKNOWN resolves on a later sync without a new review.
+export const LAZY_MERGE_REASONS = new Set(["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"]);
+
+/** A change request whose only grounds are UNKNOWN mergeability asks the author for nothing they can do. */
+export function lazyOnlyChange(row: Obj, reasons: string[], root = ROOT): boolean {
+  if (!reasons.length || !reasons.every((r) => LAZY_MERGE_REASONS.has(r))) return false;
+  const artifact = loadArtifact(row, root);
+  return !artifact || !blockingFindings(artifact).length;
+}
+
 export function evaluate(
   row: Obj,
   opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj } = {},
@@ -912,8 +928,7 @@ export function evaluate(
     if (artifact.verdict === "human_required" && !["unavailable-evidence", "ambiguous-intent"].includes(artifact.human_dispatch.reason_code))
       incomplete = ["diff", "security", "tests"].filter((f) => artifact.coverage[f] === "incomplete");
   }
-  // GitHub computes mergeability lazily; UNKNOWN resolves on a later sync without a new review.
-  const lazy = new Set(["pull request mergeability is UNKNOWN", "pull request merge state is UNKNOWN"]);
+  const lazy = LAZY_MERGE_REASONS;
   const mergeReasons = reasons.filter((r) => r.startsWith("pull request merge"));
   const { action, path } = reviewAction({
     artifact: artifact !== null,
