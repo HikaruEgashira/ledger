@@ -1,7 +1,6 @@
 import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
-import { hostHistory, readHost, syncHost } from "./host-health.ts";
-import { loadHistory, sampleLoad, storeLoad } from "./host-load.ts";
+import { hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -449,11 +448,9 @@ Bun.serve({
     })),
     "/api/host-history": req => pluginRoute(req, ["host-health"], () => {
       const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
-      return process.platform === "darwin" && [1,6,24,168].includes(hours) ? hostHistory(hours) : [];
-    }),
-    "/api/host-load": req => pluginRoute(req, ["host-health"], () => {
-      const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
-      return loadHistory(db, [1,6,24,168].includes(hours) ? hours : 24);
+      if (process.platform !== "darwin" || ![1,6,24,168].includes(hours)) return {rows: [], top: []};
+      const load = loadHistory(db, hours);
+      return {rows: [...hostHistory(hours), ...load.rows].sort((a, b) => a.time! - b.time!), top: load.top};
     }),
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
     "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
