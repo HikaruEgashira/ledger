@@ -9,7 +9,7 @@ namespace Formal.Reconcile
 inductive JState | waiting | running | done | exhausted
   deriving DecidableEq, Repr, Inhabited
 
-inductive Kind | review | authored | task
+inductive Kind | review | authored | task | judge
   deriving DecidableEq, Repr, Inhabited
 
 /-- reconcile.ts MAX_ATTEMPTS -/
@@ -58,7 +58,7 @@ def settle (b : Job) (t : Target) : Job :=
     { b with state := if ok then .done else if b.attempts ≥ MAX_ATTEMPTS then .exhausted else .waiting, alive := false }
   else if b.kind = .review ∧ t.owes = true ∧ b.state = .done then
     { b with state := if b.attempts ≥ MAX_ATTEMPTS then .exhausted else .waiting }
-  else if b.kind = .authored ∧ b.state = .done then
+  else if (b.kind = .authored ∨ b.kind = .judge) ∧ b.state = .done then
     { b with state := if b.attempts ≥ MAX_ATTEMPTS then .exhausted else .waiting }
   else b
 
