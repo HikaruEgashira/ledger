@@ -64,7 +64,9 @@ const POST_MERGE_DISPATCH_STATUSES = new Set([...POST_MERGE_STATUSES].filter((s)
 /** Deliveries merged longer ago than this are no longer worth agent monitoring time. */
 export const DELIVERY_GIVE_UP_MS = 3 * 24 * 60 * 60_000;
 const GAVE_UP = "delivery monitoring gave up: merged more than 3 days ago";
+// Recovery never times out: an open incident stays agent work until it is recovered.
 const givenUp = (row: Obj) => {
+  if (row.status === "recovering") return false;
   const at = Date.parse((row.delivery || {}).merge?.merged_at ?? "");
   return Number.isFinite(at) && Date.now() - at > DELIVERY_GIVE_UP_MS;
 };
@@ -565,9 +567,7 @@ function commandDueAuto(args: Args): void {
     }
     // Checked before plan() so a row whose plan can no longer be read still leaves the funnel.
     if (givenUp(row)) {
-      // An open incident still needs a human; anything else past the window leaves the funnel.
-      if (row.status === "recovering") blockerUnchanged(args.ledger, row.url, GAVE_UP);
-      else abandon(args.ledger, row.url, GAVE_UP);
+      abandon(args.ledger, row.url, GAVE_UP);
       continue;
     }
     try {

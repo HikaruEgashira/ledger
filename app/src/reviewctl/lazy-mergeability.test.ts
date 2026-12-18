@@ -82,3 +82,12 @@ it("retains contradictions even among missing gates and absent artifacts", () =>
   for (const gate of [{ failed: 1 }, { pending: 1 }, { change_requested: true }, { evaluated_at: "2026-11-28T00:00:00Z" }])
     expect(mixed(gate).gates_revalidated).toBe(false);
 });
+
+describe("change request support", () => {
+  it("rejects a changes_requested verdict once no live blocker or finding remains", async () => {
+    const { unsupportedChangeRequest } = await import("./core.ts");
+    const { row, root } = setup({});
+    expect(unsupportedChangeRequest(row, ["review evidence requests changes"], root)).toBe(true);
+    expect(unsupportedChangeRequest(row, ["failed checks: lint"], root)).toBe(false);
+  });
+});
