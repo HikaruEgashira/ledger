@@ -124,6 +124,12 @@ describe("requested reviews", () => {
     const done: Queue = { [t.url]: { ...t, state: "done", attempts: 1, enqueued_at: "", exit_code: 0 } };
     expect(plan(done, [t], 1, dead).start.map((j) => j.url)).toEqual([t.url]);
   });
+  it("skips an unrequested review while the PR conflicts with its base", () => {
+    const row = (active: boolean, login = "dev") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, review_request: { active }, live: { author: { login }, mergeable: "CONFLICTING" } });
+    expect(targets([row(false)], none)).toEqual([]);
+    expect(targets([row(true)], none)[0].requested).toBe(true);
+    expect(targets([row(false, "app/dependabot")], none)[0].editable).toBe(true);
+  });
   it("keeps an unrequested clean hold done", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });
