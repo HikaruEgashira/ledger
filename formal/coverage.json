@@ -1,6 +1,6 @@
 {
   "sync": {
-    "ledger": "da297a5",
+    "ledger": "cfa16d6",
     "host": "f227816"
   },
   "ledger": [
@@ -217,6 +217,21 @@
         "fulfilled_only_by_github",
         "reply_enabled",
         "run_discharge"
+      ]
+    },
+    {
+      "code": "app/src/tasks.ts",
+      "symbols": [
+        "STALE_EVALS",
+        "staleGaveUp",
+        "recheckDue"
+      ],
+      "lean": "Formal/Autonomy.lean",
+      "theorems": [
+        "STALE_EVALS",
+        "staleBound",
+        "human_has_step",
+        "stuck_only_done"
       ]
     }
   ],

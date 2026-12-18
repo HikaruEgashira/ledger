@@ -19,6 +19,7 @@ import {
   deriveDeliveryStatus,
   evaluate,
   lazyOnlyChange,
+  unsupportedChangeRequest,
   type Event,
   failureMessage,
   findRow,
@@ -260,8 +261,15 @@ export function commandRecord(args: Args): void {
 }
 
 export function commandGate(args: Args): void {
-  const row = findRow(readLedger(args.ledger), args.url);
-  const [action, reasons] = evaluate(row);
+  // A stored snapshot can predate a re-run that turned a check green; judge the live PR.
+  const [row, action, reasons] = withLedgerLock(args.ledger, () => {
+    const rows = readLedger(args.ledger);
+    const row = findRow(rows, args.url);
+    const failed = syncFailed(syncRows(rows, row.url));
+    writeLedger(args.ledger, rows);
+    if (failed) throw new ReviewCtlError("live refresh failed; gate is blocked");
+    return [row, ...evaluate(row)] as const;
+  });
   printJson({ action, reasons, url: row.url });
   if (action !== "approve") throw new ExitCode(2);
 }
@@ -453,9 +461,9 @@ export function commandRequestChanges(args: Args): void {
     }
     const [evaluated, reasons] = evaluate(row);
     const action = evaluated === "changes_requested" && lazyOnlyChange(row, reasons) ? "wait_ci" : evaluated;
-    if (action !== "changes_requested") {
+    if (action !== "changes_requested" || unsupportedChangeRequest(row, reasons)) {
       writeLedger(args.ledger, rows);
-      printJson({ action, reasons, url: row.url });
+      printJson({ action, reasons: action === "changes_requested" ? ["no live blocker or open blocking finding supports the change request"] : reasons, url: row.url });
       throw new ExitCode(2);
     }
     const headSha: string = row.live.headRefOid;

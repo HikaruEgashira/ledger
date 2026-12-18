@@ -106,3 +106,12 @@ describe("lazyOnlyChange", () => {
     expect(lazyOnlyChange(row, [], root)).toBe(false);
   });
 });
+
+describe("change request support", () => {
+  it("rejects a changes_requested verdict once no live blocker or finding remains", async () => {
+    const { unsupportedChangeRequest } = await import("./core.ts");
+    const { row, root } = setup({});
+    expect(unsupportedChangeRequest(row, ["review evidence requests changes"], root)).toBe(true);
+    expect(unsupportedChangeRequest(row, ["failed checks: lint"], root)).toBe(false);
+  });
+});

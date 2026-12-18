@@ -772,6 +772,12 @@ export const blockingFindings = (artifact: Obj): Obj[] =>
       f.status === "open" && ["critical", "high", "medium"].includes(f.severity.toLowerCase()),
   );
 
+/** A change request needs a live blocker or an open blocking finding; a verdict alone may restate CI that has since gone green. */
+export function unsupportedChangeRequest(row: Obj, reasons: string[], root = ROOT): boolean {
+  const artifact = loadArtifact(row, root);
+  return reasons.length === 1 && reasons[0] === "review evidence requests changes" && (!artifact || !blockingFindings(artifact).length);
+}
+
 export function deriveDeliveryStatus(receipts: unknown): string {
   if (!Array.isArray(receipts) || receipts.some((r) => !isObj(r)))
     throw new ReviewCtlError("delivery receipts ledger field is invalid");

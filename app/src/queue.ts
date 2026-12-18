@@ -178,9 +178,11 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const requested = isRequested(reqs);
     if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
+    const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
+    // Nobody asked and a conflict blocks approval: a run can only hold silently, so wait for the author to push.
+    if (!requested && !editable && r.live?.mergeable === "CONFLICTING") continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
     const trigger = asks.length ? JSON.stringify(asks) : undefined;
-    const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
   }
   return out;

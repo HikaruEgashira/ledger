@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -427,7 +427,43 @@ describe("recheck of open questions", () => {
     expect(taskTargets([{ ...q, rechecked_at: "2026-12-13T00:00:00Z" }], t)[0]!.priority).toBe(75);
     expect(taskTargets([q], t).length).toBe(1);
   });
+  it("backs off rechecks that find the activity unchanged and resets on new activity", () => {
+    const at = "2026-12-12T00:00:00Z";
+    const first = restartRecheck({ ...q, recheck_activity: undefined }, at);
+    expect(first.recheck_streak).toBe(0);
+    const again = restartRecheck(first, at);
+    expect(again.recheck_streak).toBe(1);
+    // 4 days after an unchanged recheck: not yet due (2 days would have been).
+    expect(taskTargets([again], Date.parse(at) + RECHECK_MS + 1)).toEqual([]);
+    expect(taskTargets([again], Date.parse(at) + 2 * RECHECK_MS + 1).length).toBe(1);
+    const capped = { ...again, recheck_streak: 9 };
+    expect(taskTargets([capped], Date.parse(at) + 8 * RECHECK_MS - 1)).toEqual([]);
+    expect(taskTargets([capped], Date.parse(at) + 8 * RECHECK_MS + 1).length).toBe(1);
+    expect(restartRecheck({ ...again, activity: "2026-12-14T00:00:00Z" }, at).recheck_streak).toBe(0);
+  });
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
+  });
+  it("stops evaluating after STALE_EVALS rechecks and gives the task up", () => {
+    const old = { ...q, rechecked_at: "2026-12-13T00:00:00Z" };
+    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS - 1 }], t)).toEqual([]);
+    expect(taskTargets([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([]);
+    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([old.id]);
+    expect(staleGaveUp([{ ...q, rechecks: STALE_EVALS, rechecked_at: "2026-12-15T12:00:00Z" }], t)).toEqual([]);
+  });
+});
+
+describe("selfNamesIn", () => {
+  const thread = [
+    { author: "Rei", at: "2026-12-17T03:18:41Z", text: "<@U1|me [ai]> please review" },
+    { author: "me [ai]", at: "2026-12-17T03:31:59Z", text: "<@U2|Rei> done" },
+  ];
+  it("a renamed self poster named in a mention caps activity at the counterpart", () => {
+    const self = selfNamesIn(thread, new Set(["me [old]"]), ["U1"]);
+    expect(self.has("me [ai]")).toBe(true);
+    expect(counterpartActivity("2026-12-17T03:31:59Z", thread, self)).toBe("2026-12-17T03:18:41Z");
+  });
+  it("mentions of other people do not become self", () => {
+    expect(selfNamesIn(thread, new Set(), ["U1"]).has("Rei")).toBe(false);
   });
 });

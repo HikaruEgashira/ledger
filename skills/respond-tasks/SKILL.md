@@ -56,7 +56,9 @@ bun app/src/tasks.ts check <ID>   # exit 0 = done
 
 `theirs` always needs `--follow-up` (timer): default 2 business days in Asia/Tokyo, sooner if a deadline was stated. When it fires, the queue runs you again.
 
-Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence. Label each claim in a reply or note as measured (you ran or read it), inferred, or guess.
+Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence.
+
+Before anything leaves for the source (reply, comment, draft), label each claim measured (you ran or read it), inferred, guess, or unverified. The labels exist to sort, not to publish: only measured claims go out. Inferred, guessed and unverified points never appear in the source, not even marked as such (no 未確認 / 推測 / 確認できていません section); keep them in `--note`, or dispatch them to the human when the answer depends on them. If nothing measured answers the request, post nothing and dispatch.
 
 ## Memory
 
@@ -74,8 +76,9 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 2. Axis = who originated the request, judged from the substance. Who posted, who is mentioned, or which tool relayed it does not decide it; a message posted by a bot or tool on someone's behalf is that person's.
 3. One request is one task: link the places it lives (see "One request, one group") instead of closing them separately.
 4. Acknowledgements count as replies (the connector says what counts, such as reactions). Before treating anything as open, check whether it was already settled elsewhere (linked PR merged, LGTM written in the doc, reply or button pressed in the source).
-5. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive PR, see "Proactive pull requests". The same holds when the thread raises a problem a PR would fix, even after I already replied.
-6. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
+5. A question addressed to someone else, which that person already took on ("直します", "どうにかします"), is not an open request of mine, even in a thread I took part in.
+6. No open request (announcement, FYI, resolved): `record <ID> --ball done --note "<why>"`. Never for an owned ticket (see "Drive an owned ticket"): "no unanswered request from a counterpart" is not a reason to close work I own. Not when the thread, in a conversation I took part in, lands on something the counterpart wants to do next that needs a code or config change within the user's role (e.g. "use model X from account Y"): that is a proactive PR, see "Proactive pull requests". The same holds when the thread raises a problem a PR would fix, even after I already replied.
+7. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
 
@@ -107,7 +110,7 @@ A task whose thread root is a monitoring alert (CloudWatch alarm, error-rate ale
    - Already fixed and deployed, and the metric has been clean since: reply in the alert thread with the cause in one line and the fixing PR, then `record --ball done`.
    - Transient outside the user's control (an upstream outage that recovered): reply with the cause and evidence, then `record --ball done`.
    - A code or config fix within the user's role: make it a pull request as in "Changes as pull requests" (reviewer = whoever reviewed recent PRs on the same path, ticket per the user's instructions), reply in the alert thread with the reviewer's mention and the PR link, then `record --ball theirs` with a follow-up.
-   - Findings that settle it, or the best you can establish (cause unconfirmed is fine when stated as such): reply in the alert thread with them, then `record --ball done`. This is the default; do not dispatch to ask whether to report.
+   - Findings that settle it: reply in the alert thread with the measured ones, then `record --ball done`. When the cause stays unconfirmed, the reply carries only what was measured; the open part goes to `--note`. This is the default; do not dispatch to ask whether to report.
    - Otherwise (a decision only the user can make: an owner to chase, a fix outside the user's role, deleting a resource), dispatch with what you found and concrete options, the recommended one marked `（推奨）`. One option is always to reply in the alert thread with the findings as handled; never offer a silent done.
 5. Recovery (OK) notices: done, unless the same alarm keeps flapping, which is itself the investigation.
 
@@ -158,7 +161,8 @@ A task whose ball is already `human` with an unanswered `question` reaches you e
 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
-- Still open as asked: change nothing and run `check`; it restarts the recheck timer. Never re-dispatch the same question or post anything in the source.
+- Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
+- Still open as asked and worth keeping: change nothing and run `check`; it restarts the recheck timer and counts one evaluation. After `STALE_EVALS` evaluations the task is closed as stale without another one. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 
