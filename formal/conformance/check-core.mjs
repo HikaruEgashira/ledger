@@ -129,14 +129,14 @@ assert.equal(facts, model.target_table, "targetKind vs Review.targetKind");
 assert.equal(fromRows, model.target_table, "targetFacts on ledger rows vs Review.targetKind");
 // Reconciliation: same enumeration as Conformance.lean JOBS × targets.
 assert.equal(MAX_ATTEMPTS, model.max_attempts, "MAX_ATTEMPTS");
-const JS = ["waiting", "running", "done", "exhausted"], JK = [undefined, "authored", "task"];
+const JS = ["waiting", "running", "done", "exhausted"], JK = [undefined, "authored", "task", "judge"];
 const JC = { waiting: "w", running: "r", done: "d", exhausted: "x" };
 const NOWR = Date.parse("2026-12-04T12:00:00Z");
 const jobs = [null];
-for (let k = 0; k < 4 * 3 * 2 * 128; k++) {
-  const m = Math.floor(k / 24), bit = (n, i) => !!((n >> i) & 1);
-  jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 12), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
-    updated: `2026-12-04T10:00:0${+bit(m, 1)}Z|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 3], pid: bit(m, 3) ? 1 : 2,
+for (let k = 0; k < 4 * 4 * 2 * 128; k++) {
+  const m = Math.floor(k / 32), bit = (n, i) => !!((n >> i) & 1);
+  jobs.push({ url: "u", state: JS[k % 4], attempts: bit(Math.floor(k / 16), 0) ? 3 : 0, head: `h${+bit(m, 0)}`,
+    updated: `2026-12-04T10:00:0${+bit(m, 1)}Z|c${+bit(m, 2)}`, kind: JK[Math.floor(k / 4) % 4], pid: bit(m, 3) ? 1 : 2,
     exit_code: bit(m, 4) ? 0 : 1, rate_limited_until: bit(m, 5) ? "2026-12-04T13:00:00Z" : undefined,
     nudge_session: bit(m, 6) ? "s" : undefined, enqueued_at: "", priority: 50, scope: "s" });
 }

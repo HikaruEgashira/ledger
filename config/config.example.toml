@@ -1,4 +1,5 @@
 # dashboard_plugins = ["ledger-flow", "task-counts", "task-first-p90", "quota-7d", "quota-5h", "host-health"]
+# "host-health" enables every host chart; pick some with "host-disk", "host-memory", "host-cpu", "host-loadavg", "host-top". Charts without observations stay hidden.
 # Copy to config/config.toml (gitignored) and fill in values for this machine / organization.
 org = "example-org"
 ghtkn_read_app = "example-org/read"
@@ -12,6 +13,7 @@ launchd_label_prefix = "com.example"
 # notify_user = "your-github-login"
 # Optional: checks that pass only after an approval (a required-review check). They never count as failed CI,
 # for reviews or your own PRs. Match the check name or "workflow / name", case-insensitive. Default: none.
+# Never list a job held by a deployment environment (deployment_environments): it must stay pending so the review waits, opens the environment, and approves the PR only after that job's results.
 # approval_gated_checks = ["example-approval-check"]
 # Optional: enable GitHub auto-merge on your own open non-draft PRs (write-capable GHTKN app).
 # authored_auto_merge_app = "example-org/write"

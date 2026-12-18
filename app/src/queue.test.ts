@@ -49,6 +49,15 @@ describe("cold-start queue ticks", () => {
     expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
   });
 
+  it("retries a clean judge run that left the PR still awaiting a verdict", () => {
+    const t = { ...T(1), kind: "judge" as const, updated: "" };
+    const job = { ...t, state: "done" as const, attempts: 1, enqueued_at: "", exit_code: 0 };
+    const { queue } = plan({ [t.url]: job }, [t], 10, dead, 50, 5, () => 0);
+    expect(queue[t.url]).toMatchObject({ state: "waiting", next_at: new Date(10 + BACKOFF_MS).toISOString() });
+    const spent = plan({ [t.url]: { ...job, attempts: MAX_ATTEMPTS } }, [t], 10, dead, 50, 5, () => 0);
+    expect(spent.queue[t.url].state).toBe("exhausted");
+  });
+
   it("returns ghtkn auth failures to waiting without spending an attempt", () => {
     const url = T(1).url;
     const job = { ...T(1), state: "running" as const, attempts: 1, enqueued_at: "", pid: 1, exit_code: 1, error: "worker_auth_unavailable" };
