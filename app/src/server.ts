@@ -259,7 +259,7 @@ async function loop() {
     if (process.platform === "darwin") {
       try { syncHost(readHost()); } catch (e) { console.error("host audit:", e); }
     }
-    if (enabledPlugins.has("host-load")) {
+    if (enabledPlugins.has("host-health") && process.platform === "darwin") {
       try { storeLoad(db, sampleLoad()); } catch (e) { console.error("host load:", e); }
     }
     await securityTick();
@@ -451,7 +451,7 @@ Bun.serve({
       const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
       return process.platform === "darwin" && [1,6,24,168].includes(hours) ? hostHistory(hours) : [];
     }),
-    "/api/host-load": req => pluginRoute(req, ["host-load"], () => {
+    "/api/host-load": req => pluginRoute(req, ["host-health"], () => {
       const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
       return loadHistory(db, [1,6,24,168].includes(hours) ? hours : 24);
     }),
