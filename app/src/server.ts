@@ -1,6 +1,7 @@
 import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
 import { hostHistory, readHost, syncHost } from "./host-health.ts";
+import { loadHistory, sampleLoad, storeLoad } from "./host-load.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -257,6 +258,7 @@ async function loop() {
     healthCheck();
     if (process.platform === "darwin") {
       try { syncHost(readHost()); } catch (e) { console.error("host audit:", e); }
+      try { storeLoad(db, sampleLoad()); } catch (e) { console.error("host load:", e); }
     }
     await securityTick();
     await monitorTick();
@@ -446,6 +448,10 @@ Bun.serve({
     "/api/host-history": req => pluginRoute(req, ["host-health"], () => {
       const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
       return process.platform === "darwin" && [1,6,24,168].includes(hours) ? hostHistory(hours) : [];
+    }),
+    "/api/host-load": req => pluginRoute(req, ["host-health"], () => {
+      const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
+      return loadHistory(db, [1,6,24,168].includes(hours) ? hours : 24);
     }),
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
     "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
