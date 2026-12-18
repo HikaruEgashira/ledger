@@ -111,6 +111,24 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | E5 | draft は承認されない | `Formal.Action.draft_never_approved` | 同上 |
 | E6 | incident coordination は証拠が健全なら必ず人に渡る | `Formal.Action.incident_human` | 同上 |
 
+### 自律性（必須仕様、現状は違反）
+
+human が介入しないと done に届かない仕様は禁止です。次の定理は、現状のモデルがこの仕様に違反していることを示す反例です。コードから違反を取り除いたら、それぞれを肯定形（agent と system の event だけで、どの run も done に届く）に置き換えます。E6 も、決定的に人へ渡す点で同じ違反です。
+
+| ID | 違反 | 定理 | コード |
+|---|---|---|---|
+| AU1 | human phase では agent の event で phase が動かず、owner を待つ | `Formal.Issue.gap_human_phase_stuck`、`Formal.Issue.gap_human_closed` | host `src/ledger.mjs` owner answers、Triage の質問 |
+| AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake.py` backlog |
+| AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
+
+タスク台帳の human ボールはこの仕様を満たします。human で RECHECK_MS 経つと agent が優先度・重要度を評価し、落としてよければ stale として gave up し done にします。残す判断は評価 1 回として数え、STALE_EVALS 回使い切ると次の期限で評価せずに done にします。
+
+| ID | 仕様 | 定理 | コード |
+|---|---|---|---|
+| AU4 | 評価は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
+| AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue`、`staleGaveUp` |
+| AU6 | ステップがないのは done だけで、agent だけの run は STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
+
 ## 証明の要点
 
 Issue 1 件の状態は `formal/Formal/Issue.lean` の `St` (phase、attempts、retirements、progress、manual、provider hold、paused、evidence、evidence の出所) です。遷移 `apply` の 19 個の event はそれぞれコードの 1 手に対応し、対応はファイル冒頭の表にあります。

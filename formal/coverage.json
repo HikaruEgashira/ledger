@@ -218,6 +218,21 @@
         "reply_enabled",
         "run_discharge"
       ]
+    },
+    {
+      "code": "app/src/tasks.ts",
+      "symbols": [
+        "STALE_EVALS",
+        "staleGaveUp",
+        "recheckDue"
+      ],
+      "lean": "Formal/Autonomy.lean",
+      "theorems": [
+        "STALE_EVALS",
+        "staleBound",
+        "human_has_step",
+        "stuck_only_done"
+      ]
     }
   ],
   "host": [
