@@ -55,12 +55,12 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
     for (const r of rows) {
       const v = val(r,s.key);
       if (v === null) { prev = undefined; continue; }
-      if (end-start !== DAY && prev && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
+      if (prev && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
       else d += " M"+x(r.time)+" "+y(v);
       draw("circle",{cx:x(r.time),cy:y(v),r:2,fill:s.color});
       prev = {t:r.time,v};
     }
-    if (end-start !== DAY) draw("path",{d,stroke:s.color,fill:"none","stroke-width":2});
+    if (d) draw("path",{d,stroke:s.color,fill:"none","stroke-width":2});
   }
   section.append(svg);
   if (rows.some(row=>series.some(s=>val(row,s.key)!==null))) {
@@ -99,9 +99,26 @@ export function dashboardPanels(enabled: Set<string>) {
     const list = element("section");
     list.className = "panel metric";
     list.append(element("h2","Performance Monitoring · CPU 上位プロセス（直近）"));
-    const ol = element("ol");
-    for (const p of top) ol.append(element("li",p.name + " · " + p.pct + "%"));
-    list.append(top.length ? ol : element("p","観測なし"));
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    const max = Math.max(100,...top.map(p => p.pct));
+    svg.setAttribute("viewBox","0 0 760 "+(top.length*30+10));
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","CPU 上位プロセス。"+top.map(p => p.name+" "+p.pct+"%").join("、"));
+    const add = (tag: string, attrs: Record<string,string|number>, text?: string) => {
+      const n = document.createElementNS(svg.namespaceURI,tag);
+      for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,String(v));
+      if (text) n.textContent = text;
+      svg.append(n);
+    };
+    top.forEach((p,i) => {
+      const y = 8+i*30, w = 440*p.pct/max;
+      add("text",{x:200,y:y+15,"text-anchor":"end"},p.name.length > 28 ? p.name.slice(0,27)+"…" : p.name);
+      add("rect",{x:210,y,width:440,height:20,rx:3,fill:"var(--border)"});
+      add("rect",{x:210,y,width:Math.max(2,w),height:20,rx:3,fill:p.pct >= 100 ? "var(--red)" : "var(--blue)"});
+      add("text",{x:660,y:y+15},p.pct+"%");
+    });
+    if (max > 100) add("line",{x1:210+440*100/max,x2:210+440*100/max,y1:0,y2:top.length*30+10,stroke:"var(--muted)","stroke-dasharray":"3 3"});
+    list.append(top.length ? svg : element("p","観測なし"));
     return [chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
       chart("Performance Monitoring · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure"),
       chart("Performance Monitoring · CPU 使用率",rows,[metric("cpu","全コア平均","blue"),metric("limit","熱による速度上限","green")],start,now,20*60000,"percent"),
