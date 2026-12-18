@@ -1,4 +1,5 @@
 # dashboard_plugins = ["ledger-flow", "task-counts", "task-first-p90", "quota-7d", "quota-5h", "host-health"]
+# "host-health" enables every host chart; pick some with "host-disk", "host-memory", "host-cpu", "host-loadavg", "host-top". Charts without observations stay hidden.
 # Copy to config/config.toml (gitignored) and fill in values for this machine / organization.
 org = "example-org"
 ghtkn_read_app = "example-org/read"
