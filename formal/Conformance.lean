@@ -135,12 +135,12 @@ def targetTable : String := String.join <| (List.range (4 * 5 * 64)).map fun k =
 
 /-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
 def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]
-def KINDS : List Reconcile.Kind := [.review, .authored, .task]
+def KINDS : List Reconcile.Kind := [.review, .authored, .task, .judge]
 def bits (n k : Nat) : Bool := (n >>> k) % 2 == 1
-def JOBS : List Reconcile.Job := (List.range (4 * 3 * 2 * 128)).map fun k =>
-  let m := k / 24
-  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 12) 0 then 3 else 0) (if bits m 0 then 1 else 0)
-    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 3]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
+def JOBS : List Reconcile.Job := (List.range (4 * 4 * 2 * 128)).map fun k =>
+  let m := k / 32
+  Reconcile.Job.mk JSTATES[k % 4]! (if bits (k / 16) 0 then 3 else 0) (if bits m 0 then 1 else 0)
+    (if bits m 1 then 1 else 0) (if bits m 2 then 1 else 0) KINDS[(k / 4) % 4]! (bits m 3) (bits m 4) (bits m 5) (bits m 6)
 def jchar : Reconcile.JState → String
   | .waiting => "w" | .running => "r" | .done => "d" | .exhausted => "x"
 def jout : Option Reconcile.Job → String

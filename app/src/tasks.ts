@@ -407,6 +407,19 @@ const selfAuthors = () => {
   const v: unknown = localConfig().task_self_authors;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
 };
+/** My Slack IDs (`self_ids`, else `notify_slack_user`). */
+function slackSelfIds(): string[] {
+  const self = sourceList("slack", "self_ids");
+  const notify: unknown = localConfig().notify_slack_user;
+  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  return self;
+}
+/** Self names plus the display names a thread's `<@ID|name>` mentions give my IDs, so a renamed poster still counts as me. */
+export function selfNamesIn(thread: { text: string }[] | undefined, self: Set<string>, ids: string[]): Set<string> {
+  const out = new Set(self);
+  for (const m of thread ?? []) for (const [, id, name] of m.text.matchAll(/<@([A-Z0-9]+)\|([^>]+)>/g)) if (ids.includes(id!)) out.add(name!);
+  return out;
+}
 /** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
 export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
   if (!thread?.length || !self.size) return activity;
@@ -480,9 +493,7 @@ const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
 const sourceAlertChannels = (name: string) => sourceList(name, "alert_channels");
 /** Slack IDs that make a thread mine: me (config `task_slack_self_ids`, default `notify_slack_user`), watched people, and `task_slack_mention_ids` (my user groups). */
 export function slackInvolvedIds(): Set<string> {
-  const self = sourceList("slack", "self_ids");
-  const notify: unknown = localConfig().notify_slack_user;
-  if (!self.length && typeof notify === "string" && notify.trim()) self.push(notify.trim());
+  const self = slackSelfIds();
   return new Set([...self, ...sourcePeople("slack").map((p) => p.id), ...sourceList("slack", "mention_ids")]);
 }
 /** A Slack thread is mine only when it is a DM, an alert or own channel (`task_slack_own_channels`), or a message there names or is written by one of `ids`; a missing thread is not evidence. */
@@ -705,7 +716,7 @@ if (import.meta.main) {
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const self = selfAuthors();
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
-      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, self) }));
+      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, i.source === "slack" ? selfNamesIn(i.thread, self, slackSelfIds()) : self) }));
     // Searches can ignore their filters (Codex's Slack search returned every channel for `<@me>`): only threads that involve me become tasks.
     const ids = slackInvolvedIds(), alerts = new Set([...sourceAlertChannels("slack"), ...sourceList("slack", "own_channels")]);
     for (const i of incoming) if (i.source === "slack" && !i.via) i.involved = slackInvolved(i.id, i.thread, ids, alerts, self);
@@ -715,7 +726,7 @@ if (import.meta.main) {
     for (const i of incoming) if (i.thread) upsertThread(db, { url: i.url, id: i.id, messages: i.thread, activity: i.activity }, now);
     const { rows, changed } = withLedgerLock(path, () => {
       const rows = readTasks(path), have = new Set(rows.map((r) => r.id)), prev = new Map(rows.map((r) => [r.id, r]));
-      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.length, prev.get(i.id)) })), now);
+      const m = merge(rows, incoming.filter((i) => i.involved !== false || have.has(i.id)).map(({ thread, ...i }) => ({ ...i, activity: ownEditCapped(i.activity, !!thread?.some((m) => m.at), prev.get(i.id)) })), now);
       writeTasks(path, m.rows);
       return m;
     });
