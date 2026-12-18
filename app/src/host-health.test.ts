@@ -39,3 +39,9 @@ test("storeLoad keeps history and the latest top list", () => {
   expect(h.rows.map(r => r.cpu)).toEqual([10, 20]);
   expect(h.top).toEqual([{ name: "b", pct: 9 }]);
 });
+
+test("host-health expands to every host chart while specific IDs stay as chosen", async () => {
+  const { expandPlugins, HOST_PANELS } = await import("./host-health.ts");
+  expect(expandPlugins(["ledger-flow", "host-health"])).toEqual(["ledger-flow", ...HOST_PANELS]);
+  expect(expandPlugins(["host-cpu"])).toEqual(["host-cpu"]);
+});

@@ -93,7 +93,7 @@ export function dashboardPanels(enabled: Set<string>) {
     void refresh();
     timers.push(window.setInterval(refresh,performance ? 60000 : 300000));
   }
-  panel(["host-health"],()=>"/api/host-history?hours=24",(data,now) => {
+  panel(["host-disk","host-memory","host-cpu","host-loadavg","host-top"],()=>"/api/host-history?hours=24",(data,now) => {
     const {rows,top} = data as unknown as {rows: Row[]; top: {name: string; pct: number}[]};
     const start = now-DAY;
     const list = element("section");
@@ -118,11 +118,16 @@ export function dashboardPanels(enabled: Set<string>) {
       add("text",{x:660,y:y+15},p.pct+"%");
     });
     if (max > 100) add("line",{x1:210+440*100/max,x2:210+440*100/max,y1:0,y2:top.length*30+10,stroke:"var(--muted)","stroke-dasharray":"3 3"});
-    list.append(top.length ? svg : element("p","観測なし"));
-    return [chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent"),
-      chart("Performance Monitoring · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure"),
-      chart("Performance Monitoring · CPU 使用率",rows,[metric("cpu","全コア平均","blue"),metric("limit","熱による速度上限","green")],start,now,20*60000,"percent"),
-      chart("Performance Monitoring · Load average (1分)",rows,[metric("load","load1","blue"),metric("cores","コア数","green")],start,now,20*60000,"count"),list];
+    list.append(svg);
+    const has = (key: string) => rows.some(r => r.time >= start && r[key] !== null && r[key] !== undefined);
+    const charts: [string, string, () => HTMLElement][] = [
+      ["host-disk","disk",() => chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent")],
+      ["host-memory","pressure",() => chart("Performance Monitoring · メモリ圧力",rows,[metric("pressure","圧力","green")],start,now,20*60000,"pressure")],
+      ["host-cpu","cpu",() => chart("Performance Monitoring · CPU 使用率",rows,[metric("cpu","全コア平均","blue"),metric("limit","熱による速度上限","green")],start,now,20*60000,"percent")],
+      ["host-loadavg","load",() => chart("Performance Monitoring · Load average (1分)",rows,[metric("load","load1","blue"),metric("cores","コア数","green")],start,now,20*60000,"count")],
+    ];
+    const out = charts.filter(([id,key]) => enabled.has(id) && has(key)).map(([,,make]) => make());
+    return enabled.has("host-top") && top.length ? [...out,list] : out;
   },true);
   panel(["quota-7d","quota-5h"],()=>"/api/quota-history",(rows,now) => [["quota-7d","weekly","Quota Weekly"],["quota-5h","short","アカウント残量（5時間枠）"]].filter(([id]) => enabled.has(id)).map(([,key,title]) => chart(title,rows,[metric(key,"Codex 残量","blue")],now-30*DAY,now,20*60000,"percent")));
   return () => { controller.abort(); timers.forEach(clearInterval); root.replaceChildren(); };

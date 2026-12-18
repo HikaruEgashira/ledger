@@ -1,6 +1,6 @@
 import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
-import { hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
+import { expandPlugins, HOST_PANELS, SAMPLED_PANELS, hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -258,7 +258,7 @@ async function loop() {
     if (process.platform === "darwin") {
       try { syncHost(readHost()); } catch (e) { console.error("host audit:", e); }
     }
-    if (enabledPlugins.has("host-health") && process.platform === "darwin") {
+    if (SAMPLED_PANELS.some(id => enabledPlugins.has(id)) && process.platform === "darwin") {
       try { storeLoad(db, sampleLoad()); } catch (e) { console.error("host load:", e); }
     }
     await securityTick();
@@ -429,7 +429,7 @@ for (let logged = false; ; ) {
   logged = true;
   await Bun.sleep(60_000);
 }
-const enabledPlugins = new Set<string>(["ledger-flow", "task-counts", "task-age", ...(localConfig().dashboard_plugins ?? []).map((id: string) => id.replace(/^issue-/, "task-"))]);
+const enabledPlugins = new Set<string>(["ledger-flow", "task-counts", "task-age", ...expandPlugins((localConfig().dashboard_plugins ?? []).map((id: string) => id.replace(/^issue-/, "task-")))]);
 function pluginRoute(req: Request, ids: string[], load: () => unknown) {
   if (!HOSTS.includes(new URL(req.url).hostname) || req.headers.get("sec-fetch-site") === "cross-site" ||
       !ids.some(id => enabledPlugins.has(id))) return new Response(null, {status: 403});
@@ -446,7 +446,7 @@ Bun.serve({
       const { time, weekly, short } = row as {time: number; weekly: number|null; short: number|null};
       return { time, weekly: enabledPlugins.has("quota-7d") ? weekly : null, short: enabledPlugins.has("quota-5h") ? short : null };
     })),
-    "/api/host-history": req => pluginRoute(req, ["host-health"], () => {
+    "/api/host-history": req => pluginRoute(req, HOST_PANELS, () => {
       const hours = Number(new URL(req.url).searchParams.get("hours") ?? 24);
       if (process.platform !== "darwin" || ![1,6,24,168].includes(hours)) return {rows: [], top: []};
       const load = loadHistory(db, hours);

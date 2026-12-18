@@ -5,6 +5,11 @@ import { basename, join } from "node:path";
 import { withLedgerLock } from "./lib/util.ts";
 import { readTasks, TASK_LEDGER, writeTasks, type TaskRow } from "./tasks.ts";
 
+// Dashboard IDs for each host chart; "host-health" in dashboard_plugins enables them all.
+export const HOST_PANELS = ["host-disk", "host-memory", "host-cpu", "host-loadavg", "host-top"];
+export const SAMPLED_PANELS = ["host-cpu", "host-loadavg", "host-top"];
+export const expandPlugins = (ids: string[]) => ids.flatMap(id => id === "host-health" ? HOST_PANELS : [id]);
+
 export function hostSample(line: string, now = Date.now()) {
   let row;
   try { row = JSON.parse(line); } catch { /* Missing or interrupted audit. */ }
