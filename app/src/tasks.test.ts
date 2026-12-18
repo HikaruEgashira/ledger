@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -429,5 +429,20 @@ describe("recheck of open questions", () => {
   });
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
+  });
+});
+
+describe("selfNamesIn", () => {
+  const thread = [
+    { author: "Rei", at: "2026-12-17T03:18:41Z", text: "<@U1|me [ai]> please review" },
+    { author: "me [ai]", at: "2026-12-17T03:31:59Z", text: "<@U2|Rei> done" },
+  ];
+  it("a renamed self poster named in a mention caps activity at the counterpart", () => {
+    const self = selfNamesIn(thread, new Set(["me [old]"]), ["U1"]);
+    expect(self.has("me [ai]")).toBe(true);
+    expect(counterpartActivity("2026-12-17T03:31:59Z", thread, self)).toBe("2026-12-17T03:18:41Z");
+  });
+  it("mentions of other people do not become self", () => {
+    expect(selfNamesIn(thread, new Set(), ["U1"]).has("Rei")).toBe(false);
   });
 });
