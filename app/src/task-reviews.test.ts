@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import * as store from "./lib/store.ts";
-import { askReviews, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
+import { askReviews, ownerTeam, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
-import { foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
+import { dropOwnedReviews, foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
 const PR = "https://github.com/acme/x/pull/105";
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
@@ -20,7 +20,7 @@ test("a request naming a PR waits on the review ledger, linked to it", () => {
 });
 
 test("the task comes back once the ledger settles every PR", () => {
-  const r = row({ ball: "theirs", reviews: [PR] });
+  const r = row({ ball: "theirs", reviews: [PR], review_asked_by: "please review" });
   expect(settleReviews([r], [{ url: PR, status: "queued" }], "n")).toEqual([]);
   expect(reviewVerdict([PR], [])).toBeNull();
   expect(settleReviews([r], [{ url: PR, status: "approved" }], "n")).toEqual([r.id]);
@@ -87,4 +87,19 @@ test("a re-request after my verdict reopens the row; merged and closed stay", ()
   expect(reopenOnRequest("merged")).toBe("merged");
   expect(reopenOnRequest("closed")).toBe("closed");
   expect(reopenOnRequest("queued")).toBe("queued");
+});
+
+test("a settled review with no quoted ask to me closes silently", () => {
+  const r = row({ ball: "theirs", reviews: [PR] });
+  expect(settleReviews([r], [{ url: PR, status: "merged" }], "n")).toEqual([]);
+  expect(r.ball).toBe("done");
+});
+
+test("a PR already requested from an owner team is not mine", () => {
+  expect(ownerTeam({ reviewRequests: [{ slug: "Acme-Team" }] }, new Set(["acme-team"]))).toBe("acme-team");
+  expect(ownerTeam({ reviewRequests: [{ login: "someone" }] }, new Set(["acme-team"]))).toBeNull();
+  const r = row({ review_asks: [PR] });
+  expect(dropOwnedReviews(r, [PR], "n")).toBe(true);
+  expect(r).toMatchObject({ ball: "done" });
+  expect(r.review_asks).toBeUndefined();
 });

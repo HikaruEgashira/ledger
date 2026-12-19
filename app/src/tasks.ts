@@ -76,6 +76,8 @@ export interface TaskRow {
   prs?: string[];
   /** PRs a worker judged asked of me (`tasks.ts review`), not yet in the review ledger; cleared once handed over. */
   review_asks?: string[];
+  /** The message, quoted by the worker, that asks me for these reviews; without it a settled verdict is never posted. */
+  review_asked_by?: string;
   /** PRs this request asked me to review; the task waits on the review ledger until their verdict. */
   reviews?: string[];
   /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
@@ -583,6 +585,10 @@ export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[]
     if (r.ball !== "theirs" || !r.reviews?.length) continue;
     const verdict = reviewVerdict(r.reviews, ledgerRows);
     if (!verdict) continue;
+    if (!r.review_asked_by) {
+      Object.assign(r, { ball: "done", follow_up_at: undefined, note: "依頼の引用がないレビューは報告しない", reviews_activity: r.activity, synced_at: now });
+      continue;
+    }
     Object.assign(r, { ball: "mine", follow_up_at: undefined, note: `レビュー台帳で完了: ${verdict}`, reviews_activity: r.activity, synced_at: now });
     out.push(r.id);
   }
@@ -601,20 +607,36 @@ export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
   return true;
 }
 /** PRs a worker handed over that have not reached the review ledger yet: retried every sync until they land. */
+/** PRs another team was already asked to review are theirs: drop them, and close the task when nothing of mine is left. */
+export function dropOwnedReviews(r: TaskRow, skipped: string[], now: string): boolean {
+  if (!skipped.length) return false;
+  r.review_asks = (r.review_asks ?? []).filter((u) => !skipped.includes(u));
+  if (!r.review_asks.length) delete r.review_asks;
+  if (!r.review_asks && !r.reviews?.length) Object.assign(r, { ball: "done", follow_up_at: undefined, note: "他チームにレビュー割当済み", synced_at: now });
+  return true;
+}
+/** Team slugs (config `task_review_owner_teams`) whose request on a PR makes it not mine. */
+const ownerTeams = () => {
+  const v: unknown = localConfig().task_review_owner_teams;
+  return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string").map((k) => k.toLowerCase()) : []);
+};
 export const owedReviews = (r: TaskRow): string[] => (!r.for && !r.via ? r.review_asks ?? [] : []);
 function intakeFromTasks(path: string, only?: string): void {
   for (const r of readTasks(path)) {
     if (only && r.id !== only) continue;
     const owed = owedReviews(r);
     if (!owed.length) continue;
-    const res = askReviews(owed, r.id);
+    const res = askReviews(owed, r.id, undefined, undefined, ownerTeams());
     for (const f of res.failed) console.error(`review-intake-failed\t${r.id}\t${f}`);
-    if (!res.asked.length) continue;
+    for (const u of res.skipped) console.log(`review-owned-elsewhere\t${r.id}\t${u}`);
+    if (!res.asked.length && !res.skipped.length) continue;
     withLedgerLock(path, () => {
       const all = readTasks(path);
       const x = all.find((y) => y.id === r.id);
-      if (x && linkReviews(x, res.asked, new Date().toISOString())) writeTasks(path, all);
+      const now = new Date().toISOString();
+      if (x && (dropOwnedReviews(x, res.skipped, now) | +linkReviews(x, res.asked, now))) writeTasks(path, all);
     });
+    if (!res.asked.length) continue;
     console.log(`review-asked\t${r.id}\t${res.asked.join(",")}`);
   }
 }
@@ -734,6 +756,7 @@ if (import.meta.main) {
       phase: { type: "string" },
       url: { type: "string" },
       pr: { type: "string", multiple: true },
+      asked: { type: "string" },
     },
   });
   const path = v.ledger!;
@@ -820,7 +843,9 @@ if (import.meta.main) {
   if (cmd === "review") {
     const prs = prUrls(v.pr ?? []);
     if (!prs.length) throw new Error("--pr is required: the PRs you judged part of my conversation");
-    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])] }));
+    const asked = (v.asked ?? "").trim();
+    if (!asked) throw new Error("--asked is required: quote the message that asks me (by name or in my own exchange) for this review");
+    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])], review_asked_by: asked }));
     intakeFromTasks(path, id);
     process.exit(0);
   }
