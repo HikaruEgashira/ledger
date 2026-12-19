@@ -26,14 +26,24 @@ const REREVIEW = new Set(["changes_requested", "human_required"]);
 export const reopenOnRequest = (status: string): string => (REREVIEW.has(status) ? "queued" : status);
 
 /** Put the PRs a task asks me to review into the review ledger as requested reviews. */
-export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER, view: (url: string) => Obj = ghView): { added: string[]; asked: string[]; failed: string[] } {
+/** Team slugs whose review request on a PR means another team owns it (config `task_review_owner_teams`). */
+export function ownerTeam(live: Obj, teams: Set<string>): string | null {
+  for (const q of (live.reviewRequests ?? []) as Obj[]) {
+    const slug = String(q?.slug ?? q?.name ?? "").toLowerCase();
+    if (slug && teams.has(slug)) return slug;
+  }
+  return null;
+}
+
+export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER, view: (url: string) => Obj = ghView, teams: Set<string> = new Set()): { added: string[]; asked: string[]; failed: string[]; skipped: string[] } {
   const listed = withLedgerLock(ledger, () => new Set(readLedger(ledger).map((r) => r.url as string)));
   const live = new Map<string, Obj>();
-  const failed: string[] = [];
+  const failed: string[] = [], skipped: string[] = [];
   for (const url of urls.filter((u) => !listed.has(u))) {
     try {
       const l = view(url);
-      if (l.state === "OPEN") live.set(url, l);
+      if (l.state === "OPEN" && ownerTeam(l, teams)) skipped.push(url);
+      else if (l.state === "OPEN") live.set(url, l);
       else failed.push(`${url}: ${l.state}`);
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
@@ -68,7 +78,7 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
       asked.push(url);
     }
     writeLedger(ledger, rows);
-    return { added, asked, failed };
+    return { added, asked, failed, skipped };
   });
 }
 

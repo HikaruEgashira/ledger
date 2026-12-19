@@ -87,6 +87,7 @@ const GH_FIELDS = [
   "reviewDecision",
   "latestReviews",
   "reviews",
+  "reviewRequests",
   "mergeCommit",
   "mergedAt",
   "state",
