@@ -634,7 +634,9 @@ function intakeFromTasks(path: string, only?: string): void {
       const all = readTasks(path);
       const x = all.find((y) => y.id === r.id);
       const now = new Date().toISOString();
-      if (x && (dropOwnedReviews(x, res.skipped, now) | +linkReviews(x, res.asked, now))) writeTasks(path, all);
+      const dropped = x ? dropOwnedReviews(x, res.skipped, now) : false;
+      const linked = x ? linkReviews(x, res.asked, now) : false;
+      if (dropped || linked) writeTasks(path, all);
     });
     if (!res.asked.length) continue;
     console.log(`review-asked\t${r.id}\t${res.asked.join(",")}`);
