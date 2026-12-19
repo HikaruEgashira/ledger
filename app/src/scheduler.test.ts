@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { due, jobs } from "./scheduler.ts";
 
 const at = (iso: string) => Date.parse(iso);
-const cfg = { active_hours_start: 9, active_hours_end: 21, active_hours_tz: "Asia/Tokyo" };
+const cfg = { timezone: "Asia/Tokyo" };
 
 describe("jobs", () => {
   it("lists the built-in syncs and applies overrides, disables and additions", () => {
@@ -20,11 +20,11 @@ describe("jobs", () => {
 describe("due", () => {
   const [poller] = jobs(cfg).filter((j) => j.name === "team-poller");
   const retro = jobs(cfg).find((j) => j.name === "retro")!;
-  it("runs interval jobs on their cadence, inside active hours when asked", () => {
+  it("runs interval jobs on their cadence at any hour", () => {
     const noon = at("2026-12-15T03:00:00Z"); // 12:00 JST
     expect(due(poller!, noon - 30_000, noon, cfg)).toBe(false);
     expect(due(poller!, noon - 60_000, noon, cfg)).toBe(true);
-    expect(due(poller!, 0, at("2026-12-15T13:00:00Z"), cfg)).toBe(false); // 22:00 JST
+    expect(due(poller!, 0, at("2026-12-15T13:00:00Z"), cfg)).toBe(true); // 22:00 JST
   });
   it("runs the retro after every 100 worker runs, any hour", () => {
     const t = at("2026-12-15T15:00:00Z"); // 00:00 JST

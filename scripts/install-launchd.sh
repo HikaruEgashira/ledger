@@ -15,8 +15,6 @@ prefix=$(conf launchd_label_prefix)
 ghtkn_read_app=$(conf ghtkn_read_app)
 disabled=$(conf disabled_jobs)
 [ -n "$prefix" ] && [ -n "$ghtkn_read_app" ] || { echo "install-launchd: set launchd_label_prefix and ghtkn_read_app in config/config.toml" >&2; exit 1; }
-# The daily retro runs when the active window closes (default 18:00).
-retro_hour=$(conf active_hours_end); [ -n "$retro_hour" ] || retro_hour=18
 path="$(dirname "$gh"):$(dirname "$bun"):$(dirname "$claude"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # Syncs, pollers and the retro moved into serve (app/src/scheduler.ts): unload their old agents.
 for job in review-decide-gh review-direct-sync review-mention-sync review-request-sync review-retro review-task-sync review-team-poller; do
@@ -35,7 +33,7 @@ for tmpl in "$repo_root"/launchd/*.plist.in; do
     continue
   fi
   sed -e "s#@REPO_ROOT@#$repo_root#g" -e "s#@HOME@#$HOME#g" -e "s#@LABEL_PREFIX@#$prefix#g" \
-    -e "s#@GHTKN_READ_APP@#$ghtkn_read_app#g" -e "s#@RETRO_HOUR@#$retro_hour#g" \
+    -e "s#@GHTKN_READ_APP@#$ghtkn_read_app#g" \
     -e "s#@BUN@#$bun#g" -e "s#@GH@#$gh#g" -e "s#@PATH@#$path#g" "$tmpl" > "$out"
   plutil -lint "$out" >/dev/null
   launchctl bootstrap "gui/$(id -u)" "$out"
