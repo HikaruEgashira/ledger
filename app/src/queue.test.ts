@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, exitPath, pausedUntil, queuePath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { CONFIG_PAUSE_MS, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { normalizeChecks } from "./reviewctl/core.ts";
 
@@ -487,6 +487,25 @@ describe("usage limit", () => {
     const before = Date.now();
     recordExit(root, T(1).url, 9, 0);
     expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
+  });
+  it("pauses only the runner whose account hit its usage limit", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-429-"));
+    const r = plan({}, [T(1)], 0, dead);
+    Object.assign(r.queue[T(1).url], { pid: 9, provider: "claude" });
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), JSON.stringify({ type: "result", api_error_status: 429, result: "You've hit your weekly limit · resets Dec 20 at 9am (Asia/Tokyo)" }) + "\n");
+    store.setMap(queuePath(root), r.queue);
+    recordExit(root, T(1).url, 9, 1);
+    expect(providerPausedUntil(root, "claude")).toBeGreaterThan(Date.now());
+    expect(providerPausedUntil(root, "codex")).toBe(0);
+    expect(pausedUntil(root)).toBe(0);
+  });
+  it("ignores a legacy host-wide usage-limit pause", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-legacy-"));
+    store.setDoc(rateLimitPath(root), { until: new Date(Date.now() + 3600_000).toISOString(), reason: "provider_rate_limit" });
+    expect(pausedUntil(root)).toBe(0);
+    store.setDoc(providerPausePath(root, "codex"), { until: "bad" });
+    expect(providerPausedUntil(root, "codex")).toBe(0);
   });
   it("starts nothing while paused", () => {
     expect(plan({}, [T(1)], 0, dead, 0).start).toEqual([]);

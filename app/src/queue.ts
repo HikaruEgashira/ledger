@@ -349,11 +349,17 @@ export function rateLimitUntil(output: string, now: number): number | null {
 }
 
 export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
-/** Epoch ms until which no worker may start, or 0. */
-export function pausedUntil(root: string): number {
-  const until = Date.parse(store.doc<{ until?: string }>(rateLimitPath(root), {}).until ?? "");
+/** A usage limit belongs to one runner's account: only jobs on that runner wait it out. */
+export const providerPausePath = (root: string, provider: string) => join(root, `poller_rate_limit_${provider}`);
+const untilOf = (path: string, skip?: string): number => {
+  const d = store.doc<{ until?: string; reason?: string }>(path, {});
+  const until = d.reason === skip ? NaN : Date.parse(d.until ?? "");
   return Number.isFinite(until) ? until : 0;
-}
+};
+/** Epoch ms until which no worker may start, or 0. A legacy host-wide usage-limit pause is ignored: it now lives per runner. */
+export const pausedUntil = (root: string): number => untilOf(rateLimitPath(root), "provider_rate_limit");
+/** Epoch ms until which no job on this runner may start, or 0. */
+export const providerPausedUntil = (root: string, provider: string): number => untilOf(providerPausePath(root, provider));
 
 // 126/127: the runner itself could not be executed (config or PATH broken), so no session ran.
 export const launchFailed = (code: number | null) => code === 126 || code === 127;
@@ -405,9 +411,11 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(output, Date.now());
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
-      if (until > pausedUntil(root)) {
-        store.setDoc(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString(), reason: configFailed(code) ? "worker_config_failed" : "provider_rate_limit" });
-        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url }));
+      const scoped = !configFailed(code) && job.provider;
+      const path = scoped ? providerPausePath(root, job.provider!) : rateLimitPath(root);
+      if (until > (scoped ? providerPausedUntil(root, job.provider!) : pausedUntil(root))) {
+        store.setDoc(path, { until: job.rate_limited_until, at: new Date().toISOString(), reason: scoped ? "provider_rate_limit" : configFailed(code) ? "worker_config_failed" : "provider_rate_limit_unscoped" });
+        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url, ...(scoped ? { provider: job.provider } : {}) }));
       }
     }
   }
@@ -500,6 +508,15 @@ function startBudget(root: string, running: number, now: number): number {
   return gh.starts;
 }
 
+/** A job whose runner is over its usage limit waits; jobs on other runners keep starting. */
+function providerHold(root: string, job: Job, now: number): string | null {
+  try {
+    return now < providerPausedUntil(root, runnerFor(argv(root, job)).name) ? "provider_rate_limit" : null;
+  } catch {
+    return null;
+  }
+}
+
 const lastHold = new Map<string, string>();
 /** Log a held job once per reason change, so a 60 s tick does not flood the log. */
 function logHold(url: string, reason: string | null): string | null {
@@ -524,7 +541,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j, now) ?? gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
