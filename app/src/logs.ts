@@ -111,8 +111,12 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: "write token lost SAML authorization; reviews paused until the write token is re-authorized" });
   if (String(pause.reason ?? "").startsWith("token_sso_revoked:") && Date.parse(pause.until) > Date.parse(now))
     out.push({ source: "alert", level: "error", ts: pause.at ?? now, links: [], msg: `ghtkn SSO revoked for ${pause.reason.split(":")[1]}; workers paused until re-authorized` });
-  if (Date.parse(pause.until) > Date.parse(now) && !["write_token_saml_revoked"].includes(pause.reason) && !String(pause.reason ?? "").startsWith("token_sso_revoked:"))
+  if (Date.parse(pause.until) > Date.parse(now) && !["write_token_saml_revoked", "provider_rate_limit"].includes(pause.reason) && !String(pause.reason ?? "").startsWith("token_sso_revoked:"))
     out.push({ source: "alert", level: "warn", ts: pause.at ?? now, links: [], msg: `workers paused (${pause.reason ?? "provider rate limit"}) until ${pause.until}` });
+  for (const name of ["claude", "codex"]) {
+    const p = store.doc<Record<string, any>>(join(root, `poller_rate_limit_${name}`), {});
+    if (Date.parse(p.until) > Date.parse(now)) out.push({ source: "alert", level: "warn", ts: p.at ?? now, links: [], msg: `${name} jobs paused (usage limit) until ${p.until}` });
+  }
   const readinessPath = join(root, "worker_readiness");
   const readiness = store.doc<Record<string, any> | null>(readinessPath, null);
   if (readiness && !readiness.ready) out.push({ source: "alert", level: "error", ts: readiness.checked_at ?? now, links: [], msg: `workers paused: ${(readiness.blockers ?? []).join("; ")}` });
