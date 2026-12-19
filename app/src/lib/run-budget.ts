@@ -39,7 +39,6 @@ export interface RunPolicy {
   /** A CI still pending may hold a review start at most this long after the key appeared. */
   pendingHoldMs: number;
   /** Outside these hours only human events start runs; null means always on. */
-  activeHours: { start: number; end: number; tz: string } | null;
 }
 
 const DAY = 24 * 60 * 60_000;
@@ -52,9 +51,6 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
     burstRunsPerUrl: num(cfg.run_burst_per_url, 3),
     burstWindowMs: num(cfg.run_burst_hours, 4) * 3_600_000,
     pendingHoldMs: num(cfg.ci_pending_hold_minutes, 120) * 60_000,
-    activeHours: Number.isInteger(cfg.active_hours_start) && Number.isInteger(cfg.active_hours_end)
-      ? { start: cfg.active_hours_start, end: cfg.active_hours_end, tz: cfg.active_hours_tz || "UTC" }
-      : null,
   };
 }
 
@@ -76,12 +72,6 @@ export function runUsage(output: string, sessionId?: string): { cost_usd?: numbe
     out = e.usage.cost_usd !== undefined || e.usage.model ? { ...e.usage } : { turns: (out.turns ?? 0) + (e.usage.turns ?? 0) };
   }
   return out;
-}
-
-export function inActiveHours(h: RunPolicy["activeHours"], now: number): boolean {
-  if (!h) return true;
-  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: h.tz, hour: "numeric", hourCycle: "h23" }).format(now));
-  return hour >= h.start && hour < h.end;
 }
 
 export interface Gate {
@@ -110,8 +100,6 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);
     // A human event since the last start (mention, new request, reply, answer) jumps every brake: someone is waiting.
     if (job.trigger && (latest ? latest.trigger !== undefined && latest.trigger !== job.trigger : true)) return null;
-    // Off hours the host stays up for human events only.
-    if (!inActiveHours(policy.activeHours, now)) return "off_hours";
     // A review waits for CI to settle: the outcome, not each pending step, is what it judges.
     if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
     if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";

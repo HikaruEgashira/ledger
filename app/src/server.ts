@@ -54,7 +54,7 @@ const loopMs = () => {
   try {
     if (!cadence || Date.now() - cadence.at > 60 * 60_000) {
       const cfg = localConfig(join(ROOT, "config/config.toml"));
-      const tz = cfg.active_hours_tz || "UTC";
+      const tz = cfg.timezone || "UTC";
       cadence = { at: Date.now(), tz, p: profile(humanTimes(db, cfg.task_self_authors ?? []), tz) };
     }
     return cadenceMs(cadence.p, Date.now(), cadence.tz, base, MAX_LOOP_MS);

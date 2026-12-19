@@ -74,10 +74,8 @@ launchd_label_prefix = "com.example"
 # task_stale_days = 7
 # Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.
 # task_theirs_done_days = 30
-# Run active_hours_only jobs and worker starts only in this hour window (start inclusive, end exclusive); omit to run always.
-# active_hours_start = 9
-# active_hours_end = 18
-# active_hours_tz = "Asia/Tokyo"
+# Time zone for at_hour jobs and the poll cadence; default UTC.
+# timezone = "Asia/Tokyo"
 # Optional: tell enrolled authors what to do on PRs waiting on them (conflicts, red CI, change requests, open threads).
 # nudge_authors = ["teammate-login"]
 # nudge_interval_hours = 24
@@ -112,7 +110,6 @@ launchd_label_prefix = "com.example"
 # [jobs.my-sync]            # a name with no built-in adds a job; "bun:" runs a repo script with serve's bun
 # cmd = ["bun:app/src/my-sync.ts"]
 # every_seconds = 600
-# active_hours_only = true
 # gh binary for launchd jobs; set it when `gh` on PATH is a wrapper that swaps identity (it decides who @me is).
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
