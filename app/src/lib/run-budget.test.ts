@@ -33,6 +33,15 @@ describe("runGate", () => {
     expect(runGate([seen, exit(61)], policy, NOW)(job)).toBeNull();
     expect(runGate([start(70), exit(20)], policy, NOW)(job)).toBeNull();
   });
+  it("doubles the unchanged hold for each further start on the same inputs, and resets when they move", () => {
+    const seen = (m: number, updated = job.updated): RunRecord => ({ ...start(m), updated });
+    const exit = (m: number): RunRecord => ({ event: "exit", at: ago(m), url: "u", exit_code: 0 });
+    const loose = { ...policy, burstRunsPerUrl: 99 };
+    expect(runGate([seen(200), seen(100), exit(90)], loose, NOW)(job)).toBe("unchanged");
+    expect(runGate([seen(200), seen(130), exit(121)], loose, NOW)(job)).toBeNull();
+    expect(runGate([seen(400), seen(300), seen(200), exit(190)], loose, NOW)(job)).toBe("unchanged");
+    expect(runGate([seen(200, "t|ci:failure:x"), seen(100), exit(90)], loose, NOW)(job)).toBeNull();
+  });
   it("locks a URL after a burst of starts within the window, and frees it as they age out", () => {
     expect(runGate([1, 2, 3].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("burst_cap");
     expect(runGate([1, 2, 5].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBeNull();

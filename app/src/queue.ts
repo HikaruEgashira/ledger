@@ -541,7 +541,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j, now) ?? gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j as Job, now) ?? gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
