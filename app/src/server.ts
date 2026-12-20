@@ -22,6 +22,7 @@ import { runnerFor } from "./lib/runner.ts";
 import { allCommands } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
+import { codeMoved, headOf } from "./lib/code-version.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
@@ -183,7 +184,12 @@ async function autoDecideLoop() {
 const MAX_TICK_FAILURES = 5;
 async function queueLoop() {
   let failures = 0;
+  const started = headOf(ROOT);
   for (;;) {
+    if (codeMoved(started, headOf(ROOT))) {
+      console.log("checkout moved to a new commit; exiting for restart");
+      process.exit(0);
+    }
     try {
       tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets());
       if (RESPOND) for (const u of escalateStuck(AUTHORED_LEDGER, readQueue(ROOT))) console.log(`escalated\t${u}`);
