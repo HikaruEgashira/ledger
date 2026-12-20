@@ -7,6 +7,8 @@ day=$(date +%F)
 id=$(date +%F-%H%M)
 log="$root/logs/retro/$id.log"
 mkdir -p "$root/logs/retro"
+# Merged retro PRs reach the running code: fast-forward main (serve restarts on the new commit).
+[ "$(git branch --show-current)" = main ] && git fetch -q origin main && git merge -q --ff-only origin/main >> "$log" 2>&1
 bun app/src/auto-decide.ts >> "$log" 2>&1 || echo "auto-decide failed" >> "$log"
 bun app/src/lib/tiers.ts >> "$log" 2>&1 || echo "tiers failed" >> "$log"
 summary=$(bun app/src/daily-retro.ts) || exit 1
