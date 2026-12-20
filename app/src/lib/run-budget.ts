@@ -111,7 +111,14 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     // An unrequested review answers no one: comments or peers' reviews only move updatedAt, so head + CI is its input.
     const inputs = (u: string) => (!job.kind && !job.requested ? u.slice(u.indexOf("|")) : u);
     const unchanged = latest?.head === job.head && latest.updated !== undefined && inputs(latest.updated) === inputs(job.updated);
-    if (unchanged && exited >= last && exitClean.get(k) && now - exited < policy.unchangedMs) return "unchanged";
+    // Each further start on the same inputs doubles the hold (1×, 2×, 4×… capped at 16×): hourly reruns reached the same verdict.
+    let streak = 0;
+    for (const r of [...mine].sort((a, b) => (a.at < b.at ? 1 : -1))) {
+      if (r.head !== job.head || r.updated === undefined || inputs(r.updated) !== inputs(job.updated)) break;
+      streak++;
+    }
+    const hold = policy.unchangedMs * Math.min(16, 2 ** Math.max(0, streak - 1));
+    if (unchanged && exited >= last && exitClean.get(k) && now - exited < hold) return "unchanged";
     return null;
   };
 }
