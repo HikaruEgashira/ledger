@@ -53,7 +53,7 @@ bun --no-install app/src/reviewctl/cli.ts list
 cd app && bun run start
 ```
 
-画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。同期と poller は serve が `app/src/scheduler.ts` で回す。GitHub への同期は人が書き込む時間帯に合わせて間隔を伸ばし、静かな時間帯の API 消費を抑える。時間帯で処理を止めることはなく、メンションからの worker 起動は常に即時に行う。詳細は [docs/scheduling.md](docs/scheduling.md)。
+画面は `http://127.0.0.1:8765/` で開く。終了は Ctrl-C である。組織や同期先は `config/config.example.toml` を `config/config.toml` にコピーして指定する。macOS で画面を常駐させる場合は `scripts/install-launchd.sh` を実行する。同期と poller は serve が `app/src/scheduler.ts` で回す。GitHub への同期は人が書き込む時間帯に合わせて間隔を伸ばし、静かな時間帯の API 消費を抑える。メンションからの worker 起動は常に即時に行う。詳細は [docs/scheduling.md](docs/scheduling.md)。
 
 ## 詳細
 
