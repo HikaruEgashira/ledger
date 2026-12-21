@@ -13,7 +13,7 @@ import type { Queue } from "./queue.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
 const PR_FIELDS = `
-  url number title isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
+  url number title body isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
   author { login }
   repository { nameWithOwner defaultBranchRef { name } }
   mergeable mergeStateStatus reviewDecision
@@ -59,6 +59,24 @@ export interface AuthoredRow {
   created_at: string;
   updated_at: string;
   synced_at: string;
+  /** Draft only: Definition of Ready items still unmet; empty means a worker may judge it complete and mark it ready. */
+  dor?: string[];
+}
+
+/** Definition of Ready for an own draft, checked from the live PR; every item must hold before it leaves draft. */
+export const DRAFT_STALE_DAYS = 30;
+export function draftUnmet(pr: { title?: string; body?: string | null; changedFiles?: number; mergeable?: string; checks?: string | null; updatedAt?: string }, nowMs = Date.now()): string[] {
+  const out: string[] = [];
+  // A draft nobody touched for a month may be parked on purpose; that is the author's call, not the worker's.
+  if (nowMs - Date.parse(pr.updatedAt ?? "") > DRAFT_STALE_DAYS * 86_400_000) out.push(`untouched for over ${DRAFT_STALE_DAYS} days`);
+  if (/\b(?:WIP|DNM|do not merge)\b|\[draft\]/i.test(pr.title ?? "")) out.push("title marks work in progress");
+  const body = (pr.body ?? "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (!body) out.push("description is empty");
+  if (/^\s*[-*] \[ \]/m.test(body)) out.push("description has unchecked items");
+  if (!pr.changedFiles) out.push("no changed files");
+  if (pr.mergeable !== "MERGEABLE") out.push(`not mergeable (${pr.mergeable ?? "unknown"})`);
+  if (pr.checks !== "SUCCESS") out.push(`checks not green (${pr.checks ?? "none"})`);
+  return out;
 }
 
 // Pending (yellow) = currently requested; responded = latest human review whose author is not re-requested.
@@ -132,6 +150,7 @@ export function toRow(n: any, now: string, suppressed: Record<string, string> = 
     created_at: n.createdAt,
     updated_at: n.updatedAt,
     synced_at: now,
+    ...(n.isDraft ? { dor: draftUnmet({ ...n, checks }, Date.parse(now)) } : {}),
   };
 }
 
@@ -261,10 +280,11 @@ export interface AuthoredTarget {
   /** Reviewer responses and my answers: a change jumps the run brakes. */
   trigger: string;
 }
-/** Own PRs whose ball is with the author; drafts stay the author's choice. */
+/** Own PRs whose ball is with the author; a draft only once it meets the Definition of Ready. */
+export const draftReady = (r: AuthoredRow): boolean => r.reason === "draft" && !!r.dor && !r.dor.length;
 export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}, p: Record<string, Park> = {}): AuthoredTarget[] {
   return rows
-    .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d) && !isParked(r, p))
+    .filter((r) => r.status === "mine_changes_requested" && (r.reason !== "draft" || draftReady(r)) && !isDispatched(r, d) && !isParked(r, p))
     .map((r) => ({ url: r.url, scope: `authored-${r.reason}` as const, head: r.head_sha, updated: [activityKey(r), dec[r.url]?.at ?? ""].join("|"), priority: 60, trigger: [r.responded_reviewers.join(","), dec[r.url]?.at ?? ""].join("|") }));
 }
 
@@ -494,6 +514,25 @@ export function mergeView(repository: string, number: number, run: (args: string
   return { live: d.repository.pullRequest, viewer: d.viewer.login, defaultMethod: d.repository.viewerDefaultMergeMethod };
 }
 
+/** Leaves draft only after re-checking the Definition of Ready on the live PR; workers never call `gh pr ready` themselves. */
+export function markReady(url: string, run: (args: string[]) => string = gh): number {
+  const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
+  if (!m) throw new Error(`not a pull request URL: ${url}`);
+  const { live, viewer } = mergeView(m[1]!, Number(m[2]), run);
+  if (!live || live.state !== "OPEN" || live.author?.login !== viewer || !live.isDraft) {
+    console.log(`not-ready\t${url}\tnot an open draft authored by ${viewer}`);
+    return 1;
+  }
+  const unmet = draftUnmet({ ...live, checks: checksState(live.commits?.nodes?.[0]?.commit?.statusCheckRollup) });
+  if (unmet.length) {
+    console.log(`not-ready\t${url}\t${unmet.join("; ")}`);
+    return 1;
+  }
+  run(["pr", "ready", url]);
+  console.log(`ready\t${url}`);
+  return 0;
+}
+
 /** gh pr merge pinned to head: now, or --auto; merge-queue branches reject an explicit strategy, so enqueue there. */
 export function land(url: string, head: string, method: string, now: boolean, run: (args: string[]) => string = gh, admin = false): void {
   try {
@@ -661,9 +700,15 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "ready", "dor"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "ready", "dor"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT|dor URL|ready URL}");
     process.exit(2);
+  }
+  if (cmd === "ready") process.exit(markReady(positionals[1]!));
+  if (cmd === "dor") {
+    const r = readAuthored(values.ledger!).find((x) => x.url === positionals[1]);
+    console.log(r?.dor ? (r.dor.length ? r.dor.join("\n") : "ready") : "not a draft");
+    process.exit(0);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));

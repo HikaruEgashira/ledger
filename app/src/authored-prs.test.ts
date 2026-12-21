@@ -77,6 +77,34 @@ test("authoredTargets queues my-turn PRs except drafts and dispatched heads", ()
   expect(authoredTargets([arow({ url: "d", head_sha: "new" })], { d: { head: "h", reason: "x", at: "t" } }).length).toBe(1);
 });
 
+import { draftUnmet, markReady } from "./authored-prs.ts";
+test("a draft reaches a worker only once it meets the Definition of Ready", () => {
+  const t = authoredTargets([arow({ url: "unmet", reason: "draft", dor: ["checks not green (FAILURE)"] }), arow({ url: "legacy", reason: "draft" }), arow({ url: "ok", reason: "draft", dor: [] })], {});
+  expect(t.map((x) => [x.url, x.scope])).toEqual([["ok", "authored-draft"]]);
+});
+
+test("Definition of Ready lists every unmet item", () => {
+  const ok = { title: "Add x", body: "## Why\n- [x] done", changedFiles: 2, mergeable: "MERGEABLE", checks: "SUCCESS", updatedAt: new Date().toISOString() };
+  expect(draftUnmet(ok)).toEqual([]);
+  expect(draftUnmet({ ...ok, updatedAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-03-01T00:00:00Z"))).toEqual(["untouched for over 30 days"]);
+  expect(draftUnmet({ ...ok, body: "<!-- template -->\n" })).toEqual(["description is empty"]);
+  expect(draftUnmet({ ...ok, body: "- [x] a\n- [ ] b" })).toEqual(["description has unchecked items"]);
+  expect(draftUnmet({ ...ok, title: "[WIP] Add x" })).toEqual(["title marks work in progress"]);
+  expect(draftUnmet({ ...ok, mergeable: "CONFLICTING", checks: null, changedFiles: 0 })).toEqual(["no changed files", "not mergeable (CONFLICTING)", "checks not green (none)"]);
+});
+
+test("ready re-checks the live PR and never undrafts one that misses the Definition of Ready", () => {
+  const live = (over: any) => JSON.stringify({ data: { viewer: { login: "me" }, repository: { viewerDefaultMergeMethod: "SQUASH", pullRequest: {
+    state: "OPEN", isDraft: true, updatedAt: new Date().toISOString(), author: { login: "me" }, title: "Add x", body: "done", changedFiles: 1, mergeable: "MERGEABLE",
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] } } } }] }, ...over } } } });
+  const url = "https://github.com/acme/app/pull/1";
+  for (const [over, code] of [[{}, 0], [{ body: "- [ ] tests" }, 1], [{ author: { login: "other" } }, 1], [{ isDraft: false }, 1]] as const) {
+    const calls: string[][] = [];
+    expect(markReady(url, (a) => (calls.push(a), a[0] === "api" ? live(over) : ""))).toBe(code);
+    expect(calls.some((a) => a[0] === "pr" && a[1] === "ready")).toBe(code === 0);
+  }
+});
+
 test("conflicting PRs get their own scope so the queue can pick a cheaper model", () => {
   expect(authoredTargets([arow({ reason: "conflicting" })], {})[0].scope).toBe("authored-conflicting");
   expect(authoredTargets([arow({ reason: "ci_failed" })], {})[0].scope).toBe("authored-ci_failed");
