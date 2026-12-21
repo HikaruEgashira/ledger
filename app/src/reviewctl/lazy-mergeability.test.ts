@@ -17,7 +17,7 @@ function setup(live: Record<string, unknown>) {
     schema_version: 1, url: URL, base_sha: A, head_sha: B, reviewed_at: T, verdict: "approve",
     coverage: { diff: "pass", security: "pass", tests: "not_applicable", tests_not_applicable_reason: "config" },
     review_threads: { method: "gh", unresolved: 0, verified_at: T, pr_updated_at: T },
-    findings: [], human_dispatch: { required: false },
+    findings: [], escalation: { required: false },
     delivery: { release: { mode: "not_applicable", reason: "none" }, monitoring: { window_minutes: 30, signals: [] }, recovery: { preferred_strategy: "not_applicable" } },
   };
   const body = JSON.stringify(artifact);

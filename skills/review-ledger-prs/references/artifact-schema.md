@@ -31,7 +31,7 @@ Store one JSON object per PR under `review-artifacts/`.
       "location": "src/example.ts:10"
     }
   ],
-  "human_dispatch": {
+  "escalation": {
     "required": false,
     "reason_code": null,
     "detail": null
@@ -65,21 +65,21 @@ Store one JSON object per PR under `review-artifacts/`.
 }
 ```
 
-Allowed verdicts are `approve` and `changes_requested`; review runs never write
-`human_required`.
+Allowed verdicts are `approve`, `changes_requested`, and `escalation`; the
+escalate runner never writes `escalation`.
 Diff and security coverage may be `pass` or `incomplete`; `approve` requires
 both to be `pass`. Tests may be `pass`, `not_applicable`, or `incomplete`;
 `not_applicable` requires a concrete reason. Findings use Critical, High,
 Medium, or Low severity and `open` or `resolved` status.
 
-For `human_required`, set `human_dispatch.required` to `true` and use exactly
+For `escalation`, set `escalation.required` to `true` and use exactly
 one reason code from the policy. For `approve`, it must be `false`, all blocking
 findings must be resolved, and review-thread verification must be current.
 Capture the PR's `updatedAt` immediately before checking threads, store it as
 `pr_updated_at`, then verify threads. The final live refresh must still have the
 same value. When review threads are the unavailable evidence, use
 `unresolved: null`, `verified_at: null`, `pr_updated_at: null`, and
-`method: "unavailable"`; this is valid only with `human_required`.
+`method: "unavailable"`; this is valid only with `escalation`.
 
 The delivery plan is mandatory before approval. `mode: "not_applicable"`
 requires a concrete release reason, no signals, and

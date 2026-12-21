@@ -94,7 +94,7 @@ import Formal
 #print axioms Formal.Action.wait_only_ci
 #print axioms Formal.Action.bad_evidence_reviews
 #print axioms Formal.Action.draft_never_approved
-#print axioms Formal.Action.incident_human
+#print axioms Formal.Action.incident_escalates
 #print axioms Formal.Group.step_inv
 #print axioms Formal.Group.group_owes_conversation
 #print axioms Formal.Group.discharge_only_by_reply

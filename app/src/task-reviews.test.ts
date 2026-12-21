@@ -83,7 +83,7 @@ test("a task tied to a PR card folds into it instead of showing twice", () => {
 
 test("a re-request after my verdict reopens the row; merged and closed stay", () => {
   expect(reopenOnRequest("changes_requested")).toBe("queued");
-  expect(reopenOnRequest("human_required")).toBe("queued");
+  expect(reopenOnRequest("escalation")).toBe("queued");
   expect(reopenOnRequest("merged")).toBe("merged");
   expect(reopenOnRequest("closed")).toBe("closed");
   expect(reopenOnRequest("queued")).toBe("queued");

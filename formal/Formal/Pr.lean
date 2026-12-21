@@ -7,17 +7,17 @@ namespace Formal.Pr
 
 def ACTIVE_STATUSES : List String :=
   ["candidate", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
-   "approved", "human_required", "merged_waiting_release", "release_in_progress", "post_release_monitoring",
+   "approved", "escalation", "merged_waiting_release", "release_in_progress", "post_release_monitoring",
    "recovering", "recovered_monitoring", "error"]
 def TERMINAL_STATUSES : List String := ["completed", "closed", "delivery_abandoned", "dismissed"]
 def ALL_STATUSES : List String := ACTIVE_STATUSES ++ TERMINAL_STATUSES
 def PRE_MERGE : List String :=
   ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
-   "approved", "human_required", "error"]
+   "approved", "escalation", "error"]
 /-- scripts/review_worker.py DECISIONS (agent decision → row status) -/
 def DECISIONS : List (String × String) :=
   [("approve", "ready_to_approve"), ("request_changes", "changes_requested"), ("wait_ci", "waiting_ci"),
-   ("human_required", "human_required")]
+   ("escalation", "escalation")]
 /-- scripts/review_worker.py RELEASE_WAITING -/
 def RELEASE_WAITING : List String := ["merged_waiting_release", "release_in_progress"]
 /-- scripts/review_worker.py RELEASE_TIMEOUT (hours) -/

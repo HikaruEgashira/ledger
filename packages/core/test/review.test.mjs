@@ -26,7 +26,7 @@ test("owner answers stay bound to a head across review and delivery", () => {
   assert.equal(needsReview(null, row), true);
   const pending = {
     ...row,
-    status: "human_required",
+    status: "escalation",
     evidence_sha256: "previous",
   };
   assert.equal(

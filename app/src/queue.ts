@@ -300,9 +300,11 @@ export function argv(root: string, job: Job): string[] {
   const edit = job.editable
     ? " A dependency bot opened this PR, so nobody else will act on it: fix its blockers yourself (see \"Dependency bot PRs\" in the skill) by pushing to its head branch, then review the new head."
     : "";
+  // The escalate runner is the last stop for a review: it decides, never passes the PR on.
+  const last = esc ? " You are the escalation runner: settle every escalation reason yourself and end with approve or request-changes." : "";
   return [
     ...command.slice(0, -1),
-    reviewPrompt(command.at(-1)!) + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + mode + edit + last + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 

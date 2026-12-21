@@ -1,8 +1,8 @@
 // The verdict a review row may take now, from facts the evaluator reads off the row, the live PR and the evidence.
 // Proved in formal/Formal/Action.lean; check-core.mjs compares the two. Reason strings stay with the host.
 
-export type ReviewAction = "review" | "changes_requested" | "human_required" | "wait_ci" | "approve";
-export type Verdict = "approve" | "changes_requested" | "human_required";
+export type ReviewAction = "review" | "changes_requested" | "escalation" | "wait_ci" | "approve";
+export type Verdict = "approve" | "changes_requested" | "escalation";
 
 export interface ActionFacts {
   /** Review evidence exists. */
@@ -25,15 +25,15 @@ export interface ActionFacts {
   threads: boolean;
   /** The evidence has unresolved blocking findings. */
   blocking: boolean;
-  /** human_required for incident coordination. */
+  /** escalation for incident coordination. */
   incident: boolean;
-  /** human_required evidence left diff/security/tests incomplete without an exempt reason. */
+  /** escalation evidence left diff/security/tests incomplete without an exempt reason. */
   incomplete: boolean;
 }
 
 /** Which branch decided, so the host can report the matching reasons. */
-export type ActionPath = "missing" | "integrity" | "verdict_changes" | "incident" | "human_changes" | "human_failed" | "human_pending"
-  | "human_blockers" | "human" | "changes" | "failed" | "blockers" | "approve";
+export type ActionPath = "missing" | "integrity" | "verdict_changes" | "incident" | "escalation_changes" | "escalation_failed" | "escalation_pending"
+  | "escalation_blockers" | "escalation" | "changes" | "failed" | "blockers" | "approve";
 
 /** Lean `reviewAction`. CI and UNKNOWN mergeability alone wait (`wait_ci`); anything else the author must change sends it back to review. */
 export function reviewAction(f: ActionFacts): { action: ReviewAction; path: ActionPath } {
@@ -41,14 +41,14 @@ export function reviewAction(f: ActionFacts): { action: ReviewAction; path: Acti
   if (f.integrity) return { action: "review", path: "integrity" };
   if (f.verdict === "changes_requested") return { action: "changes_requested", path: "verdict_changes" };
   const nonCi = f.draft || f.mergeHard || f.threads;
-  if (f.verdict === "human_required") {
-    if (f.incident) return { action: "human_required", path: "incident" };
-    if (f.changeActive || f.blocking) return { action: "changes_requested", path: "human_changes" };
-    if (f.failed) return { action: nonCi ? "review" : "wait_ci", path: "human_failed" };
+  if (f.verdict === "escalation") {
+    if (f.incident) return { action: "escalation", path: "incident" };
+    if (f.changeActive || f.blocking) return { action: "changes_requested", path: "escalation_changes" };
+    if (f.failed) return { action: nonCi ? "review" : "wait_ci", path: "escalation_failed" };
     // Pending CI never hides what the author must still change: draft, a computed merge block, threads, gaps.
-    if (f.pending) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "human_pending" };
-    if (nonCi || f.mergeLazy || f.incomplete) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "human_blockers" };
-    return { action: "human_required", path: "human" };
+    if (f.pending) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "escalation_pending" };
+    if (nonCi || f.mergeLazy || f.incomplete) return { action: nonCi || f.incomplete ? "review" : "wait_ci", path: "escalation_blockers" };
+    return { action: "escalation", path: "escalation" };
   }
   if (f.changeActive || f.blocking) return { action: "changes_requested", path: "changes" };
   if (f.failed) return { action: nonCi ? "review" : "wait_ci", path: "failed" };

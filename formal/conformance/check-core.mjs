@@ -173,8 +173,8 @@ const chains = graphs.flatMap((g) => {
 });
 assert.deepEqual(chains, model.stackof_table, "stackOf vs Authored.stackOf");
 // Review action.
-const AC = { review: "r", changes_requested: "c", human_required: "h", wait_ci: "w", approve: "a" };
-const VERD = ["approve", "changes_requested", "human_required"];
+const AC = { review: "r", changes_requested: "c", escalation: "h", wait_ci: "w", approve: "a" };
+const VERD = ["approve", "changes_requested", "escalation"];
 const FIELDS = ["artifact", "integrity", "draft", "mergeHard", "mergeLazy", "failed", "pending", "changeActive", "threads", "blocking", "incident", "incomplete"];
 let acts = "";
 for (let k = 0; k < 3 * 4096; k++) {
