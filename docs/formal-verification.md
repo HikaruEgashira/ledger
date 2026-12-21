@@ -4,7 +4,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 
 ## 何を約束し、何を約束しないか
 
-目標は「どの Issue も必ず終端に到達する」の証明です。現状は次の仮定 (`formal/Formal/Liveness.lean` の `Fair`) の下で示します。
+「どの Issue も必ず done になる」は無条件では偽です。オーナーが `factory:paused` を外さない、provider が永遠に拒否する、人が close する、オーナーの `done:<sha>` が毎回誤っている、のいずれでも done に届きません。そこで次の 2 つの公平性の仮定 (`formal/Formal/Liveness.lean` の `Fair`) を置き、その下で証明します。
 
 - **F0 (quiescence)**: 進捗を戻す出来事は有限回しか起きない。対象は pause、provider の拒否 (`markRefusal`)、Triage からオーナーへの質問、オーナーの `done:<sha>` の検証失敗、reopen です。
 - **F1 (responsiveness)**: 終端でない間は、いずれかの担当が必ずいつか 1 手進める。リモートの host では次の連言です。provider hold は `REFUSAL_PROBE_MS` (1 時間) 後に probe に変わる (`src/reconcile.mjs` の `refusalState`)。queued の Issue は overdue / hourly の pass と `STALE_QUEUED` の sweep が再 dispatch する。dispatch された agent は workflow の deadline 内に終わる。human_required / backlog の Issue にはオーナーがいつか答える (retry、evidence、情報、close のいずれか)。
