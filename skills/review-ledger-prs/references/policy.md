@@ -77,6 +77,24 @@ blocking findings must be handled before `required-human-identity` or
 `business-risk-acceptance` dispatch. `incident-coordination` may dispatch
 immediately while the agent continues containment.
 
+## Evidence freshness
+
+`reviewctl gate` and `approve` refuse evidence that is too old to stand for the
+live PR. The limits live in `evaluate` (`app/src/reviewctl/core.ts`):
+
+- `reviewed_at` and `review_threads.verified_at` may each be at most 5 minutes
+  old (`maxAgeMinutes`) when the gate runs, and at most 1 minute in the future
+  (clock skew).
+- The thread check must also match the live `updatedAt` through
+  `review_threads.pr_updated_at`: any PR activity after it refuses the gate,
+  whatever its age.
+- The age limits do not apply while CI is failed or pending, once the approval
+  is confirmed, or (for `reviewed_at`) to a `changes_requested` verdict: then
+  refs, CI and review state, not age, decide.
+
+A refusal for age means: re-read threads and `updatedAt`, rewrite the evidence,
+`record`, and run `gate` again in the same run.
+
 ## Dispatch payload
 
 Send one compact dispatch containing:

@@ -259,6 +259,8 @@ points per hour) with every other session on the same token. Spend it once:
 
    `record` freezes a read-only copy under `review-artifacts/records/` and the
    ledger points there, so rewriting the working file later is safe.
+   Run `gate` within 5 minutes of reading threads and writing the evidence;
+   the limits are in `references/policy.md` (Evidence freshness).
 
 ## Act on the decision
 
