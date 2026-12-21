@@ -12,10 +12,11 @@ export const codeMoved = (started: string | null, now: string | null): boolean =
 
 const git = (root: string, ...a: string[]) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8" });
 
-/** Puts the runtime checkout back on main at origin/main: workers run its code, and a side branch kept merged fixes out (12/21: a local branch without #216). A dirty tree is left alone. */
+/** Puts the runtime checkout back on main at origin/main: workers run its code, and a side branch kept merged fixes out (12/21: a local branch without #216). Untracked files never block; edits keep a side branch, and on main git's ff refuses only an overlap (12/22: a local db and edits held main 5 merges behind). */
 export function runMergedMain(root: string, remote = "origin"): string {
-  if (git(root, "status", "--porcelain").stdout.trim()) return "dirty";
+  const edited = !!git(root, "status", "--porcelain", "--untracked-files=no").stdout.trim();
   const branch = git(root, "branch", "--show-current").stdout.trim();
+  if (branch !== "main" && edited) return "dirty";
   if (branch !== "main" && git(root, "checkout", "-q", "main").status !== 0) return "checkout_failed";
   git(root, "fetch", "-q", remote, "main");
   if (git(root, "merge", "-q", "--ff-only", `${remote}/main`).status !== 0) return "ff_failed";
