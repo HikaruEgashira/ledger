@@ -14,4 +14,3 @@
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
 - `delivery_abandoned` は、承認済みの delivery plan がない merge、merge から 3 日経過、release workflow がない場合です。`recovering` は 3 日で諦めません。
-- `reviewing` は status の定義にありますが、台帳の行に代入するコードはありません。

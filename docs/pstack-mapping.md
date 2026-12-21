@@ -1,6 +1,6 @@
 # pstack とのマッピング
 
-worker の進め方のうち、1 件の中身の質に関わる指示は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（cursor/plugins, MIT, (c) 2026 Lauren Tan）の文言を取り入れています。plugin は入れず、各 skill に文言として持ちます。ledger は流量管理（台帳、ball、dispatch）、pstack は 1 件の中身の質が主題で、根本の設計は異なります。
+worker の進め方のうち、1 件の中身の質に関わる指示は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（cursor/plugins, MIT, (c) 2026 Lauren Tan）の文言を取り入れています。各 skill に文言として持ちます。ledger は流量管理（台帳、ball、dispatch）、pstack は 1 件の中身の質が主題で、根本の設計は異なります。
 
 この文書は、pstack のどの指示を ledger のどこに置いたか、何を取り入れなかったかを記録します。
 
