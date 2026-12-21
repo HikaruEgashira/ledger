@@ -14,7 +14,7 @@ export type Node = {
   dashed?: boolean;
 };
 /** A dashed box around its members; edges may start from it as if from every member. */
-export type Group = { id: string; label: string; members: string[] };
+export type Group = { id: string; label: string; members: string[]; /** Margin around members; an outer group needs more than the groups inside it. */ pad?: number };
 export type Edge = {
   from: string;
   to: string;
@@ -27,9 +27,11 @@ export type Edge = {
 };
 export type Spec = { title: string; hint?: string; phases: Phase[]; nodes: Node[]; groups?: Group[]; edges: Edge[] };
 
-const GAP = 84;
+const GAP = 104;
 const ROW_H = 92;
 const PAD = 48;
+/** Left margin: room for edges that loop out of a group's left side. */
+const LEFT = 110;
 const NODE_H = 34;
 const LINE_H = 15;
 const FONT = 12;
@@ -53,7 +55,7 @@ export function layout(spec: Spec) {
   // Each column is as wide as its widest node, so long names never overlap.
   const cols = Math.max(...spec.nodes.map((n) => n.col)) + 1;
   const colW = Array.from({ length: cols }, (_, c) => Math.max(16, ...spec.nodes.filter((n) => n.col === c).map(widthOf)));
-  const left = colW.map((_, c) => PAD + colW.slice(0, c).reduce((a, w) => a + w + GAP, 0));
+  const left = colW.map((_, c) => LEFT + colW.slice(0, c).reduce((a, w) => a + w + GAP, 0));
   for (const n of spec.nodes) {
     const w = widthOf(n), h = heightOf(n);
     const cx = left[n.col] + colW[n.col] / 2;
@@ -61,13 +63,15 @@ export function layout(spec: Spec) {
     box.set(n.id, { x: cx - w / 2, y: cy - h / 2, w, h });
   }
   for (const g of spec.groups ?? []) {
+    // Members may be groups listed earlier, so nesting is drawn inside out.
     const inner = g.members.map((m) => box.get(m)!);
-    const gx = Math.min(...inner.map((b) => b.x)) - 20;
-    const gy = Math.min(...inner.map((b) => b.y)) - 30;
+    const pad = g.pad ?? 20;
+    const gx = Math.min(...inner.map((b) => b.x)) - pad;
+    const gy = Math.min(...inner.map((b) => b.y)) - pad - 10;
     box.set(g.id, {
       x: gx, y: gy,
-      w: Math.max(...inner.map((b) => b.x + b.w)) + 20 - gx,
-      h: Math.max(...inner.map((b) => b.y + b.h)) + 20 - gy,
+      w: Math.max(...inner.map((b) => b.x + b.w)) + pad - gx,
+      h: Math.max(...inner.map((b) => b.y + b.h)) + pad - gy,
     });
   }
   const width = left[cols - 1] + colW[cols - 1] + PAD;
@@ -160,7 +164,7 @@ export function render(spec: Spec): string {
   out.push(`<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#475569"/></marker></defs>`);
   out.push(`<rect width="100%" height="100%" fill="#ffffff"/>`);
   out.push(`<text x="${PAD}" y="${PAD - 8}" font-size="16" font-weight="600" fill="#0f172a">${esc(spec.title)}</text>`);
-  for (const g of spec.groups ?? []) {
+  for (const g of [...(spec.groups ?? [])].reverse()) {
     const b = box.get(g.id)!;
     out.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="6 4"/>`);
     out.push(`<text x="${b.x + 12}" y="${b.y + 18}" font-size="12" font-weight="600" fill="#334155">${esc(g.label)}</text>`);
@@ -168,7 +172,7 @@ export function render(spec: Spec): string {
   const labels: string[] = [];
   for (const e of spec.edges) {
     const { d, mid } = edgePath(e, box, groups);
-    const title = esc(`${name(e.from)} → ${name(e.to)}${e.label ? `: ${e.label}` : ""}${e.detail ? `（${e.detail}）` : ""}`);
+    const title = esc(`${name(e.from)} → ${name(e.to)}${e.label ? `: ${e.label}` : ""}${e.detail ? ` / ${e.detail}` : ""}`);
     out.push(`<path d="${d}" fill="none" stroke="#64748b" stroke-width="1.3" marker-end="url(#arrow)"><title>${title}</title></path>`);
     if (!e.label) continue;
     const w = textWidth(e.label, LABEL_FONT) + 8;

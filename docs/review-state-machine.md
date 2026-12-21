@@ -1,16 +1,17 @@
 # レビュー行の状態遷移
 
-`pull_requests` の 1 行（レビュー対象の PR）が取る status と、その遷移をすべて描いたものです。status の定義は `packages/core/src/pr.ts`（`ALL_STATUSES`）にあります。
+`pull_requests` の 1 行が取る status と、その遷移です。status の定義は `packages/core/src/pr.ts` の `ALL_STATUSES` にあります。台帳全体と自分が作者の PR は [状態遷移の一覧](state-machines.md) にあります。
 
 ![レビュー行の状態遷移](review-state-machine.svg)
 
-図は `app/src/diagrams/review-states.ts` から d3 で生成します。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。SVG を直接開いて辺にカーソルを当てると、遷移を起こすコードが出ます（README 内の画像表示では出ません）。`ALL_STATUSES` との食い違いと SVG の更新漏れは `app/src/diagrams/diagrams.test.ts` が検出します。
+図は `app/src/diagrams/review-states.ts` から d3 で生成します。各辺の `detail` に、遷移を起こすコードを書いています。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。`ALL_STATUSES` との食い違いと SVG の更新漏れは `app/src/diagrams/diagrams.test.ts` が検出します。
 
 ## 補足
 
-- `pre_merge` は `PRE_MERGE`（queued・reviewing・waiting_ci・changes_requested・ready_to_approve・approval_pending_verification・approved・escalation・error）の行をまとめたものです。この中のどの status からでも、invalidate・close・merge の辺が出ます。
-- `reviewing` は `ACTIVE_STATUSES` と `PRE_MERGE` に入っていますが、台帳の行に代入するコードはありません。task の表示（`tasks.ts`）で、相手にボールがあるレビューを示すのに使われているだけです。
-- `approved`・`approval_pending_verification`・`escalation` は同期（`applyLive`）で再評価しません（`DECIDED`）。invalidate の辺でだけ `queued` に戻ります。`waiting_ci` などそれ以外は、同期のたびに `evaluate` をやり直します。
-- `recovering` は諦めの対象外です。インシデントは復旧するまで agent の仕事として残ります。
-- `changes_requested` が投稿されるのは、根拠が UNKNOWN mergeability だけの場合（`lazyOnlyChange`）でも、まだ実行中のチェックだけの場合（`pendingCiOnlyChange`）でもありません。そのときは `waiting_ci` になります。
-- 自分が作者の PR の status（`mine_ready_to_merge`・`mine_changes_requested`・`mine_review_requested`）は別系統で、`app/src/authored-prs.ts` が扱います。
+- 同期の `applyLive` は、`approved`・`approval_pending_verification`・`escalation` 以外の open の行で `evaluate` をやり直し、結果に対応する status を代入します。`candidate` も対象なので、judge の前に同期されると `queued` などに進みます。judge は `relevance` のない `queued` も受け付けます。
+- `approve` と `request-changes` は status ではなく `evaluate` の結果を見ます。投稿や確認に失敗するとどの行も `error` になり、`error` は一時的な失敗のものだけが全体同期で再評価されます。
+- 判断済みの 3 つは、PR の更新、新しい CI の失敗や pending、新しい変更依頼で `queued` に戻ります。head・base の変更と draft 化は、open のすべての行を `queued` に戻します。invalidate は証跡のダイジェストを消すので、戻った行は承認し直しが要ります。
+- `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
+- `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
+- `delivery_abandoned` は、承認済みの delivery plan がない merge、merge から 3 日経過、release workflow がない場合です。`recovering` は 3 日で諦めません。
+- `reviewing` は status の定義にありますが、台帳の行に代入するコードはありません。
