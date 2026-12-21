@@ -19,4 +19,5 @@ rm conformance/model.json.new
 (cd ../packages/core && { [ -d node_modules ] || npm ci --silent; } && npm run build --silent)
 node conformance/check-core.mjs
 node conformance/check-coverage.mjs
+node conformance/check-docs.mjs
 echo "formal: all proofs and conformance checks pass"
