@@ -18,7 +18,7 @@
 
 git の work tree の外 (`~/Library/Caches` の会話、単発の `claude -p`) で動くセッションには仕上げる PR が無いため、Stop hook は止めない。
 
-Claude Code は、Stop hook が終了を止めるたびに `stop hook problem · ctrl+o to see` (notification key `stop-hook-error`) を表示する。`decision: block`、exit 2、`suppressOutput` のどれでも同じ表示になり、hook の故障ではない。差し戻しが働いた印として読む。
+Claude Code は、Stop hook が終了を止めるたびに `stop hook problem · ctrl+o to see` (notification key `stop-hook-error`) を表示する。`decision: block`、exit 2、`suppressOutput` のどれでも同じ表示になる。差し戻しが働いた印として読む。
 
 再開の指示は、前面の Bash で `/bin/sleep` を挟んで状態を確かめ、DoD まで続け、PR の URL と CI の状態を書くことである。
 
