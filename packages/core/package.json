@@ -69,7 +69,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p .",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "bun test && npm run build",
     "prepublishOnly": "npm test"
   },
   "devDependencies": {

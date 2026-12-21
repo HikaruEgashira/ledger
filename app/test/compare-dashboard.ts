@@ -1,4 +1,4 @@
-// Run after bun run build. Pass the remote dashboard checkout so both normal browser entry points run.
+// Run with bun after bun run build. Pass the remote dashboard checkout so both normal browser entry points run.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {resolve, join} from "node:path";

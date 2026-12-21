@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { fromLegacyLearned, holdActive, invalidate, labelHolds, PRE_MERGE, route, tierFor } from "../dist/index.js";
+import { test } from "bun:test";
+import { fromLegacyLearned, holdActive, invalidate, labelHolds, PRE_MERGE, route, tierFor } from "../src/index.ts";
 
 const policy = { ladder: ["haiku", "default"], default: "default", effort: "high", promote: { min: 10, rate: 0.9 }, demote: { min: 5, rate: 0.7 }, cooldown_days: 14,
   scopes: { watched: { model: "haiku" } } };

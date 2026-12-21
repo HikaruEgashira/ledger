@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   applyReview,
@@ -7,7 +7,7 @@ import {
   decisionCard,
   needsReview,
   toReviewCard,
-} from "../dist/index.js";
+} from "../src/index.ts";
 
 test("owner answers stay bound to a head across review and delivery", () => {
   const repository = { full_name: "org/repo", id: 7 };

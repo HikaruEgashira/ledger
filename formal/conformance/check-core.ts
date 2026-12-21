@@ -1,4 +1,4 @@
-// Golden ↔ code: compares packages/core (built to dist/) with formal/conformance/model.json, which the Lean model
+// Golden ↔ code: compares packages/core with formal/conformance/model.json, which the Lean model
 // prints (formal/Conformance.lean). A mismatch means the TypeScript core and the proved model describe different
 // machines: update the model (and its proofs) or the code, never this check alone.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUM
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
   reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf, reviewAction }
-  from "../../packages/core/dist/index.js";
+  from "../../packages/core/src/index.ts";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
 const labelsOf = (mask) => model.vocab.filter((_, i) => (mask >> i) & 1);

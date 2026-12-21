@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { evolve, seedFor, tierFor } from "../dist/index.js";
+import { test } from "bun:test";
+import { evolve, seedFor, tierFor } from "../src/index.ts";
 
 const OPUS = "opus", SONNET = "sonnet", HAIKU = "haiku";
 const policy = {

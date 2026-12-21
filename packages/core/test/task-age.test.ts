@@ -1,6 +1,6 @@
-import test from 'node:test';
+import { test } from "bun:test";
 import assert from 'node:assert/strict';
-import {DAY,HOUR,taskTransitions,taskBuckets} from '../dist/taskMetrics.js';
+import {DAY,HOUR,taskTransitions,taskBuckets} from '../src/taskMetrics.ts';
 
 test('age distribution uses open membership at the exclusive cutoff and original creation time', () => {
   for (const width of [DAY,HOUR]) {
