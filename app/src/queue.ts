@@ -293,9 +293,6 @@ export function argv(root: string, job: Job): string[] {
     return oneShot(command, `Read ${skillRef(TASK_SKILL)} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
   if (job.kind === "authored")
     return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
-  const scope = (config.scopes ?? []).find((s: any) => s.name === job.scope);
-  // Direct requests get the full review; only scoped team PRs narrow to their profile.
-  const focus = scope ? ` Read ${scope.profile} and check only those viewpoints.` : "";
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
     ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed."
@@ -305,7 +302,7 @@ export function argv(root: string, job: Job): string[] {
     : "";
   return [
     ...command.slice(0, -1),
-    reviewPrompt(command.at(-1)!) + focus + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + mode + edit + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 

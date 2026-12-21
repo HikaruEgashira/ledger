@@ -65,7 +65,8 @@ Store one JSON object per PR under `review-artifacts/`.
 }
 ```
 
-Allowed verdicts are `approve`, `changes_requested`, and `human_required`.
+Allowed verdicts are `approve` and `changes_requested`; review runs never write
+`human_required`.
 Diff and security coverage may be `pass` or `incomplete`; `approve` requires
 both to be `pass`. Tests may be `pass`, `not_applicable`, or `incomplete`;
 `not_applicable` requires a concrete reason. Findings use Critical, High,
