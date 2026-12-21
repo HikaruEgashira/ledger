@@ -118,7 +118,8 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
       streak++;
     }
     const hold = policy.unchangedMs * Math.min(16, 2 ** Math.max(0, streak - 1));
-    if (unchanged && exited >= last && exitClean.get(k) && now - exited < hold) return "unchanged";
+    // A start whose exit was never recorded (worker killed) still saw these inputs: hold from it instead of dropping the brake.
+    if (unchanged && exitClean.get(k) && now - Math.max(exited, last) < hold) return "unchanged";
     return null;
   };
 }
