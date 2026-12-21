@@ -36,8 +36,8 @@ cd formal && ./check.sh
 
 It builds every proof (`lake build`, toolchain pinned by `formal/lean-toolchain`), rejects `sorry` / `axiom` /
 `native_decide`, prints each theorem's axioms (`Axioms.lean`) and allows only `propext`, `Classical.choice`,
-`Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then builds `packages/core` and runs
-`conformance/check-core.mjs`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
+`Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then runs
+`conformance/check-core.ts` with bun against `packages/core/src`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
 
 On a host: run its `tests/formal-conformance.test.mjs`
 (with `CI=1` it also compares the fixture with ledger main).

@@ -1,4 +1,4 @@
-// Where my own PR stands and whose turn it is. Proved in formal/Formal/Authored.lean; check-core.mjs compares the two.
+// Where my own PR stands and whose turn it is. Proved in formal/Formal/Authored.lean; check-core.ts compares the two.
 
 export type Reason = "mergeable" | "draft" | "conflicting" | "ci_failed" | "re_request" | "needs_reviewer" | "waiting_ci" | "review_requested" | "blocked";
 export type AuthoredStatus = "mine_ready_to_merge" | "mine_changes_requested" | "mine_review_requested";

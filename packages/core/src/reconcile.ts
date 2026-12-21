@@ -1,5 +1,5 @@
 // One queue entry against the latest observation of the world, whatever state a crash or outage left it in.
-// Proved in formal/Formal/Reconcile.lean; check-core.mjs compares the two.
+// Proved in formal/Formal/Reconcile.lean; check-core.ts compares the two.
 import { holdSettles } from "./review-request.js";
 
 export const MAX_ATTEMPTS = 3;

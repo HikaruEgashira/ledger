@@ -1,5 +1,5 @@
 // Why a PR is in my review queue, whatever tool asked (GitHub, a scope poller, a work-tool task, ...), and whether a
-// peer already owns it. Proved in formal/Formal/Review.lean; formal/conformance/check-core.mjs compares the two.
+// peer already owns it. Proved in formal/Formal/Review.lean; formal/conformance/check-core.ts compares the two.
 type Row = Record<string, any>;
 
 /** required: someone asked me, so the run must leave a verdict. optional: I picked it up myself, so silence is fine and another reviewer may own it. */
