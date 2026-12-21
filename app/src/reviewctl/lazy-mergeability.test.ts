@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluate, lazyOnlyChange } from "./core.ts";
+import { evaluate, lazyOnlyChange, pendingCiOnlyChange } from "./core.ts";
 
 const URL = "https://github.com/example-org/x/pull/1";
 const A = "a".repeat(40);
@@ -110,6 +110,30 @@ describe("lazyOnlyChange", () => {
   it("ignores an empty reason list", () => {
     const { row, root } = setup({});
     expect(lazyOnlyChange(row, [], root)).toBe(false);
+  });
+});
+
+describe("pendingCiOnlyChange", () => {
+  const withFinding = (live: Record<string, unknown>, finding: Record<string, unknown>) => {
+    const { row, root } = setup(live);
+    const artifact = JSON.parse(readFileSync(join(root, "a.json"), "utf8"));
+    const body = JSON.stringify({ ...artifact, verdict: "changes_requested", findings: [{ status: "open", severity: "medium", ...finding }] });
+    writeFileSync(join(root, "a.json"), body);
+    row.evidence_sha256 = createHash("sha256").update(body).digest("hex");
+    return { row, root };
+  };
+  const reasons = ["review evidence requests changes"];
+  it("refuses a change request whose only finding is a pending check", () => {
+    const { row, root } = withFinding({ checks: [{ name: "gate", state: "pending" }] }, { summary: "required check gate is pending", location: "GitHub Actions check: gate" });
+    expect(pendingCiOnlyChange(row, reasons, root)).toBe(true);
+  });
+  it("keeps it once the named check has failed", () => {
+    const { row, root } = withFinding({ checks: [{ name: "gate", state: "failure" }] }, { summary: "required check gate failed", location: "GitHub Actions check: gate" });
+    expect(pendingCiOnlyChange(row, ["failed checks: gate"], root)).toBe(false);
+  });
+  it("keeps it when another finding is about the code", () => {
+    const { row, root } = withFinding({ checks: [{ name: "gate", state: "pending" }] }, { summary: "nil dereference", location: "src/a.go:10" });
+    expect(pendingCiOnlyChange(row, reasons, root)).toBe(false);
   });
 });
 

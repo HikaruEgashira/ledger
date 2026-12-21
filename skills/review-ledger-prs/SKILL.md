@@ -127,7 +127,7 @@ or security findings, or any other approval gate in the policy.
 The queue prompt says which one applies; the ledger's `review_request.active` is the source.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and leave the row as it is.
-- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` and `CI pending` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). The queue retries a requested run that exits with the row still `queued`.
+- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
 
 ## Dependency bot PRs
 
