@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Poll open PRs in configured review scopes via GraphQL and trigger ledger review on new heads.
 import * as store from "./lib/store.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CONFIG_TOML, escapeRe, localConfig, org } from "./lib/org.ts";
 import {
@@ -23,7 +23,7 @@ query($q: String!, $cursor: String) {
   }
 }
 `;
-export type Scope = { name: string; profile: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 // Per-process GraphQL usage so each poll line shows its own cost.
 export const graphqlUsage = { cost: 0, remaining: null as number | null };
@@ -34,7 +34,6 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
   const scopes: Scope[] = config.scopes ?? [];
   if (!scopes.length) throw new PollerExit(`${where}: scopes is empty`);
   for (const s of scopes) {
-    if (!existsSync(join(root, s.profile))) throw new PollerExit(`${where}: scope ${s.name} profile not found`);
     // review_required alone selects every org PR that branch rules block on a review.
     if (s.authors?.length && s.repo) throw new PollerExit(`${where}: scope ${s.name} needs exactly one of authors or repo`);
     // stale_hours alone selects every org PR nobody has touched for that long.

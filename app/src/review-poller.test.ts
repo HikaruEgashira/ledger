@@ -10,11 +10,9 @@ const url = (n: number) => `https://github.com/${ORG}/repo/pull/${n}`;
 
 function workspace() {
   const root = mkdtempSync(join(tmpdir(), "poller-"));
-  mkdirSync(join(root, "profiles"));
-  writeFileSync(join(root, "profiles/p.md"), "x");
   return root;
 }
-const config = { exclude_authors: ["me"], scopes: [{ name: "team", repo: `${ORG}/repo`, profile: "profiles/p.md" }] };
+const config = { exclude_authors: ["me"], scopes: [{ name: "team", repo: `${ORG}/repo` }] };
 
 function fakeGh(pages: Record<string, [string, string][]>[], remaining = 5000): { gh: Gh; calls: string[][] } {
   const calls: string[][] = [];
@@ -40,14 +38,14 @@ describe("repoExcluder", () => {
   });
   it("lets a later scope take a PR an earlier scope excluded", () => {
     const scopes = loadScopes({ scopes: [
-      { name: "a", authors: ["x"], exclude_repo_patterns: [`${ORG}/re*`], profile: config.scopes[0].profile },
-      { name: "b", repo: `${ORG}/repo`, profile: config.scopes[0].profile },
+      { name: "a", authors: ["x"], exclude_repo_patterns: [`${ORG}/re*`] },
+      { name: "b", repo: `${ORG}/repo` },
     ] }, workspace(), ORG, "cfg");
     const gh: Gh = () => fakeGh([{ a: [[url(1), "h1"]] }]).gh([]);
     expect([...fetchOpenPrs(scopes, null, gh, ORG)]).toEqual([[url(1), ["h1", "b"]]]);
   });
   it("rejects patterns outside the org", () => {
-    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["x"], exclude_repo_patterns: ["*"], profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["x"], exclude_repo_patterns: ["*"] }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
   });
 });
 
@@ -73,20 +71,20 @@ describe("loadScopes", () => {
     expect(qualifier(s[0], ORG)).toBe(`repo:${ORG}/repo -author:me`);
   });
   it("selects review-required PRs across the org", () => {
-    const s = loadScopes({ scopes: [{ name: "a", review_required: true, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const s = loadScopes({ scopes: [{ name: "a", review_required: true }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG)).toBe(`org:${ORG} review:required`);
   });
   it("skips PRs untouched for max_age_days", () => {
-    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 30, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 30 }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00Z"))).toBe(`org:${ORG} author:bot updated:>=2026-10-31`);
-    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 1, stale_hours: 1, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 1, stale_hours: 1 }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
   });
   it("selects only PRs untouched for stale_hours", () => {
-    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24 }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00.500Z"))).toBe(`org:${ORG} author:bot draft:false updated:<2026-11-29T12:00:00Z`);
   });
   it("selects every waiting org PR with stale_hours alone", () => {
-    const s = loadScopes({ scopes: [{ name: "a", stale_hours: 2, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg");
+    const s = loadScopes({ scopes: [{ name: "a", stale_hours: 2 }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00Z"))).toBe(`org:${ORG} draft:false updated:<2026-11-30T10:00:00Z`);
   });
   it("searches stale scopes without the incremental cursor", () => {
@@ -95,28 +93,27 @@ describe("loadScopes", () => {
       qs.push(args.find((a) => a.startsWith("q="))!);
       return JSON.stringify({ data: { rateLimit: { remaining: 5000 }, search: { nodes: [], pageInfo: { hasNextPage: false } } } });
     };
-    fetchOpenPrs([{ name: "s", profile: "", stale_hours: 2 }, { name: "r", profile: "", repo: `${ORG}/repo` }], "2026-11-30T00:00:00Z", gh, ORG);
+    fetchOpenPrs([{ name: "s", stale_hours: 2 }, { name: "r", repo: `${ORG}/repo` }], "2026-11-30T00:00:00Z", gh, ORG);
     expect(qs[0]).not.toContain("updated:>=");
     expect(qs[1]).toContain("updated:>=2026-11-30T00:00:00Z");
   });
   it("rejects a non-positive stale_hours", () => {
-    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 0, profile: config.scopes[0].profile }] }, workspace(), ORG, "cfg"))
+    expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 0 }] }, workspace(), ORG, "cfg"))
       .toThrow("cfg: scope a stale_hours must be a positive integer");
   });
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
-    [{ scopes: [{ name: "a", repo: `${ORG}/r`, profile: "missing.md" }] }, "cfg: scope a profile not found"],
-    [{ scopes: [{ name: "a", profile: "profiles/p.md" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
-    [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r`, profile: "profiles/p.md" }] }, "cfg: scope a needs exactly one of authors or repo"],
-    [{ scopes: [{ name: "a", repo: "other/r", profile: "profiles/p.md" }] }, `cfg: scope a repo must be under ${ORG}`],
-    [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"], profile: "profiles/p.md" }] }, `cfg: scope a repos needs authors and ${ORG} repos`],
+    [{ scopes: [{ name: "a" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
+    [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r` }] }, "cfg: scope a needs exactly one of authors or repo"],
+    [{ scopes: [{ name: "a", repo: "other/r" }] }, `cfg: scope a repo must be under ${ORG}`],
+    [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"] }] }, `cfg: scope a repos needs authors and ${ORG} repos`],
   ])("rejects %j", (c, msg) => {
     expect(() => loadScopes(c, workspace(), ORG, "cfg")).toThrow(new PollerExit(msg));
   });
   it("builds author qualifiers", () => {
-    expect(qualifier({ name: "a", profile: "", authors: ["x", "y"] }, ORG)).toBe(`org:${ORG} author:x author:y`);
-    expect(qualifier({ name: "a", profile: "", authors: ["x"], repos: [`${ORG}/r`] }, ORG)).toBe(`repo:${ORG}/r author:x`);
-    expect(qualifier({ name: "a", profile: "", authors: ["x"], title: "t y" }, ORG)).toBe(`org:${ORG} author:x in:title "t y"`);
+    expect(qualifier({ name: "a", authors: ["x", "y"] }, ORG)).toBe(`org:${ORG} author:x author:y`);
+    expect(qualifier({ name: "a", authors: ["x"], repos: [`${ORG}/r`] }, ORG)).toBe(`repo:${ORG}/r author:x`);
+    expect(qualifier({ name: "a", authors: ["x"], title: "t y" }, ORG)).toBe(`org:${ORG} author:x in:title "t y"`);
   });
 });
 

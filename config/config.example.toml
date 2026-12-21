@@ -136,13 +136,11 @@ worker_command = [
 [[scopes]]
 name = "team-repo"
 repo = "example-org/example-repo"
-profile = "skills/review-ledger-prs/references/team-review-profile.md"
 
 [[scopes]]
 name = "team-authors"
 authors = ["teammate-login"]
 repos = ["example-org/another-repo"]
-profile = "skills/review-ledger-prs/references/team-review-profile.md"
 
 # A worker that hits the Claude usage limit (429) pauses every start until the reset it names.
 # To keep going on another login, put a wrapper in worker_command that retries the run there; the queue does not switch accounts.

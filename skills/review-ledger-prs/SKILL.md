@@ -83,11 +83,24 @@ When CodeRabbit is configured for the repository:
   threads; inspect the thread state separately.
 - A review agent (CodeRabbit or any check named in config `review_agents`) is an
   advisory gate. When it is rate-limited, failed, or still pending past the
-  timeout (`ADVISORY_TIMEOUT_MIN`), the ledger stops waiting on it: review the
-  fine-grained quality yourself and do not hold the PR for it.
-- Keep agent ownership of runtime correctness, security and authorization
-  impact, data-loss risk, test and CI evidence, cross-component behavior, and
-  release and recovery safety. Do not delegate these gates to CodeRabbit.
+  timeout (`ADVISORY_TIMEOUT_MIN`), the ledger stops waiting on it; fine-grained
+  quality stays out of scope either way.
+- Every PR, requested or scoped, gets the same review. The agent owns exactly
+  these viewpoints and never delegates them to CodeRabbit:
+  1. Intent match: the implementation does what the description, commits and
+     linked issue say, and nothing they do not say.
+  2. Security and authorization: secrets in the diff, IAM/permission/role
+     widening, removed auth checks, public exposure.
+  3. Destructive change and data loss: resource delete/replace, DB/storage
+     removal, irreversible operations.
+  4. CI and thread state: required checks, unresolved threads, conflicts.
+  5. Production impact and release safety: blast radius, rollback feasibility,
+     cross-component behavior.
+  6. Insider abuse: weakened audit/logging/monitoring, bypassed review,
+     CODEOWNERS or branch protection, backdoor access or self-granted
+     privileges.
+  Never name a viewpoint or this list in author-facing text; state only the
+  concrete action needed.
 - A finding survives only when a run proves it. Prove each one against the
   real code with a failing test, a repro script, or command output that shows
   the wrong behavior and the output the PR's intent requires. Leave out what
@@ -230,8 +243,8 @@ points per hour) with every other session on the same token. Spend it once:
    absent, create an authenticated local checkout with standard Git tooling.
 
 3. Restate the PR's intent from its description, commits and linked issue
-   before reading the diff; dispatch only when the intent stays unclear after
-   reading all three and the diff. Review the
+   before reading the diff; when the intent stays unclear after reading all
+   three and the diff, request that the author state it. Review the
    exact `baseRefOid...headRefOid` diff in an isolated checkout against that
    intent. Use a standard Git worktree. Read all repository instructions,
    inspect callers and tests, run proportionate tests and linters, and perform
@@ -344,14 +357,9 @@ points per hour) with every other session on the same token. Spend it once:
     --reviewer <APPROVER_LOGIN> --evidence "<why the artifact changed>" [--execute]
   ```
 
-- `human_required`: dispatch once to the narrowest known responsible human with
-  the guarded command. It refuses dispatch while known agent-owned work remains
-  and records the recipient and delivery.
-
-  ```bash
-  GHTKN_APP=<write_app> bun app/src/reviewctl/cli.ts dispatch \
-    <PR_URL> --reviewer <LOGIN> --execute
-  ```
+- A review run never ends in `human_required`. Missing intent, missing
+  evidence or a risk call is resolved by `request-changes` asking the author for
+  exactly what is missing, or by holding in `review`/`wait_ci`.
 
 ## Follow merge through release
 

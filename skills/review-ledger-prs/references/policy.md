@@ -19,7 +19,6 @@ Approve only when all conditions are true immediately before the write:
 9. No unresolved Critical, High, or Medium finding remains.
 10. A concrete release, monitoring, and reversible recovery plan is recorded,
     or the change is explicitly proven non-releasing.
-11. No human-only condition below applies.
 
 Any unknown is a closed gate, not evidence of safety.
 
@@ -49,33 +48,10 @@ The agent must handle these without human dispatch:
 - fixable merge conflicts or an out-of-date branch;
 - a need to request concrete changes from the author.
 
-The outcome is `changes_requested`, `wait_ci`, or continued `review`.
-
-## Human-only outcomes
-
-`human_required` is allowed only with one of these reason codes:
-
-- `required-human-identity`: GitHub policy, CODEOWNERS, separation of duties, or
-  author identity requires a designated human approval that the agent cannot
-  legally or technically satisfy.
-- `business-risk-acceptance`: approval requires an accountable business,
-  legal, privacy, financial, production-access, or irreversible-migration risk
-  acceptance not encoded in repository policy.
-- `unavailable-evidence`: decisive evidence is inaccessible to the agent after
-  all safe read paths are exhausted, such as a human-only external system or
-  encrypted production result.
-- `ambiguous-intent`: two materially different product or security outcomes are
-  both plausible and repository evidence cannot determine the intended one.
-- `incident-coordination`: a suspected security incident requires authorized
-  human coordination, notification, or containment outside the PR workflow.
-
-Difficulty, PR size, time pressure, tool inconvenience, and "a human would be
-safer" are not valid reason codes.
-
-Known failed/pending CI, unresolved threads, stale thread evidence, and open
-blocking findings must be handled before `required-human-identity` or
-`business-risk-acceptance` dispatch. `incident-coordination` may dispatch
-immediately while the agent continues containment.
+The outcome is `changes_requested`, `wait_ci`, or continued `review`. A review
+never ends in `human_required`: unclear intent, inaccessible evidence, a needed
+risk acceptance or a designated approver become a change request that names
+what the author must supply.
 
 ## Evidence freshness
 
@@ -94,18 +70,6 @@ live PR. The limits live in `evaluate` (`app/src/reviewctl/core.ts`):
 
 A refusal for age means: re-read threads and `updatedAt`, rewrite the evidence,
 `record`, and run `gate` again in the same run.
-
-## Dispatch payload
-
-Send one compact dispatch containing:
-
-- PR URL and reviewed head SHA;
-- allowed reason code;
-- the single decision or inaccessible evidence needed;
-- completed checks and review evidence;
-- the narrowest responsible person or CODEOWNER.
-
-Do not broadcast and do not ask the human to repeat the agent's completed review.
 
 ## Delivery completion
 
