@@ -42,6 +42,13 @@ describe("runGate", () => {
     expect(runGate([seen(400), seen(300), seen(200), exit(190)], loose, NOW)(job)).toBe("unchanged");
     expect(runGate([seen(200, "t|ci:failure:x"), seen(100), exit(90)], loose, NOW)(job)).toBeNull();
   });
+  it("keeps the unchanged hold when the last start on the same inputs never recorded an exit", () => {
+    const seen = (m: number): RunRecord => ({ ...start(m), updated: job.updated });
+    const exit = (m: number, code = 0): RunRecord => ({ event: "exit", at: ago(m), url: "u", exit_code: code });
+    const loose = { ...policy, burstRunsPerUrl: 99 };
+    expect(runGate([seen(300), exit(290), seen(100)], loose, NOW)(job)).toBe("unchanged");
+    expect(runGate([seen(300), exit(290, 1), seen(100)], loose, NOW)(job)).toBeNull();
+  });
   it("locks a URL after a burst of starts within the window, and frees it as they age out", () => {
     expect(runGate([1, 2, 3].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("burst_cap");
     expect(runGate([1, 2, 5].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBeNull();
