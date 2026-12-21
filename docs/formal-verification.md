@@ -140,7 +140,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 `formal/Conformance.lean` がモデルの事実を `formal/conformance/model.json` に出力します。CI は 2 段で突き合わせます。
 
 1. 証明 ↔ golden: `formal/check.sh` が `model.json` を再生成し、commit 済みのものと違えば失敗します。
-2. golden ↔ コード: ledger では `formal/conformance/check-core.mjs` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.mjs` が `src/ledger.mjs` の `issueStage` と `withStoredLabels`、`scripts/heal.py` の再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`review_worker.py` の `DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT` を同じ `model.json` (fixture) と比べ、CI ではその fixture が ledger の main のものと同じかも確かめます。
+2. golden ↔ コード: ledger では `formal/conformance/check-core.ts` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.mjs` が `src/ledger.mjs` の `issueStage` と `withStoredLabels`、`scripts/heal.py` の再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`review_worker.py` の `DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT` を同じ `model.json` (fixture) と比べ、CI ではその fixture が ledger の main のものと同じかも確かめます。
 
 ## 検証していないこと
 

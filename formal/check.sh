@@ -16,8 +16,7 @@ if ! cmp -s conformance/model.json conformance/model.json.new; then
   exit 1
 fi
 rm conformance/model.json.new
-(cd ../packages/core && { [ -d node_modules ] || npm ci --silent; } && npm run build --silent)
-node conformance/check-core.mjs
-node conformance/check-coverage.mjs
-node conformance/check-docs.mjs
+bun conformance/check-core.ts
+bun conformance/check-coverage.ts
+bun conformance/check-docs.ts
 echo "formal: all proofs and conformance checks pass"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { issueStage, ISSUE_STAGES } from "../dist/index.js";
+import { test } from "bun:test";
+import { issueStage, ISSUE_STAGES } from "../src/index.ts";
 
 const stage = (l, extra = {}) => issueStage({ state: "open", labels: l.map((name) => ({ name })), ...extra });
 

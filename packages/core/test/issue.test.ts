@@ -1,6 +1,6 @@
-import test from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import {applyIssue, withStoredLabels, toIssueCard} from "../dist/index.js";
+import {applyIssue, withStoredLabels, toIssueCard} from "../src/index.ts";
 
 test("issue snapshots reject stale events and project stored labels on open rows", () => {
   const issue = {number: 1, state: "open", labels: ["factory:queued"], updated_at: "t2"};

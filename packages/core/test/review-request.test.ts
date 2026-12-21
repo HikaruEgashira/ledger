@@ -1,6 +1,6 @@
-import test from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { admitted, isBot, isHumanActor, peers, putReviewRequest, reviewIntent } from "../dist/index.js";
+import { admitted, isBot, isHumanActor, peers, putReviewRequest, reviewIntent } from "../src/index.ts";
 
 test("legacy GitHub and task fields and generic review_requests read as one intent", () => {
   assert.deepEqual(reviewIntent({ review_request: { active: true, reviewer: "me" } }), { scope: "direct", requested: true });
