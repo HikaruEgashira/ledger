@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeMoved, headOf, runMergedMain } from "./code-version.ts";
@@ -42,11 +42,37 @@ describe("runMergedMain", () => {
     expect(runMergedMain(work)).toBe("main");
     expect(headOf(work)).toBe(headOf(origin));
   });
-  it("leaves a dirty tree alone", () => {
+  it("leaves a side branch with edits alone", () => {
     const { work } = setup();
     sh(work, "checkout", "-q", "-b", "local/x");
     writeFileSync(join(work, "f"), "x");
+    sh(work, "add", "f");
     expect(runMergedMain(work)).toBe("dirty");
     expect(sh(work, "branch", "--show-current").stdout.trim()).toBe("local/x");
+  });
+  const commit = (cwd: string, file: string, body: string) => {
+    writeFileSync(join(cwd, file), body);
+    sh(cwd, "add", file);
+    sh(cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", file);
+  };
+  it("fast-forwards main past untracked files and edits outside the merge", () => {
+    const { origin, work } = setup();
+    commit(origin, "mine", "a");
+    sh(work, "pull", "-q", "--ff-only");
+    commit(origin, "theirs", "a");
+    writeFileSync(join(work, "mine"), "edited");
+    writeFileSync(join(work, "local.db"), "y");
+    expect(runMergedMain(work)).toBe("main");
+    expect(headOf(work)).toBe(headOf(origin));
+    expect(readFileSync(join(work, "local.db"), "utf8")).toBe("y");
+  });
+  it("keeps an edit that the merge would overwrite", () => {
+    const { origin, work } = setup();
+    commit(origin, "t", "a");
+    sh(work, "pull", "-q", "--ff-only");
+    commit(origin, "t", "b");
+    writeFileSync(join(work, "t"), "mine");
+    expect(runMergedMain(work)).toBe("ff_failed");
+    expect(readFileSync(join(work, "t"), "utf8")).toBe("mine");
   });
 });
