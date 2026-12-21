@@ -18,9 +18,9 @@
 
 ![自分が作者の PR](images/authored-state-machine.svg)
 
-- status は保存された遷移ではありません。同期のたびに `packages/core/src/authored.ts` の `classify` が reason を決め、`ball` が status に写します。
-- job になるのは draft 以外の `mine_changes_requested` で、人の判断待ちでも parked でもないものです。
-- 人の判断待ちと parked は head に結び付いており、push すると外れます。
+- 同期のたびに `packages/core/src/authored.ts` の `classify` が reason を決め、`ball` が 3 つの status のどれかに写します。図はそれを自分の番と相手の番の 2 つにまとめています。
+- 自分の番は `mine_changes_requested`、相手の番は `mine_review_requested` と `mine_ready_to_merge` です。
+- 待ちは park と人の判断待ちをまとめたものです。どちらも head に結び付いていて、push や reviewer の反応、HOLD 以外の回答で job に戻ります。
 
 ## 用語
 
