@@ -1,7 +1,7 @@
 import { asciiLower } from "./review-request.js";
 
 // What a PR waits on before a verdict or a merge, as gates from any provider (CI, a review agent such as CodeRabbit,
-// CODEOWNERS, draft, a stack's members). Proved in formal/Formal/Gate.lean; check-core.mjs compares the two.
+// CODEOWNERS, draft, a stack's members). Proved in formal/Formal/Gate.lean; check-core.ts compares the two.
 
 /** pass: satisfied. pending: not yet. fail: says no. unavailable: the provider cannot answer (rate limit, outage). */
 export type GateState = "pass" | "pending" | "fail" | "unavailable";

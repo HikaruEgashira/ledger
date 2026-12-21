@@ -1,5 +1,5 @@
 // The verdict a review row may take now, from facts the evaluator reads off the row, the live PR and the evidence.
-// Proved in formal/Formal/Action.lean; check-core.mjs compares the two. Reason strings stay with the host.
+// Proved in formal/Formal/Action.lean; check-core.ts compares the two. Reason strings stay with the host.
 
 export type ReviewAction = "review" | "changes_requested" | "escalation" | "wait_ci" | "approve";
 export type Verdict = "approve" | "changes_requested" | "escalation";

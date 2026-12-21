@@ -36,15 +36,15 @@ cd formal && ./check.sh
 
 It builds every proof (`lake build`, toolchain pinned by `formal/lean-toolchain`), rejects `sorry` / `axiom` /
 `native_decide`, prints each theorem's axioms (`Axioms.lean`) and allows only `propext`, `Classical.choice`,
-`Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then builds `packages/core` and runs
-`conformance/check-core.mjs`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
+`Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then runs
+`conformance/check-core.ts` with bun against `packages/core/src`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
 
 On a host: run its `tests/formal-conformance.test.mjs`
 (with `CI=1` it also compares the fixture with ledger main).
 
 ## Reading a failure
 
-- `check-core.mjs` / `formal-conformance.test.mjs` prints the first differing row (state, reason, labels, code vs
+- `check-core.ts` / `formal-conformance.test.mjs` prints the first differing row (state, reason, labels, code vs
   Lean). Replay it against the code: if the code's answer is what was intended (commit message, tests, docs say so),
   the promise changed — update `Stage.lean` (or `Pr.lean`), fix the proofs it breaks, regenerate `model.json`, and copy
   it to a host's `tests/fixtures/formal/model.json`. If not, it is a bug in the code: report it, do not edit Lean.

@@ -1,7 +1,7 @@
 import Formal
 /-
 Run with `lake env lean --run Conformance.lean > conformance/model.json`. Prints formal/conformance/model.json: the facts of the Lean model that code must agree with. CI regenerates it and
-fails if the committed copy differs (proof ↔ golden), then formal/conformance/check-core.mjs (ledger) and
+fails if the committed copy differs (proof ↔ golden), then formal/conformance/check-core.ts (ledger) and
 a host's conformance tests compare the code with it (golden ↔ code).
 -/
 open Formal
@@ -87,7 +87,7 @@ def peersTable : String := String.join <| REVIEW_LISTS.flatMap fun rv =>
 
 def holdTable : String := String.join <| [false, true].flatMap fun o => [false, true].map fun c => b (Review.holdSettles o c)
 
-/-! Gates, stacks, logins, globs, scopes, targets. Every enumeration below is mirrored in conformance/check-core.mjs. -/
+/-! Gates, stacks, logins, globs, scopes, targets. Every enumeration below is mirrored in conformance/check-core.ts. -/
 
 def GSTATES : List Gate.State := [.pass, .pending, .fail, .unavailable]
 def AGES : List Nat := [0, Gate.ADVISORY_TIMEOUT_MIN, Gate.ADVISORY_TIMEOUT_MIN + 1]
@@ -133,7 +133,7 @@ def targetTable : String := String.join <| (List.range (4 * 5 * 64)).map fun k =
   kchar (Review.targetKind (Review.TargetFacts.mk TSTATUS[k % 4]! (m % 2 == 1) ((m / 2) % 2 == 1)
     ((m / 4) % 2 == 1) ((m / 8) % 2 == 1) ((m / 16) % 2 == 1) TVERIF[(k / 4) % 5]! ((m / 32) % 2 == 1)))
 
-/-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.mjs. -/
+/-! Reconciliation: every job a crash could leave × every observation; mirrored in check-core.ts. -/
 def JSTATES : List Reconcile.JState := [.waiting, .running, .done, .exhausted]
 def KINDS : List Reconcile.Kind := [.review, .authored, .task, .judge]
 def bits (n k : Nat) : Bool := (n >>> k) % 2 == 1
@@ -153,7 +153,7 @@ def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap f
     some (Reconcile.Target.mk 0 0 0 kd false true), some (Reconcile.Target.mk 0 0 0 kd true true)].map fun ot =>
     jout (Reconcile.step oj ot))
 
-/-! Authored PRs and stacks; mirrored in check-core.mjs. -/
+/-! Authored PRs and stacks; mirrored in check-core.ts. -/
 def AMERGE : List Authored.Mergeable := [.mergeable, .conflicting, .unknown]
 def ASTATE : List Authored.MergeState := [.clean, .hasHooks, .dirty, .blocked, .other]
 def ACHECKS : List Authored.Checks := [.none, .success, .failure, .error, .pending, .expected]
@@ -175,7 +175,7 @@ def graphs : List (List Authored.Node) :=
 def stackOfTable : List String := graphs.flatMap fun g => g.map fun row =>
   String.join ((Authored.stackOf row g).map fun n => toString n.id)
 
-/-! Review action over every fact combination; mirrored in check-core.mjs. -/
+/-! Review action over every fact combination; mirrored in check-core.ts. -/
 def VERDICTS : List Action.Verdict := [.approve, .changesRequested, .escalation]
 def achar : Action.Act → String
   | .review => "r" | .changesRequested => "c" | .escalation => "h" | .waitCi => "w" | .approve => "a"

@@ -1,5 +1,5 @@
 // Whether a ledger row is review work now: scope config, drafts, peer ownership, and an already-approved head.
-// Proved in formal/Formal/Review.lean (§ targets); formal/conformance/check-core.mjs compares the two.
+// Proved in formal/Formal/Review.lean (§ targets); formal/conformance/check-core.ts compares the two.
 import { admitted, asciiLower, DIRECT, isRequested, peers, reviewRequests, scopeOf } from "./review-request.js";
 
 type Row = Record<string, any>;
