@@ -19,6 +19,11 @@ export const KNOWN_ERRORS: KnownError[] = [
     match: (r) => /API rate limit (?:already )?exceeded/i.test(err(r)),
   },
   {
+    id: "github-network-no-route",
+    handling: "The host had no network route to GitHub; this is a transient host or network outage and sync retries the row through UNAVAILABLE_RE.",
+    match: (r) => /no route to host/.test(err(r)),
+  },
+  {
     id: "outage",
     handling: "Host or GitHub unavailable; sync retries these rows on its own (UNAVAILABLE_RE).",
     match: (r) => UNAVAILABLE_RE.test(err(r)),

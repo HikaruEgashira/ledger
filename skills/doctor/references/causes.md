@@ -60,6 +60,14 @@
 - Recovery: none needed after the fix; sync retries the row once the limit resets (or `bun --no-install app/src/reviewctl/cli.ts sync URL`).
 - Fix: `UNAVAILABLE_RE` only matched "secondary rate limit"; it now also matches the primary limit, so sync halts the run without poisoning the row. Known error `github-rate-limit`.
 
+## GitHub GraphQL TCP read failed with `no route to host`
+
+- Symptom: an error row has `Post "https://api.github.com/graphql": read tcp ...: read: no route to host`.
+- Confirm: the failure is at the host TCP route to GitHub, before a GraphQL response or PR-specific verdict. Check the worker/session error and current network reachability; the destination IP and ephemeral source port vary.
+- Cause: a transient host or network routing outage prevented the worker from reaching GitHub.
+- Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` after connectivity returns; sync refreshes the live PR state and clears the stale error.
+- Fix: `UNAVAILABLE_RE` now classifies `no route to host` as a shared outage so rows are retried by sync, and `known-errors.ts` id `github-network-no-route` prevents a new triage for this signature.
+
 ## "Could not resolve to a Repository" on an existing repo
 - Symptom: `error` with `GraphQL: Could not resolve to a Repository with the name '<org>/<repo>'. (repository)`.
 - Confirm: `gh repo view <org>/<repo>` and `gh pr view URL` succeed; the repo is not deleted or renamed.

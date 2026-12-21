@@ -9,6 +9,7 @@ describe("known errors", () => {
     ["HTTP 502 from api", "outage"],
     ["gh pr view timed out", "outage"],
     ['Post "https://api.github.com/graphql": dial tcp 20.27.177.116:443: connect: connection refused', "outage"],
+    ['read: no route to host', "github-network-no-route"],
     ["delivery monitoring gave up after 7d", "delivery-monitoring-gave-up"],
     [
       "cannot read evidence artifact review-artifacts/records/acme--security-assessment-workspace--513.46b4bd3574475c03.json: ENOENT: no such file or directory, open '/x/review-artifacts/records/a.json'",
