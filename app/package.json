@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit -p .",
     "serve": "bun --no-install src/server.ts",
     "start": "bun run build && bun --no-install src/server.ts --port 8765 --interval 60",
-    "diagram": "bun src/state-diagram.ts ../docs/review-state-machine.svg"
+    "diagram": "bun src/diagrams/build.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",

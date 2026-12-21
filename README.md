@@ -20,22 +20,7 @@ PR の完了条件は承認やマージではありません。レビュー時�
 
 ## 全体フロー
 
-```mermaid
-flowchart LR
-  subgraph intake["受け取る"]
-    rr["自分宛てのレビュー依頼"]
-    own["自分の PR"]
-    sj["業務ツールのスレッド / チケット<br/>（MCP 経由）"]
-  end
-  intake --> ledger[("台帳")]
-  ledger --> queue["queue"]
-  queue --> worker["agent が処理"]
-  worker -->|自分の番が終わった| wait["相手の番<br/>（期限で再確認）"]
-  worker -->|人の判断が必要| human["判断を依頼<br/>（Web / GitHub Issue）"]
-  human -->|回答| worker
-  wait -->|相手が動いた| queue
-  worker --> done["完了"]
-```
+![全体フロー](docs/images/overview.svg)
 
 レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認・nudge に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
 

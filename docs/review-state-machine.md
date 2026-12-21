@@ -4,7 +4,7 @@
 
 ![レビュー行の状態遷移](review-state-machine.svg)
 
-図は `app/src/state-diagram.ts` の `NODES`・`EDGES` から d3 で生成します。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。SVG を直接開いて辺にカーソルを当てると、遷移を起こすコードが出ます（README 内の画像表示では出ません）。`ALL_STATUSES` との食い違いと SVG の更新漏れは `state-diagram.test.ts` が検出します。
+図は `app/src/diagrams/review-states.ts` から d3 で生成します。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。SVG を直接開いて辺にカーソルを当てると、遷移を起こすコードが出ます（README 内の画像表示では出ません）。`ALL_STATUSES` との食い違いと SVG の更新漏れは `app/src/diagrams/diagrams.test.ts` が検出します。
 
 ## 補足
 
