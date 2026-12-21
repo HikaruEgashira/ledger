@@ -19,6 +19,7 @@ import {
   deriveDeliveryStatus,
   evaluate,
   lazyOnlyChange,
+  pendingCiOnlyChange,
   unsupportedChangeRequest,
   type Event,
   failureMessage,
@@ -460,7 +461,7 @@ export function commandRequestChanges(args: Args): void {
       throw new ReviewCtlError("live refresh failed; request-changes is blocked");
     }
     const [evaluated, reasons] = evaluate(row);
-    const action = evaluated === "changes_requested" && lazyOnlyChange(row, reasons) ? "wait_ci" : evaluated;
+    const action = evaluated === "changes_requested" && (lazyOnlyChange(row, reasons) || pendingCiOnlyChange(row, reasons)) ? "wait_ci" : evaluated;
     if (action !== "changes_requested" || unsupportedChangeRequest(row, reasons)) {
       writeLedger(args.ledger, rows);
       printJson({ action, reasons: action === "changes_requested" ? ["no live blocker or open blocking finding supports the change request"] : reasons, url: row.url });

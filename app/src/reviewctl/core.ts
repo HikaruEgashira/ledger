@@ -862,6 +862,16 @@ export function lazyOnlyChange(row: Obj, reasons: string[], root = ROOT): boolea
   return !artifact || !blockingFindings(artifact).length;
 }
 
+/** A change request whose only findings name checks still pending asks the author for nothing: CI is waited on, not requested. */
+export function pendingCiOnlyChange(row: Obj, reasons: string[], root = ROOT): boolean {
+  if (reasons.some((r) => r !== "review evidence requests changes" && !LAZY_MERGE_REASONS.has(r))) return false;
+  const artifact = loadArtifact(row, root);
+  const findings = artifact ? (blockingFindings(artifact) as Obj[]) : [];
+  const pending = ((row.live?.checks || []) as Check[]).filter((c) => c.state === "pending").map((c) => c.name);
+  const text = (f: Obj) => `${f.location ?? ""} ${f.summary ?? ""}`;
+  return findings.length > 0 && pending.length > 0 && findings.every((f) => pending.some((n) => text(f).includes(n)));
+}
+
 export function evaluate(
   row: Obj,
   opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj } = {},
