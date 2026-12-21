@@ -21,7 +21,7 @@ export const KNOWN_ERRORS: KnownError[] = [
   {
     id: "github-network-no-route",
     handling: "The host had no network route to GitHub; this is a transient host or network outage and sync retries the row through UNAVAILABLE_RE.",
-    match: (r) => /^(?:Post \"https:\/\/api\.github\.com\/graphql\": )?read tcp \S+->\S+: read: no route to host$/.test(err(r)),
+    match: (r) => /no route to host/.test(err(r)),
   },
   {
     id: "outage",

@@ -66,7 +66,7 @@ describe("syncRows on GitHub stalls", () => {
       "HTTP 500 (https://api.github.com/graphql)",
       "post-approval verification failed: gh pr view timed out",
       'Post "https://api.github.com/graphql": dial tcp 1.2.3.4:443: i/o timeout',
-      'Post "https://api.github.com/graphql": read tcp 10.0.0.1:56333->1.2.3.4:443: read: no route to host',
+      'read: no route to host',
       "GraphQL: Something went wrong while executing your query on 2026-11-19T00:00:00Z.",
       `Post "https://api.github.com/graphql": read tcp 10.0.0.1:5000->1.2.3.4:443: read: can't assign requested address`,
     ]) {
@@ -97,7 +97,7 @@ describe("syncRows on GitHub stalls", () => {
     expect(calls).toBe(1);
   });
   it("auto-resumes rows errored by a GitHub network route outage", () => {
-    const rows = [{ ...row(1), status: "error", last_error: 'Post "https://api.github.com/graphql": read tcp 10.0.0.1:56333->1.2.3.4:443: read: no route to host' }];
+    const rows = [{ ...row(1), status: "error", last_error: 'read: no route to host' }];
     let calls = 0;
     syncRows(rows as never, null, () => {
       calls++;
