@@ -38,6 +38,12 @@ describe("evaluate with lazily computed mergeability", () => {
     const { row, root } = setup({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
     expect(evaluate(row, { root, now: Date.parse(T) * 1000 })[0]).toBe("review");
   });
+  it("keeps a thread check as fresh as the review evidence", () => {
+    const { row, root } = setup({});
+    const at = (min: number) => evaluate(row, { root, now: (Date.parse(T) + min * 60_000) * 1000 })[0];
+    expect(at(3)).toBe("approve");
+    expect(at(6)).not.toBe("approve");
+  });
   it("approves when clean", () => {
     const { row, root } = setup({});
     const approvalGate = {};

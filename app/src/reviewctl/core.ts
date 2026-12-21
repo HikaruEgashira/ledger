@@ -905,10 +905,11 @@ export function evaluate(
   const threadReasons: string[] = [];
   let blocking: unknown[] = [];
   let incomplete: string[] = [];
+  // PR activity since the thread check is caught by pr_updated_at below, so its age only needs the evidence's limit.
+  const ageLimit = (opts.maxAgeMinutes ?? 5) * MINUTE;
   if (artifact !== null) {
     if (!sameValue(artifact.base_sha, live.baseRefOid)) integrity.push("base SHA changed after review");
     if (!sameValue(artifact.head_sha, live.headRefOid)) integrity.push("head SHA changed after review");
-    const ageLimit = (opts.maxAgeMinutes ?? 5) * MINUTE;
     const reviewedAt = parseTime(artifact.reviewed_at);
     if (reviewedAt > current + MINUTE) integrity.push("review evidence timestamp is in the future");
     else if (!confirmedApproval && artifact.verdict !== "changes_requested" && !failed.length && !pending.length && current - reviewedAt > ageLimit)
@@ -920,7 +921,7 @@ export function evaluate(
     if (threads.method !== "unavailable") {
       const verifiedAt = parseTime(threads.verified_at);
       if (verifiedAt > current + MINUTE) threadReasons.push("review-thread verification timestamp is in the future");
-      else if (!confirmedApproval && !failed.length && !pending.length && current - verifiedAt > MINUTE)
+      else if (!confirmedApproval && !failed.length && !pending.length && current - verifiedAt > ageLimit)
         threadReasons.push("review-thread verification is stale");
       if (!sameValue(threads.pr_updated_at, live.updatedAt)) threadReasons.push("PR activity changed after review-thread verification");
       if (!isBlank(threads.unresolved)) threadReasons.push(`${threads.unresolved} unresolved review thread(s)`);
