@@ -90,6 +90,36 @@ export interface TaskRow {
   synced_at: string;
   /** When a worker last recorded the ball: unthreaded activity up to then is the worker's own edit. */
   recorded_at?: string;
+  /** The worker could not reach this source's MCP connector; the task waits until a sync proves it reachable again. */
+  blocked_on?: { source: Source; since: string };
+}
+
+/** A worker note saying a connector was unreachable (expired auth, server still starting), not a judgement about the task. */
+const BLOCKED_RE = /(?:MCP|connector|コネクタ)[^\n]{0,60}?(?:unavailable|not available|UNAUTHORIZED|\b429\b|利用不可|利用でき|使え|未提供|存在せず|無く|無い|公開されて|startup|pending)|認証(?:切れ|待ち|[・\/]?(?:アクセス|接続)?(?:不足|待ち))|authentication required|ghtkn[^\n]{0,40}?(?:socket|sock)[^\n]{0,20}?(?:拒否|denial|denied)/i;
+/** Source whose connector the note says was unreachable: a source named next to the failure, else the task's own. */
+export function blockedSource(text: string | undefined, own: Source, sources: string[]): Source | null {
+  const m = text ? BLOCKED_RE.exec(text) : null;
+  if (!m) return null;
+  const near = text!.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40).toLowerCase();
+  return sources.find((s) => near.includes(s.toLowerCase())) ?? own;
+}
+/** Tasks blocked on `source` (recorded, or legacy notes that say so) go back to the worker once that source answered a sync. */
+export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.ball === "done") continue;
+    if ((r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources)) !== source) continue;
+    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: `${source} の接続復旧で再送` });
+    out.push(r.id);
+  }
+  return out;
+}
+const sourceNames = () => loadSources().map((s) => s.name);
+/** A record or dispatch whose note says the connector was unreachable parks the task instead of asking me. */
+function blockedPatch(r: TaskRow, text: string | undefined, explicit?: string): Partial<TaskRow> | null {
+  if (explicit && !sourceNames().includes(explicit)) throw new Error(`--blocked-on must be a known source: ${explicit}`);
+  const src = explicit || blockedSource(text, r.source, sourceNames());
+  return src ? { ball: "mine", blocked_on: { source: src, since: new Date().toISOString() }, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: text } : null;
 }
 
 
@@ -276,7 +306,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   const gs = groups(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const r of rows) {
-    if (!isPrimary(gs, r.id)) continue; // a member is worked through its primary
+    if (!isPrimary(gs, r.id) || r.blocked_on) continue; // a member is worked through its primary; a blocked one waits for its connector
     const members = gs.get(r.id)!.members.map((m) => byId.get(m)!);
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
@@ -759,13 +789,14 @@ if (import.meta.main) {
       url: { type: "string" },
       pr: { type: "string", multiple: true },
       asked: { type: "string" },
+      "blocked-on": { type: "string" },
     },
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -811,12 +842,21 @@ if (import.meta.main) {
       const [src, at] = pair("covered-until", x);
       console.log(`${src}-covered-until\t${advance(path, at, Date.now(), src, "backfill")}`);
     }
+    // A covered window means the worker reached that source's connector, so tasks blocked on it are sent again.
+    for (const src of new Set([...(v["covered-until"] ?? []), ...(v["recent-covered-until"] ?? [])].map((x) => x.slice(0, x.indexOf("="))))) {
+      const released = withLedgerLock(path, () => {
+        const rows = readTasks(path), ids = releaseBlocked(rows, src, [...names]);
+        if (ids.length) writeTasks(path, rows);
+        return ids;
+      });
+      for (const r of released) console.log(`released\t${r}`);
+    }
     process.exit(0);
   }
   if (cmd === "list") {
     // The ignore reason (or "-") shows what the inbox drops and why.
     const cp = ignoredCounterparts(), days = staleDays(), now = Date.now();
-    for (const r of readTasks(path)) console.log([r.ball, r.axis, ignoreReason(r, cp, excludedScope, days, now) ?? "-", r.id, r.url, r.title].join("\t"));
+    for (const r of readTasks(path)) console.log([r.blocked_on ? `blocked:${r.blocked_on.source}` : r.ball, r.axis, ignoreReason(r, cp, excludedScope, days, now) ?? "-", r.id, r.url, r.title].join("\t"));
     process.exit(0);
   }
   if (cmd === "show") {
@@ -837,6 +877,11 @@ if (import.meta.main) {
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
     const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
     if (blocked) throw new Error(blocked);
+    if (ball !== "done" && (v["blocked-on"] || blockedSource(v.note, "", sourceNames()) !== null)) {
+      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.note, v["blocked-on"])!, recorded_at: new Date().toISOString() }));
+      console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
+      process.exit(0);
+    }
     update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, ...(ball === "theirs" ? backoffFollowUp(r, fu!) : { followed_activity: undefined, follow_ups: undefined }), note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
@@ -860,6 +905,11 @@ if (import.meta.main) {
   if (cmd === "dispatch") {
     if (!v.reason) throw new Error("--reason is required");
     const cur = readTasks(path).find((r) => r.id === id);
+    if (cur && blockedPatch(cur, v.reason)) {
+      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.reason)! }));
+      console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
+      process.exit(0);
+    }
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
