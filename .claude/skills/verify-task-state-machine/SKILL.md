@@ -44,7 +44,7 @@ On a host: run its `tests/formal-conformance.test.mjs`
 
 ## Reading a failure
 
-- `check-core.mjs` / `formal-conformance.test.mjs` prints the first differing row (state, reason, labels, code vs
+- `check-core.ts` / `formal-conformance.test.mjs` prints the first differing row (state, reason, labels, code vs
   Lean). Replay it against the code: if the code's answer is what was intended (commit message, tests, docs say so),
   the promise changed — update `Stage.lean` (or `Pr.lean`), fix the proofs it breaks, regenerate `model.json`, and copy
   it to a host's `tests/fixtures/formal/model.json`. If not, it is a bug in the code: report it, do not edit Lean.
