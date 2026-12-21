@@ -109,7 +109,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | E3 | `wait_ci` は、証拠の verdict によらず、CI か UNKNOWN の mergeability だけが残るときに限る | `Formal.Action.wait_only_ci` | 同上 |
 | E4 | 証拠がない・別の head・未来・古いときは必ず review に戻る | `Formal.Action.bad_evidence_reviews` | 同上 |
 | E5 | draft は承認されない | `Formal.Action.draft_never_approved` | 同上 |
-| E6 | incident coordination は証拠が健全なら必ず人に渡る | `Formal.Action.incident_human` | 同上 |
+| E6 | incident coordination は証拠が健全なら必ず strong runner へエスカレーションする | `Formal.Action.incident_escalates` | 同上 |
 
 ### 自律性（必須仕様、現状は違反）
 
