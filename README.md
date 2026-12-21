@@ -39,33 +39,7 @@ flowchart LR
 
 レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認・nudge に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
 
-```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> candidate: poller・GitHub のレビュー依頼から機械的に取り込む
-  [*] --> queued: task の worker が会話から担当と判断して渡す（tasks.ts review）
-  candidate --> queued: agent が文脈から自分の担当と判断（reviewctl judge）
-  candidate --> dismissed: agent が担当外と判断
-  dismissed --> [*]
-  queued --> ready_to_approve: レビューで承認可
-  queued --> waiting_ci: CI 待ちだけが残る
-  queued --> changes_requested: 変更要求
-  queued --> human_required: 人の判断が必要
-  waiting_ci --> queued: CI 完了
-  changes_requested --> queued: head 更新
-  human_required --> queued: オーナーが回答
-  ready_to_approve --> approval_pending_verification: 承認を投稿
-  approval_pending_verification --> approved: 承認後のスレッドと live 状態を再確認
-  approved --> merged_waiting_release: 作者がマージ
-  merged_waiting_release --> release_in_progress: リリース開始
-  release_in_progress --> post_release_monitoring: リリース成功
-  release_in_progress --> recovering: リリース失敗
-  post_release_monitoring --> recovering: 劣化・インシデント
-  recovering --> recovered_monitoring: 復旧成功
-  post_release_monitoring --> completed: リリース計画の証跡がそろう
-  recovered_monitoring --> completed: リリース計画の証跡がそろう
-  completed --> [*]
-```
+すべての status と遷移は [レビュー行の状態遷移](docs/review-state-machine.md) にまとめています。
 
 ## 画面
 
