@@ -50,7 +50,7 @@ export const POST_MERGE_STATUSES = new Set([
 ]);
 // delivery_abandoned: merged but out of our delivery scope (not approved by us, or past the monitoring window).
 export const ALL_STATUSES = new Set<string>(ALL);
-export const HUMAN_REASON_CODES = new Set([
+export const ESCALATION_REASON_CODES = new Set([
   "required-human-identity",
   "business-risk-acceptance",
   "unavailable-evidence",
@@ -660,6 +660,11 @@ export function validateArtifact(
   opts: { recorded?: boolean } = {},
 ): asserts artifact is Obj {
   if (!isObj(artifact)) throw new ReviewCtlError("evidence artifact must be an object");
+  // Records frozen before the rename still say human_required / human_dispatch.
+  if (opts.recorded) {
+    if (artifact.verdict === "human_required") artifact.verdict = "escalation";
+    if ("human_dispatch" in artifact && !("escalation" in artifact)) artifact.escalation = artifact.human_dispatch;
+  }
   const required = [
     "schema_version",
     "url",
@@ -670,7 +675,7 @@ export function validateArtifact(
     "coverage",
     "review_threads",
     "findings",
-    "human_dispatch",
+    "escalation",
     "delivery",
   ];
   const missing = required.filter((k) => !(k in artifact)).sort();
@@ -684,7 +689,7 @@ export function validateArtifact(
     throw new ReviewCtlError("base_sha and head_sha must be 40 lowercase hex characters");
   parseTime(artifact.reviewed_at);
   const verdict = artifact.verdict;
-  if (!["approve", "changes_requested", "human_required"].includes(verdict))
+  if (!["approve", "changes_requested", "escalation"].includes(verdict))
     throw new ReviewCtlError(`invalid evidence verdict: ${verdict}`);
   const coverage = artifact.coverage;
   if (!isObj(coverage)) throw new ReviewCtlError("coverage must be an object");
@@ -723,8 +728,8 @@ export function validateArtifact(
     parseTime(threads.verified_at);
     parseTime(threads.pr_updated_at);
   }
-  if (threads.method === "unavailable" && verdict !== "human_required")
-    throw new ReviewCtlError("unavailable review threads require human_required");
+  if (threads.method === "unavailable" && verdict !== "escalation")
+    throw new ReviewCtlError("unavailable review threads require escalation");
   if (!Array.isArray(artifact.findings)) throw new ReviewCtlError("findings must be a list");
   for (const finding of artifact.findings) {
     if (!isObj(finding)) throw new ReviewCtlError("each finding must be an object");
@@ -737,19 +742,23 @@ export function validateArtifact(
     if (!nonEmptyString(finding.summary))
       throw new ReviewCtlError("finding summary must be a non-empty string");
   }
-  const dispatch = artifact.human_dispatch;
-  if (!isObj(dispatch)) throw new ReviewCtlError("human_dispatch must be an object");
-  const requiredHuman = dispatch.required;
-  if (typeof requiredHuman !== "boolean")
-    throw new ReviewCtlError("human_dispatch.required must be boolean");
-  if (verdict === "human_required") {
-    if (!requiredHuman || !HUMAN_REASON_CODES.has(dispatch.reason_code))
-      throw new ReviewCtlError("human_required needs an allowed human reason code");
+  const dispatch = artifact.escalation;
+  if (!isObj(dispatch)) throw new ReviewCtlError("escalation must be an object");
+  const escalate = dispatch.required;
+  if (typeof escalate !== "boolean")
+    throw new ReviewCtlError("escalation.required must be boolean");
+  if (verdict === "escalation") {
+    if (!escalate || !ESCALATION_REASON_CODES.has(dispatch.reason_code))
+      throw new ReviewCtlError("escalation needs an allowed reason code");
     if (!nonEmptyString(dispatch.detail))
-      throw new ReviewCtlError("human_required needs dispatch detail");
-    if (!opts.recorded) handOff("review", dispatch.detail);
-  } else if (requiredHuman)
-    throw new ReviewCtlError("human_dispatch.required conflicts with verdict");
+      throw new ReviewCtlError("escalation needs detail");
+    if (!opts.recorded) {
+      // A first-line worker hands the PR to the escalate runner; that runner never passes it on.
+      handOff("review", dispatch.detail);
+      throw new ReviewCtlError("escalation runner must decide: record approve or changes_requested");
+    }
+  } else if (escalate)
+    throw new ReviewCtlError("escalation.required conflicts with verdict");
   if (verdict === "approve") {
     for (const key of ["diff", "security"])
       if (coverage[key] !== "pass")
@@ -848,7 +857,7 @@ export type Action =
   | "review"
   | "terminal"
   | "changes_requested"
-  | "human_required"
+  | "escalation"
   | "wait_ci"
   | "approve";
 
@@ -937,7 +946,7 @@ export function evaluate(
       if (!isBlank(threads.unresolved)) threadReasons.push(`${threads.unresolved} unresolved review thread(s)`);
     }
     blocking = blockingFindings(artifact);
-    if (artifact.verdict === "human_required" && !["unavailable-evidence", "ambiguous-intent"].includes(artifact.human_dispatch.reason_code))
+    if (artifact.verdict === "escalation" && !["unavailable-evidence", "ambiguous-intent"].includes(artifact.escalation.reason_code))
       incomplete = ["diff", "security", "tests"].filter((f) => artifact.coverage[f] === "incomplete");
   }
   const lazy = LAZY_MERGE_REASONS;
@@ -954,7 +963,7 @@ export function evaluate(
     changeActive,
     threads: threadReasons.length > 0,
     blocking: blocking.length > 0,
-    incident: artifact?.verdict === "human_required" && artifact.human_dispatch.reason_code === "incident-coordination",
+    incident: artifact?.verdict === "escalation" && artifact.escalation.reason_code === "incident-coordination",
     incomplete: incomplete.length > 0,
   });
   if (action === "approve" && opts.approvalGate) Object.assign(opts.approvalGate, {
@@ -969,17 +978,17 @@ export function evaluate(
     blocking_findings: blocking.length,
   });
   const blockingReason = blocking.length ? [`${blocking.length} unresolved blocking finding(s)`] : [];
-  const dispatch = artifact?.human_dispatch;
+  const dispatch = artifact?.escalation;
   const why: Record<ActionPath, () => string[]> = {
     missing: () => [...reasons, "review evidence is missing"],
     integrity: () => [...reasons, ...integrity],
     verdict_changes: () => (reasons.length ? reasons : ["review evidence requests changes"]),
     incident: () => [dispatch.reason_code, dispatch.detail],
-    human_changes: () => [...reasons, ...threadReasons, ...blockingReason],
-    human_failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
-    human_pending: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : []), pendingReason!],
-    human_blockers: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : [])],
-    human: () => [dispatch.reason_code, dispatch.detail],
+    escalation_changes: () => [...reasons, ...threadReasons, ...blockingReason],
+    escalation_failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
+    escalation_pending: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : []), pendingReason!],
+    escalation_blockers: () => [...reasons, ...threadReasons, ...(incomplete.length ? ["agent review is incomplete: " + incomplete.join(", ")] : [])],
+    escalation: () => [dispatch.reason_code, dispatch.detail],
     changes: () => [...reasons, ...threadReasons, ...blockingReason],
     failed: () => [...reasons, ...threadReasons, ...(pendingReason ? [pendingReason] : [])],
     blockers: () => [...reasons, ...threadReasons, ...(pending.length ? [pendingReason!] : [])],
@@ -991,14 +1000,14 @@ export function evaluate(
 export const STATUS_FOR_ACTION: Record<string, string> = {
   approve: "ready_to_approve",
   changes_requested: "changes_requested",
-  human_required: "human_required",
+  escalation: "escalation",
   wait_ci: "waiting_ci",
   review: "queued",
   wait: "queued",
 };
 
 const OWN_APPROVAL_SLACK = MINUTE / 12;
-const DECIDED = new Set(["approved", "approval_pending_verification", "human_required"]);
+const DECIDED = new Set(["approved", "approval_pending_verification", "escalation"]);
 const namesIn = (checks: Check[] | undefined, state: CheckState) =>
   new Set((checks ?? []).filter((c) => c.state === state).map((c) => c.name));
 const newNames = (now: Set<string>, before: Set<string>) =>

@@ -176,9 +176,9 @@ def stackOfTable : List String := graphs.flatMap fun g => g.map fun row =>
   String.join ((Authored.stackOf row g).map fun n => toString n.id)
 
 /-! Review action over every fact combination; mirrored in check-core.mjs. -/
-def VERDICTS : List Action.Verdict := [.approve, .changesRequested, .humanRequired]
+def VERDICTS : List Action.Verdict := [.approve, .changesRequested, .escalation]
 def achar : Action.Act → String
-  | .review => "r" | .changesRequested => "c" | .humanRequired => "h" | .waitCi => "w" | .approve => "a"
+  | .review => "r" | .changesRequested => "c" | .escalation => "h" | .waitCi => "w" | .approve => "a"
 /-- Row k: verdict = k % 3, then bits of k / 3 in Facts field order (artifact … incomplete). -/
 def actionTable : String := String.join <| (List.range (3 * 4096)).map fun k =>
   let m := k / 3

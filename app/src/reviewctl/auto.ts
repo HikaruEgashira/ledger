@@ -99,7 +99,7 @@ function writeArtifact(row: Obj, rule: Rule, updatedAt: string): string {
     },
     review_threads: { unresolved: 0, verified_at: now, method: "gh", pr_updated_at: updatedAt },
     findings: [],
-    human_dispatch: { required: false, reason_code: null, detail: null },
+    escalation: { required: false, reason_code: null, detail: null },
     delivery: rule.delivery,
     notes: "deterministic rule",
   };

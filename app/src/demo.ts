@@ -22,7 +22,7 @@ const TITLES = [
 const AUTHORS = ["ghost"];
 const REVIEW_STATUSES: [string, number][] = [
   ["completed", 30], ["queued", 6], ["reviewing", 2], ["waiting_ci", 2], ["changes_requested", 3], ["approved", 3],
-  ["human_required", 2], ["post_release_monitoring", 2], ["recovering", 1], ["closed", 4], ["delivery_abandoned", 3],
+  ["escalation", 2], ["post_release_monitoring", 2], ["recovering", 1], ["closed", 4], ["delivery_abandoned", 3],
 ];
 const AUTHORED_STATUSES: [string, number][] = [["mine_review_requested", 4], ["mine_changes_requested", 2], ["mine_ready_to_merge", 1], ["completed", 5]];
 
@@ -38,7 +38,7 @@ function rows() {
     const completed = status === "completed" && merged ? Math.min(now, merged + rand() * DAY) : null;
     out.push({
       kind, url: `https://github.com/${repo}/pull/${num}`, repository: repo, pr_number: num, status, priority: 50,
-      title: pick(TITLES), author: pick(AUTHORS), action: null, last_error: status === "human_required" ? "needs business risk acceptance" : null,
+      title: pick(TITLES), author: pick(AUTHORS), action: null, last_error: status === "escalation" ? "needs business risk acceptance" : null,
       updated_at: iso(completed ?? merged ?? approved ?? added + DAY), added_at: iso(added),
       approved_at: approved && iso(approved), changes_requested_at: status === "changes_requested" ? iso(added + DAY / 2) : null,
       merged_at: merged && iso(merged), completed_at: completed && iso(completed), queue: null,
@@ -61,7 +61,7 @@ const ASKS = [
   ["business-risk-acceptance", "This removes a deprecated endpoint still called by one partner. Accept the risk and approve?", ["Approve", "Request changes", "Hold"]],
   ["ambiguous-intent", "The PR changes retention from 90 to 30 days but the linked ticket says 60. Which is intended?", ["30 days", "60 days", "Ask the author"]],
 ] as const;
-const DECISIONS = ROWS.filter((r) => r.status === "human_required").map((r, i) => ({
+const DECISIONS = ROWS.filter((r) => r.status === "escalation").map((r, i) => ({
   url: r.url, repository: r.repository, pr_number: r.pr_number, title: r.title, reason: ASKS[i % 2]![0], head: "0".repeat(40),
   question: ASKS[i % 2]![1], options: [...ASKS[i % 2]![2]], asked_at: iso(now - DAY), held: false,
 }));

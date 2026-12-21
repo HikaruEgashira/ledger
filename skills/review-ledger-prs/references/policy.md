@@ -48,10 +48,13 @@ The agent must handle these without human dispatch:
 - fixable merge conflicts or an out-of-date branch;
 - a need to request concrete changes from the author.
 
-The outcome is `changes_requested`, `wait_ci`, or continued `review`. A review
-never ends in `human_required`: unclear intent, inaccessible evidence, a needed
-risk acceptance or a designated approver become a change request that names
-what the author must supply.
+The outcome is `changes_requested`, `wait_ci`, or continued `review`. When a
+call needs more judgement than the current runner has, record an `escalation`
+verdict with one reason code (`required-human-identity`,
+`business-risk-acceptance`, `unavailable-evidence`, `ambiguous-intent`,
+`incident-coordination`). It moves the PR to the escalate runner, which must end
+in `changes_requested` (naming what the author must supply) or `approve`; a
+review never reaches a human.
 
 ## Evidence freshness
 

@@ -17,7 +17,6 @@ stateDiagram-v2
     queued --> ready_to_approve: evaluate = approve
     queued --> waiting_ci: evaluate = wait_ci<br>（CI pending・UNKNOWN mergeability だけが残る）
     queued --> changes_requested: request-changes を投稿
-    queued --> human_required: dispatch（commands.ts）
     queued --> queued: evaluate = review（証拠なし・古い・draft 等）
 
     waiting_ci --> ready_to_approve: CI が green になり再評価
@@ -59,9 +58,9 @@ stateDiagram-v2
 
 ## 補足
 
-- `pre_merge` は `PRE_MERGE`（queued・reviewing・waiting_ci・changes_requested・ready_to_approve・approval_pending_verification・approved・human_required・error）の行をまとめたものです。この中のどの status からでも、invalidate・close・merge の辺が出ます。
+- `pre_merge` は `PRE_MERGE`（queued・reviewing・waiting_ci・changes_requested・ready_to_approve・approval_pending_verification・approved・escalation・error）の行をまとめたものです。この中のどの status からでも、invalidate・close・merge の辺が出ます。
 - `reviewing` は `ACTIVE_STATUSES` と `PRE_MERGE` に入っていますが、台帳の行に代入するコードはありません。task の表示（`tasks.ts`）で、相手にボールがあるレビューを示すのに使われているだけです。
-- `approved`・`approval_pending_verification`・`human_required` は同期（`applyLive`）で再評価しません（`DECIDED`）。invalidate の辺でだけ `queued` に戻ります。`waiting_ci` などそれ以外は、同期のたびに `evaluate` をやり直します。
+- `approved`・`approval_pending_verification`・`escalation` は同期（`applyLive`）で再評価しません（`DECIDED`）。invalidate の辺でだけ `queued` に戻ります。`waiting_ci` などそれ以外は、同期のたびに `evaluate` をやり直します。
 - `recovering` は諦めの対象外です。インシデントは復旧するまで agent の仕事として残ります。
 - `changes_requested` が投稿されるのは、根拠が UNKNOWN mergeability だけの場合（`lazyOnlyChange`）でも、まだ実行中のチェックだけの場合（`pendingCiOnlyChange`）でもありません。そのときは `waiting_ci` になります。
 - 自分が作者の PR の status（`mine_ready_to_merge`・`mine_changes_requested`・`mine_review_requested`）は別系統で、`app/src/authored-prs.ts` が扱います。

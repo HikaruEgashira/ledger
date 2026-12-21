@@ -357,9 +357,11 @@ points per hour) with every other session on the same token. Spend it once:
     --reviewer <APPROVER_LOGIN> --evidence "<why the artifact changed>" [--execute]
   ```
 
-- A review run never ends in `human_required`. Missing intent, missing
-  evidence or a risk call is resolved by `request-changes` asking the author for
-  exactly what is missing, or by holding in `review`/`wait_ci`.
+- `escalation`: write the verdict with an `escalation` reason code and detail,
+  then `record`. On a first-line runner `record` hands the PR to the escalate
+  runner (a stronger model) and refuses; exit without writing to the PR. The
+  escalate runner never records `escalation`: it settles the reason itself and
+  ends in `approve` or `request-changes`. Nothing in a review goes to a human.
 
 ## Follow merge through release
 

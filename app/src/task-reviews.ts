@@ -20,7 +20,7 @@ export function prUrls(values: unknown): string[] {
 const OPEN = new Set(["queued", "approval_pending_verification"]);
 
 /** Verdicts a re-request reopens; merged and closed rows stay as they are. */
-const REREVIEW = new Set(["changes_requested", "human_required"]);
+const REREVIEW = new Set(["changes_requested", "escalation"]);
 
 /** A new request after my verdict puts the ball back with me (Lean RQ20). */
 export const reopenOnRequest = (status: string): string => (REREVIEW.has(status) ? "queued" : status);

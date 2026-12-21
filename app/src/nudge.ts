@@ -9,7 +9,7 @@ import { exec } from "./lib/util.ts";
 const ROOT = resolve(import.meta.dir, "../..");
 export const NUDGE_STATE = join(ROOT, "nudges");
 const HOUR = 3_600_000;
-// Pre-merge states where the agent only waits; approved/human_required/post-merge rows are not the author's turn.
+// Pre-merge states where the agent only waits; approved/escalation/post-merge rows are not the author's turn.
 const WATCHED = new Set(["queued", "waiting_ci", "changes_requested"]);
 const CODERABBIT = new Set(["coderabbitai", "coderabbitai[bot]"]);
 

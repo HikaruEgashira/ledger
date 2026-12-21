@@ -230,9 +230,9 @@ export function toReviewCard(row: Row) {
   };
 }
 
-// Owner answers. A row the reviewer could not settle (human_required) or sent back (changes_requested) is a pending
+// Owner answers. A row the reviewer could not settle (escalation) or sent back (changes_requested) is a pending
 // decision in the local ledger's /api/decisions shape; the owner's answer is recorded as an owner correction.
-export const ANSWERABLE = new Set(["human_required", "changes_requested"]);
+export const ANSWERABLE = new Set(["escalation", "changes_requested"]);
 export const OPTIONS = ["Approve", "Request changes", "Retry", "Hold"];
 const held = (row: Row) =>
   row.owner_answer?.choice === "Hold" &&

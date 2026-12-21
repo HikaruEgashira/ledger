@@ -5,9 +5,9 @@ the live PR (whatever it is now) and the review evidence; `failed` / `pending` c
 -/
 namespace Formal.Action
 
-inductive Verdict | approve | changesRequested | humanRequired
+inductive Verdict | approve | changesRequested | escalation
   deriving DecidableEq, Repr, Inhabited
-inductive Act | review | changesRequested | humanRequired | waitCi | approve
+inductive Act | review | changesRequested | escalation | waitCi | approve
   deriving DecidableEq, Repr, Inhabited
 
 structure Facts where
@@ -32,13 +32,13 @@ def reviewAction (f : Facts) : Act :=
   else if f.verdict = .changesRequested then .changesRequested
   else
     let nonCi := f.draft || f.mergeHard || f.threads
-    if f.verdict = .humanRequired then
-      if f.incident then .humanRequired
+    if f.verdict = .escalation then
+      if f.incident then .escalation
       else if f.changeActive || f.blocking then .changesRequested
       else if f.failed then (if nonCi then .review else .waitCi)
       else if f.pending then (if nonCi || f.incomplete then .review else .waitCi)
       else if nonCi || f.mergeLazy || f.incomplete then (if nonCi || f.incomplete then .review else .waitCi)
-      else .humanRequired
+      else .escalation
     else if f.changeActive || f.blocking then .changesRequested
     else if f.failed then (if nonCi then .review else .waitCi)
     else if nonCi || f.mergeLazy || f.pending then (if nonCi then .review else .waitCi)
@@ -76,9 +76,9 @@ theorem bad_evidence_reviews (f : Facts) (h : f.artifact = false ∨ f.integrity
 theorem draft_never_approved (f : Facts) (h : f.draft = true) : reviewAction f ≠ .approve := by
   intro ha; have := ((approve_iff f).mp ha).2.2.2.1; simp_all
 
-/-- Spec E6: incident coordination always goes to a human once the evidence is sound. -/
-theorem incident_human (f : Facts) (ha : f.artifact = true) (hi : f.integrity = false)
-    (hv : f.verdict = .humanRequired) (hn : f.incident = true) : reviewAction f = .humanRequired := by
+/-- Spec E6: incident coordination always escalates once the evidence is sound. -/
+theorem incident_escalates (f : Facts) (ha : f.artifact = true) (hi : f.integrity = false)
+    (hv : f.verdict = .escalation) (hn : f.incident = true) : reviewAction f = .escalation := by
   simp [reviewAction, ha, hi, hv, hn]
 
 end Formal.Action

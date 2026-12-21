@@ -2,13 +2,13 @@
 // (src/ledger.mjs). ledger's authored-PR statuses are part of the union.
 
 export const ACTIVE_STATUSES = ["candidate", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
-  "approved", "human_required", "merged_waiting_release", "release_in_progress", "post_release_monitoring", "recovering",
+  "approved", "escalation", "merged_waiting_release", "release_in_progress", "post_release_monitoring", "recovering",
   "recovered_monitoring", "error"] as const;
 export const ALL_STATUSES = [...ACTIVE_STATUSES, "completed", "closed", "delivery_abandoned", "dismissed"] as const;
 export type PrStatus = (typeof ALL_STATUSES)[number];
 /** Statuses before merge: a head change or draft sends these back to queued. */
 export const PRE_MERGE: ReadonlySet<string> = new Set(["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve",
-  "approval_pending_verification", "approved", "human_required", "error"]);
+  "approval_pending_verification", "approved", "escalation", "error"]);
 export const AUTHORED_STATUSES = ["mine_ready_to_merge", "mine_changes_requested", "mine_review_requested"] as const;
 export const INVALIDATION_EVENTS = ["CI_COMPLETED", "REQUESTED", "REOPENED", "DRAFTED", "HEAD_CHANGED", "OWNER_ANSWERED"] as const;
 

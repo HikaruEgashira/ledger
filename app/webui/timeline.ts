@@ -30,7 +30,7 @@ const REVIEW_AT: Record<string, number> = {
 const AUTHORED = ["作成", "レビュー待ち", "対応", "マージ"];
 const AUTHORED_AT: Record<string, number> = { mine_review_requested: 1, mine_changes_requested: 2, mine_ready_to_merge: 3, closed: 4 };
 const TASK = ["受付", "作業", "完了"];
-const BLOCKED = new Set(["changes_requested", "human_required", "error", "recovering", "delivery_abandoned"]);
+const BLOCKED = new Set(["changes_requested", "escalation", "error", "recovering", "delivery_abandoned"]);
 
 function current(r: Card): { labels: string[]; at: number } {
   if (r.kind === "authored") return { labels: AUTHORED, at: r.merged_at ? 4 : (AUTHORED_AT[r.status] ?? 1) };

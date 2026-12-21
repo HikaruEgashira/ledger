@@ -127,7 +127,7 @@ worker_command = [
   "/review-ledger-prs Process the ledger targets exactly once, then exit.",
 ]
 # Per-kind runner overrides (review, authored, task, triage, security, retro); unlisted kinds use worker_command.
-# escalate: the stronger runner that takes every last attempt and any question a worker would send to the human; only it may reach the human.
+# escalate: the stronger runner (e.g. --model opus) that takes every last attempt and every escalation; a review escalation ends there in approve or request-changes.
 # retro_pr_app = "owner/app"   # GHTKN_APP the daily retro opens its PR with
 # [worker_commands]
 # retro = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]

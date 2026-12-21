@@ -24,7 +24,7 @@ describe("candidates", () => {
     expect(candidates([row({ live: { author: { login: "x" } } })], {}, authors, now, 24 * H)).toHaveLength(0);
     expect(candidates([row({ live: { updatedAt: new Date(now - H).toISOString() } })], {}, authors, now, 24 * H)).toHaveLength(0);
     expect(candidates([row({ status: "approved" })], {}, authors, now, 24 * H)).toHaveLength(0);
-    expect(candidates([row({ status: "human_required" })], {}, authors, now, 24 * H)).toHaveLength(0);
+    expect(candidates([row({ status: "escalation" })], {}, authors, now, 24 * H)).toHaveLength(0);
   });
   it("waits an interval after the last nudge", () => {
     const state = { [row().url]: { at: new Date(now - H).toISOString(), head: "" } };
