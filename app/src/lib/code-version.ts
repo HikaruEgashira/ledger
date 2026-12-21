@@ -9,3 +9,17 @@ export function headOf(root: string): string | null {
 
 /** Whether the checkout moved to another commit since serve started, so serve should exit for launchd to restart it. */
 export const codeMoved = (started: string | null, now: string | null): boolean => !!started && !!now && started !== now;
+
+const git = (root: string, ...a: string[]) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8" });
+
+/** Puts the runtime checkout back on main at origin/main: workers run its code, and a side branch kept merged fixes out (12/21: a local branch without #216). A dirty tree is left alone. */
+export function runMergedMain(root: string, remote = "origin"): string {
+  if (git(root, "status", "--porcelain").stdout.trim()) return "dirty";
+  const branch = git(root, "branch", "--show-current").stdout.trim();
+  if (branch !== "main" && git(root, "checkout", "-q", "main").status !== 0) return "checkout_failed";
+  git(root, "fetch", "-q", remote, "main");
+  if (git(root, "merge", "-q", "--ff-only", `${remote}/main`).status !== 0) return "ff_failed";
+  return branch === "main" ? "main" : `left:${branch}`;
+}
+
+if (import.meta.main && process.argv[2] === "main") console.log(runMergedMain(process.argv[3] ?? process.cwd()));
