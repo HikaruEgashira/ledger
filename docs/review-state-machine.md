@@ -1,60 +1,10 @@
 # レビュー行の状態遷移
 
-`pull_requests` の 1 行（レビュー対象の PR）が取る status と、その遷移をすべて描いたものです。status の定義は `packages/core/src/pr.ts`（`ALL_STATUSES`）にあります。図の各辺には、遷移を起こすコードを付記しています。
+`pull_requests` の 1 行（レビュー対象の PR）が取る status と、その遷移をすべて描いたものです。status の定義は `packages/core/src/pr.ts`（`ALL_STATUSES`）にあります。
 
-```mermaid
-stateDiagram-v2
-  direction TB
+![レビュー行の状態遷移](review-state-machine.svg)
 
-  [*] --> candidate: poller が取り込む（core.ts newRow）
-  [*] --> queued: webhook の review_requested・scope（review.ts）<br>task worker の引き渡し（task-reviews.ts）
-
-  candidate --> queued: judge relevant（pr.ts judge）
-  candidate --> dismissed: judge dismissed
-  dismissed --> queued: judge relevant をやり直す（commands.ts judge）
-
-  state pre_merge {
-    queued --> ready_to_approve: evaluate = approve
-    queued --> waiting_ci: evaluate = wait_ci<br>（CI pending・UNKNOWN mergeability だけが残る）
-    queued --> changes_requested: request-changes を投稿
-    queued --> queued: evaluate = review（証拠なし・古い・draft 等）
-
-    waiting_ci --> ready_to_approve: CI が green になり再評価
-    waiting_ci --> queued: CI が完了・失敗（CI_INVALIDATED_DECISION）
-
-    ready_to_approve --> approval_pending_verification: approve を投稿
-    ready_to_approve --> approved: 承認済みを live で確認
-    approval_pending_verification --> approved: 承認後のスレッドと live 状態を確認
-
-    error --> queued: 次の同期で再評価
-    queued --> error: 同期・GitHub 書き込みの失敗
-    changes_requested --> error
-    approval_pending_verification --> error
-  }
-
-  pre_merge --> queued: head・base の更新、draft 化、PR 更新、新しい pending CI<br>再依頼、オーナーの回答（invalidate）
-  pre_merge --> closed: merge されずに close
-  pre_merge --> merged_waiting_release: merge を検知
-  closed --> queued: reopen・再依頼（REOPENED / REQUESTED）
-
-  merged_waiting_release --> release_in_progress: deploy が merge を含む（review.ts）
-  merged_waiting_release --> delivery_abandoned: 承認済みの delivery plan なしで merge<br>release workflow が存在しない
-  release_in_progress --> post_release_monitoring: release 成功
-  release_in_progress --> recovering: release 失敗
-  merged_waiting_release --> completed: deploy 成功が merge を含む（review.ts completeRelease）
-  release_in_progress --> completed: deploy 成功が merge を含む・RELEASE_TIMEOUT 経過
-  post_release_monitoring --> recovering: 劣化を観測
-  recovering --> recovered_monitoring: 復旧
-  post_release_monitoring --> completed: 証跡がそろう（deliveryctl.ts）
-  recovered_monitoring --> completed: 証跡がそろう
-  release_in_progress --> delivery_abandoned: merge から 3 日を過ぎて諦める
-  post_release_monitoring --> delivery_abandoned: merge から 3 日を過ぎて諦める
-
-  completed --> [*]
-  closed --> [*]
-  dismissed --> [*]
-  delivery_abandoned --> [*]
-```
+図は `app/src/state-diagram.ts` の `NODES`・`EDGES` から d3 で生成します。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。SVG を直接開いて辺にカーソルを当てると、遷移を起こすコードが出ます（README 内の画像表示では出ません）。`ALL_STATUSES` との食い違いと SVG の更新漏れは `state-diagram.test.ts` が検出します。
 
 ## 補足
 

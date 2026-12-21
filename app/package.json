@@ -7,14 +7,17 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit -p .",
     "serve": "bun --no-install src/server.ts",
-    "start": "bun run build && bun --no-install src/server.ts --port 8765 --interval 60"
+    "start": "bun run build && bun --no-install src/server.ts --port 8765 --interval 60",
+    "diagram": "bun src/state-diagram.ts ../docs/review-state-machine.svg"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "d3": "^7.9.2",
+    "@types/d3": "^7.4.3"
   },
   "dependencies": {
-    "puppeteer-core": "24.43.1",
-    "@hikae/ledger-core": "file:../packages/core"
+    "@hikae/ledger-core": "file:../packages/core",
+    "puppeteer-core": "24.43.1"
   }
 }
