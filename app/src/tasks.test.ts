@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, FOLLOW_UP_MS, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -484,5 +484,31 @@ describe("backoffFollowUp", () => {
   it("keeps a later timer the worker chose", () => {
     const later = "2027-03-01T00:00:00Z";
     expect(backoffFollowUp({ ball: "theirs", activity: "a", followed_activity: "a", follow_ups: 0 }, later, now).follow_up_at).toBe(later);
+  });
+});
+
+describe("connector blocked", () => {
+  const sources = ["github", "jira", "slack"];
+  it("classifies unreachable-connector notes by the source named next to the failure", () => {
+    expect(blockedSource("認証・アクセス不足: Slack MCPツールがこの実行環境に公開されておらず", "jira", sources)).toBe("slack");
+    expect(blockedSource("Jira API token 未設定で本文を読めず、Jira MCP も利用不可。", "slack", sources)).toBe("jira");
+    expect(blockedSource("Slack依頼スレッドを確認。Google Drive MCPがこの実行環境に無くDDを読めない", "slack", sources)).toBe("slack");
+    expect(blockedSource("返信済み。相手の確認待ち", "slack", sources)).toBeNull();
+  });
+  it("sends blocked tasks again once their source answered a sync, and only those", () => {
+    const row = (id: string, x: Partial<TaskRow>) => ({ id, source: "slack", ball: "human", ...x }) as TaskRow;
+    const rows = [
+      row("a", { blocked_on: { source: "slack", since: "x" }, ball: "mine" }),
+      row("b", { note: "認証/アクセス待ち: Slack MCP がこの実行環境で利用できず", question: "q" }),
+      row("c", { note: "Jira MCP も利用不可" }),
+      row("d", { note: "Slack MCP unavailable", ball: "done" }),
+    ];
+    expect(releaseBlocked(rows, "slack", sources)).toEqual(["a", "b"]);
+    expect(rows[1]).toMatchObject({ ball: "mine", question: undefined, blocked_on: undefined });
+    expect(releaseBlocked(rows, "slack", sources)).toEqual([]); // the release note itself never re-matches
+  });
+  it("keeps blocked tasks away from workers", () => {
+    const r = { ...merge([], [I()], now).rows[0]!, ball: "mine", blocked_on: { source: "jira", since: now } } as TaskRow;
+    expect(taskTargets([r], Date.parse(now))).toEqual([]);
   });
 });
