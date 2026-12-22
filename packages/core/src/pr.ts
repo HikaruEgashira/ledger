@@ -24,3 +24,6 @@ export function invalidate<R extends object>(row: R, event: string): R & { statu
 
 /** Lean `Pr.judge`: an agent's relevance judgment is the only edge out of `candidate` (relevant → queued, otherwise dismissed). */
 export const judge = (status: string, relevant: boolean): string => (status === "candidate" ? (relevant ? "queued" : "dismissed") : status);
+
+/** Lean `Pr.rejudge`: a request that arrived after the judgment is evidence it never saw, so a dismissed row is judged again; it never skips the judgment. */
+export const rejudge = (status: string, requestedAfter: boolean): string => (status === "dismissed" && requestedAfter ? "candidate" : status);

@@ -75,7 +75,18 @@ theorem judge_candidate (r : Bool) : judge "candidate" r = (if r then "queued" e
 /-- J2: a head change or draft never skips the judgment: an unjudged candidate stays a candidate. -/
 theorem candidate_survives_invalidation : onInvalidation "candidate" = "candidate" := by decide
 
-/-- J3: dismissed is terminal. -/
+/-- pr.ts `rejudge`: a request that arrived after the judgment sends a dismissed row back to the judge. -/
+def rejudge (status : String) (requestedAfter : Bool) : String :=
+  if status = "dismissed" ∧ requestedAfter = true then "candidate" else status
+
+/-- J4: a dismissal older than a request to me is judged again; it never enters review without that judgment. -/
+theorem dismissed_rejudged : rejudge "dismissed" true = "candidate" := by decide
+
+/-- J5: a dismissal that already saw the request stands, and no other status is touched. -/
+theorem rejudge_only_stale_dismissal (s : String) (r : Bool) (h : s ≠ "dismissed" ∨ r = false) : rejudge s r = s := by
+  rcases h with h | h <;> simp [rejudge, h]
+
+/-- J3: dismissed is terminal: only a later request (`rejudge`) or a task handover leaves it. -/
 theorem dismissed_terminal : "dismissed" ∈ TERMINAL_STATUSES ∧ "dismissed" ∉ ACTIVE_STATUSES := by decide
 
 end Formal.Pr

@@ -23,6 +23,7 @@ import {
   readLedger,
   writeLedger,
 } from "./reviewctl/core.ts";
+import { rejudge } from "@hikae/ledger-core";
 import { reopenOnRequest } from "./task-reviews.ts";
 
 const SCHEMA_VERSION = 1;
@@ -412,7 +413,7 @@ function syncDirectRequests(
       )
         event = "REQUEST_UPDATED";
       // GitHub drops my request when I review, so listed again after my verdict means re-requested, even if no sync saw the gap.
-      else if (reopenOnRequest(row.status) !== row.status) event = "REQUEST_READDED";
+      else if (statusOnRequest(row, previous.observed_at) !== row.status) event = "REQUEST_READDED";
       // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
       else continue;
       // observed_at is the queue's human-event trigger: activity on the same head must not re-run a review.
@@ -422,7 +423,7 @@ function syncDirectRequests(
       if (event === "REQUEST_READDED" && sameValue(previous.head_sha, meta.head_sha) && !verdictSince(row, previous.observed_at))
         meta.observed_at = previous.observed_at;
       row.review_request = meta;
-      row.status = reopenOnRequest(row.status);
+      row.status = statusOnRequest(row, meta.observed_at);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
     }
     for (const url of dismissedUrls) {
@@ -531,6 +532,12 @@ export function verdictSince(row: Record<string, any>, since: unknown): boolean 
   const t = Date.parse(String(since ?? ""));
   if (!Number.isFinite(t)) return true;
   return [row.change_request?.submitted_at, row.approval?.approved_at].some((v) => Date.parse(String(v ?? "")) > t);
+}
+
+/** The status of a row GitHub lists me on since `requestedAt`: a verdict reopens for review, a dismissal older than the request goes back to the judge. */
+export function statusOnRequest(row: Record<string, any>, requestedAt: unknown): string {
+  const requestedAfter = Date.parse(String(requestedAt ?? "")) > Date.parse(String(row.relevance?.at ?? ""));
+  return rejudge(reopenOnRequest(row.status), requestedAfter);
 }
 
 export const main = (argv: string[]): number =>
