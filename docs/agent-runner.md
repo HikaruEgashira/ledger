@@ -26,6 +26,8 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 GitHub 認証と API 予算はすべての worker に共通する。起動前のログイン検査に失敗した runner は、その runner を使うジョブだけがキューで待機する。診断ログには runner 名が出る。5 分ごとの検査に成功すると、待機中のジョブは次の起動判定から再び対象になる。
 
+実行時の設定不備 (終了コード 78) と利用上限は、判明した provider のジョブだけを保留し、試行回数を返す。provider が不明な場合は全体を保留する。設定不備の待機時間は `app/src/queue.ts` の `CONFIG_PAUSE_MS` で決まる。
+
 `app/src/worker-health.ts` は worker log (`logs/review-poller/worker.log`) の result 行を読み、3 回連続で失敗すると SQLite の `docs` テーブルの `worker_health` に `failing_since` と `reason` を記録する。dashboard は SSE の `worker` イベントで banner を出し、次の成功で消す。`reason` に runner 自身のエラー文が入るので、それを見て runner 側を直す。
 
 ## ローカルの既定構成

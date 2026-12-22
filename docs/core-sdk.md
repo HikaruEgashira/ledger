@@ -5,7 +5,7 @@
 ## Package
 
 - Name: `@hikae/ledger-core`, source `packages/core`, ESM, TypeScript with bundled `.d.ts`, zero runtime deps.
-- Subpath exports: `./tiers`, `./stage`, `./ports`, `./pr`, `./holds`, `./review-request`, `./dashboard` (and `.` re-exporting the `src` modules).
+- See [`exports` in the package manifest](../packages/core/package.json) for the root and subpaths, including `./taskMetrics`.
 - Node >= 22. No `fs`, network, AWS, GitHub or LLM SDK imports: the core is a set of pure functions plus port interfaces.
 
 ## API boundary
@@ -27,7 +27,7 @@ Planned next (each a minor release): GitHub and LLM ports.
   publishes through npm trusted publishing (OIDC, `--provenance`, no `NPM_TOKEN`).
 - Hosts pin an exact version and take upgrades through Dependabot PRs whose CI runs the host's contract tests.
 
-0.3.0 以降の公開確認には、リポジトリのルートで `bash scripts/verify-core-distribution.sh 0.3.0` を実行する。対象バージョンの tarball を公開 URL から取得し、SHA-512 を照合してから、空の Bun キャッシュを使用して主要な export を読み込む。公開直後に HTTP 404 が返る場合はレジストリへの反映後に再実行する。
+公開したタグをチェックアウトし、リポジトリのルートで `bash scripts/verify-core-distribution.sh "$(jq -r .version packages/core/package.json)"` を実行する。対象バージョンの tarball を公開 URL から取得し、SHA-512 を照合してから、空の Bun キャッシュを使用して主要な export を読み込む。公開直後に HTTP 404 が返る場合はレジストリへの反映後に再実行する。
 
 ## Migration
 

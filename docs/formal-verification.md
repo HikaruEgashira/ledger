@@ -46,7 +46,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT_HOURS` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
-| RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` reviewArgs |
+| RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` の `argv` |
 | RQ19 | required の依頼で CI が失敗していれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
