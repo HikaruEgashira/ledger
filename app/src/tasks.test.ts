@@ -531,5 +531,7 @@ describe("connector blocked", () => {
   it("keeps blocked tasks away from workers", () => {
     const r = { ...merge([], [I()], now).rows[0]!, ball: "mine", blocked_on: { source: "jira", since: now } } as TaskRow;
     expect(taskTargets([r], Date.parse(now))).toEqual([]);
+    expect(settled(r)).toBe(true); // recording the block is a finished run, not a failed one
+    expect(settled({ ...r, blocked_on: undefined })).toBe(false);
   });
 });

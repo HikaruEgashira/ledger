@@ -400,8 +400,8 @@ export function decideTask(path: string, id: string, choice: string, custom = fa
   });
 }
 
-/** Ball left the worker: anything but mine, or an answered question still unconsumed counts as not done. */
-export const settled = (r: TaskRow | undefined) => !r || (r.ball !== "mine" && r.ball !== "triage" && !(r.ball === "human" && r.answer && r.answer.choice !== HOLD));
+/** Ball left the worker: anything but mine, or parked on an unreachable connector; an answered question still unconsumed counts as not done. */
+export const settled = (r: TaskRow | undefined) => !r || !!r.blocked_on || (r.ball !== "mine" && r.ball !== "triage" && !(r.ball === "human" && r.answer && r.answer.choice !== HOLD));
 
 // Keyword searches rotate: a few per run, each only since its own last search, to stay under search rate limits.
 export const KEYWORDS_PER_RUN = 3;
