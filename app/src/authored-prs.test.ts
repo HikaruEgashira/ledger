@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as store from "./lib/store.ts";
-import { assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
+import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({
@@ -367,4 +367,12 @@ test("a human review or comment after the question reopens the PR for a worker",
   store.setRows(ledger, [row]);
   store.setMap(pj(dir, "authored_dispatched"), d);
   expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual(["u"]);
+});
+
+test("a park outlives GitHub recomputing the conflict on the same head", () => {
+  const live = (mergeable: string, mergeStateStatus: string, headRefOid = "a") => ({ url: "u", number: 1, title: "t", isDraft: false, headRefOid, author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable, mergeStateStatus });
+  const prev = toRow(live("CONFLICTING", "DIRTY"), "");
+  expect(toRow(keepConflict(live("UNKNOWN", "UNKNOWN"), prev), "").reason).toBe("conflicting");
+  expect(toRow(keepConflict(live("UNKNOWN", "UNKNOWN", "b"), prev), "").reason).not.toBe("conflicting");
+  expect(toRow(keepConflict(live("MERGEABLE", "CLEAN"), prev), "").reason).toBe("mergeable");
 });

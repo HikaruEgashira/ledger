@@ -1132,6 +1132,9 @@ export function applyLive(
   }
 
   row.live = live;
+  // GitHub answers UNKNOWN while it recomputes, so the last computed conflict is kept beside it.
+  if (live.mergeable === "CONFLICTING") row.conflict_head = live.headRefOid;
+  else if (live.mergeable === "MERGEABLE") delete row.conflict_head;
   row.last_synced_at = timestamp(opts.now);
   row.last_error = null;
   // Merging is the author's call; a merge-ready PR counts as merged for flow (scripts/flow-efficiency.ts).

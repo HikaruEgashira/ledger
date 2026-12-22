@@ -144,6 +144,11 @@ const humanCommentAt = (n: any): string | undefined =>
     .sort()
     .at(-1);
 
+/** GitHub answers UNKNOWN while it recomputes: the last computed conflict of the same head stands, else the reason flips and drops the park. */
+export function keepConflict(n: any, prev?: AuthoredRow): any {
+  return n.mergeable === "UNKNOWN" && prev?.mergeable === "CONFLICTING" && prev.head_sha === n.headRefOid ? { ...n, mergeable: "CONFLICTING" } : n;
+}
+
 export function toRow(n: any, now: string, suppressed: Record<string, string> = {}): AuthoredRow {
   const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const checks = checksState(rollup);
@@ -239,7 +244,8 @@ function sync(path: string): AuthoredRow[] {
   const now = new Date().toISOString();
   const sup = readCiSuppressed(path);
   const { nodes, error } = fetchAll();
-  const fresh = nodes.map((n) => toRow(n, now, sup)).sort((a, b) => a.url.localeCompare(b.url));
+  const before = new Map(readAuthored(path).map((r) => [r.url, r]));
+  const fresh = nodes.map((n) => toRow(keepConflict(n, before.get(n.url)), now, sup)).sort((a, b) => a.url.localeCompare(b.url));
   if (error) {
     console.error(`warn: authored sync partial (${fresh.length} fresh): ${error}`);
     const rows = mergePartial(fresh, readAuthored(path));
@@ -447,13 +453,14 @@ function check(path: string, url: string, strict = true): number {
   const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(url);
   if (!m) throw new Error(`invalid PR URL: ${url}`);
   const live = JSON.parse(gh(["api", "graphql", "-f", `query=${ONE}`, "-F", `owner=${m[1]}`, "-F", `repo=${m[2]}`, "-F", `n=${m[3]}`])).data.repository.pullRequest;
-  const rows = readAuthored(path).filter((r) => r.url !== url);
+  const all = readAuthored(path);
+  const rows = all.filter((r) => r.url !== url);
   if (live.state !== "OPEN") {
     writeAuthored(path, rows);
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(live, new Date().toISOString(), readCiSuppressed(path));
+  const row = toRow(keepConflict(live, all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested");

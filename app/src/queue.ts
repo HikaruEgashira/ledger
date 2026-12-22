@@ -18,7 +18,7 @@ import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts"
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { approvalGatedChecks, reviewAgents } from "./reviewctl/core.ts";
+import { approvalGatedChecks, evaluate, reviewAgents } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
@@ -79,9 +79,9 @@ export interface Job {
   rate_limited_until?: string;
   /** I am a requested reviewer: the run must end in approve or request-changes, never a silent hold. */
   requested?: boolean;
-  /** The attempt ended on a wait: the next start resumes this session with NUDGE instead of a new run. */
+  /** The attempt ended on a wait, or a review without a verdict: the next start resumes this session instead of a new run. */
   nudge_session?: string;
-  /** The one resume after a wait ending was used; a second wait ending is a failure. */
+  /** The one resume was used; a second such ending settles as it is. */
   nudged?: boolean;
   /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
   editable?: boolean;
@@ -166,6 +166,10 @@ export function authorTurn(r: Row, selves: Set<string>): boolean {
   return mine.length > 0 && mine.every((v) => v?.state === "CHANGES_REQUESTED");
 }
 
+/** The head conflicts with its base; UNKNOWN keeps the last computed answer for the same head. */
+export const conflicting = (r: Row): boolean =>
+  r.live?.mergeable === "CONFLICTING" || (r.live?.mergeable === "UNKNOWN" && !!r.conflict_head && r.conflict_head === r.live.headRefOid);
+
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
@@ -186,7 +190,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     // Nobody asked and a conflict blocks approval: a run can only hold silently, so wait for the author to push.
-    if (!requested && !editable && r.live?.mergeable === "CONFLICTING") continue;
+    if (!requested && !editable && conflicting(r)) continue;
     // Nobody asked and a required check already failed: approval is blocked the same way until the author pushes or CI is rerun.
     if (!requested && !editable && /\|ci:.*failure:/.test(updated)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
@@ -368,6 +372,22 @@ export function rateLimitUntil(output: string, now: number): number | null {
   }
 }
 
+/** A review run that ended while the only thing the gate misses is the evidence that run writes: it stopped before judging. */
+export function undecided(row: Row | undefined, root?: string): boolean {
+  // The gate leaves pending checks out while evidence is missing, so CI is read here.
+  if (row?.status !== "queued" || ciKey(row.live?.checks) !== "ci:green") return false;
+  try {
+    const [, reasons] = evaluate(row, root ? { root } : {});
+    return reasons.length === 1 && reasons[0] === "review evidence is missing";
+  } catch {
+    return false;
+  }
+}
+
+/** The one resume of an undecided review; the first prompt still says who asked and what may be written to the PR. */
+export const VERDICT_NUDGE =
+  "前のターンは判定を記録せずに終わった。gate に残る理由は review evidence is missing だけで、その証拠を書くのがこの run の仕事である。続きから再開し、残りの差分と検証を終えて verdict を決めよ。release・監視・復旧の計画は対象 repo の workflow と差分から自分で書く。手元で動かせない検証は policy の Approval gate 5 に従う。artifact を review-artifacts/ に保存して record と gate を実行し、gate の結果に従って進めよ。承認できない具体的な理由があれば verdict を changes_requested にして record する。PR への書き込みの可否は最初の指示のとおり。";
+
 export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
 /** A usage limit belongs to one runner's account: only jobs on that runner wait it out. */
 export const providerPausePath = (root: string, provider: string) => join(root, `poller_rate_limit_${provider}`);
@@ -452,6 +472,11 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       store.append(join(root, "wait_declared"), ev);
       console.log(JSON.stringify(ev));
     }
+  }
+  // Resuming keeps the diff already read; a new run would read it all again and stop at the same place.
+  if (code === 0 && !job.kind && !job.nudged && !job.escalate && job.session_id && undecided(store.rows<Row>(join(root, "pull_requests")).find((r) => r.url === url), root)) {
+    Object.assign(job, { nudge_session: job.session_id, nudged: true, exit_code: 1 });
+    console.log(JSON.stringify({ event: "VERDICT_MISSING", url, attempt: job.attempts, at: new Date().toISOString() }));
   }
   writeQueue(root, q);
   if (job.session_id)
@@ -598,7 +623,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const resume = job.nudge_session;
         job.nudge_session = undefined;
         job.session_id = resume ?? crypto.randomUUID();
-        const args = resume ? resumeArgs(argv(root, job), resume, NUDGE) : withSessionId(argv(root, job), job.session_id);
+        const args = resume ? resumeArgs(argv(root, job), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job), job.session_id);
         const env: NodeJS.ProcessEnv = {
           ...(job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
@@ -617,7 +642,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const runner = runnerFor(args);
         // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
         if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
-        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...args], {
+        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" || resume ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
@@ -633,7 +658,9 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           // The verdict's reason is on the row already; a summary would only add load.
           if (job.kind === "judge") return;
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
-          const sid = readQueue(root)[job.url]?.session_id;
+          const ended = readQueue(root)[job.url];
+          if (ended?.nudge_session) return; // the session goes on: a summary now would write to it at the same time
+          const sid = ended?.session_id;
           if (localConfig(join(root, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env);
         });
         child.unref();

@@ -398,6 +398,7 @@ function syncDirectRequests(
     };
     for (const [url, request] of currentByUrl) {
       let row = byUrl.get(url);
+      if (row && beforeVerdict(row, request)) continue;
       let ledgerAction = "existing";
       if (!row) {
         // A PR that failed its live check is retried next run; it must not block the other requests.
@@ -550,6 +551,12 @@ const PROGRAM: Program<Args> = {
 /** The ledger's last look at a known row predates the head GitHub now lists the request on. */
 export const behindRequest = (row: Record<string, any> | undefined, request: Record<string, any>): boolean =>
   !!row?.live?.headRefOid && !!request.head_sha && row.live.headRefOid !== request.head_sha;
+
+/** The search read this PR before my latest verdict on it: the request it lists is the one that verdict answered. */
+export function beforeVerdict(row: Record<string, any>, request: Record<string, any>): boolean {
+  const read = Date.parse(String(request.pr_updated_at ?? ""));
+  return [row.change_request?.submitted_at, row.approval?.approved_at].some((v) => Date.parse(String(v ?? "")) > read);
+}
 
 /** Whether a verdict of mine was written after `since`: GitHub drops my request on review, so only then is a listed request a re-request. */
 export function verdictSince(row: Record<string, any>, since: unknown): boolean {
