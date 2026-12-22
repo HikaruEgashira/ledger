@@ -41,14 +41,15 @@ It builds every proof (`lake build`, toolchain pinned by `formal/lean-toolchain`
 
 On a host, run `tests/formal-conformance.test.ts`. It compares `issueStage` with the Lean label table.
 For `issueStageOf`, it checks precedence on structured state directly. The Lean `storedView` table
-still models labels. With `CI=1` the test also compares the fixture with ledger main.
+still models labels. With `CI=1` it compares the fixture with `formal/conformance/model.json` from the
+`core-v<version>` tag corresponding to the host's `@hikae/ledger-core` dependency.
 
 ## Reading a failure
 
 - `check-core.ts` / `formal-conformance.test.ts` prints the first differing row (state, reason, labels, code vs
   Lean). Replay it against the code: if the code's answer is what was intended (commit message, tests, docs say so),
-  the promise changed — update `Stage.lean` (or `Pr.lean`), fix the proofs it breaks, regenerate `model.json`, and copy
-  it to a host's `tests/fixtures/formal/model.json`. If not, it is a bug in the code: report it, do not edit Lean.
+  the promise changed — update `Stage.lean` (or `Pr.lean`), fix the proofs it breaks, regenerate `model.json`, then
+  refresh the host fixture with `bun scripts/refresh-formal-fixture.ts` when the host adopts that core release. If not, it is a bug in the code: report it, do not edit Lean.
 - A proof error after you changed `Formal/*.lean` means the new model breaks a spec. Tell the counterexample in the
   code's words (which event from which state). Never weaken a theorem or add a hypothesis to make it pass without the
   evidence that the promise changed; never add `sorry`.
