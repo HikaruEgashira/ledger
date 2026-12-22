@@ -11,6 +11,7 @@
 - 同期の `applyLive` は、`approved`・`approval_pending_verification`・`escalation` 以外の open の行で `evaluate` をやり直し、結果に対応する status を代入します。`candidate` も対象なので、judge の前に同期されると `queued` などに進みます。judge は `relevance` のない `queued` も受け付けます。
 - `approve` と `request-changes` は status ではなく `evaluate` の結果を見ます。投稿や確認に失敗するとどの行も `error` になり、`error` は一時的な失敗のものだけが全体同期で再評価されます。
 - 判断済みの 3 つは、PR の更新、新しい CI の失敗や pending、新しい変更依頼で `queued` に戻ります。head・base の変更と draft 化は、open のすべての行を `queued` に戻します。invalidate は証跡のダイジェストを消すので、戻った行は承認し直しが要ります。
+- `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
 - `dismissed` の行は、判定より後に自分への直接依頼が来ると `candidate` に戻り、judge をやり直します。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。

@@ -152,11 +152,12 @@ export function selfApprovedHead(r: Row, selves: Set<string>): boolean {
   return last?.state === "APPROVED" && last?.commit?.oid === head;
 }
 
-/** My confirmed change request still stands on the current head: until the author pushes or re-requests, a run only reaches the same hold. */
+/** My confirmed change request still stands on the current head: until the author pushes, replies or re-requests, a run only reaches the same hold. */
 export function authorTurn(r: Row, selves: Set<string>): boolean {
   const head = r.live?.headRefOid;
   const cr = r.change_request;
   if (!head || cr?.head_sha !== head || cr?.write_outcome !== "confirmed") return false;
+  if (r.live?.authorRepliedAt && Date.parse(r.live.authorRepliedAt) > Date.parse(cr.submitted_at)) return false;
   const mine = ((r.live?.latestReviews ?? []) as Row[]).filter((v) => selves.has(String(v?.author?.login ?? "").toLowerCase()));
   return mine.length > 0 && mine.every((v) => v?.state === "CHANGES_REQUESTED");
 }

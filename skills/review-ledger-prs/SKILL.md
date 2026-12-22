@@ -122,9 +122,8 @@ When CodeRabbit is configured for the repository:
   blocker only for a confirmed material runtime, security/authorization,
   data-loss, or required-CI regression introduced by the changed head.
 - Validate functional or security impact before sending `request-changes`.
-  A confirmed same-head change request is sticky: `approve` cannot
-  supersede it while GitHub still reports `CHANGES_REQUESTED` on that head.
-  Once the author pushes a new head and fresh evidence approves it, the older-head
+  A confirmed same-head change request is superseded only by evidence reviewed
+  after it, for example once the author answered it. Once the author pushes a new head and fresh evidence approves it, the older-head
   request counts as satisfied and `approve` may proceed. Do not create that state for CodeRabbit-owned feedback,
   and never bypass it with an unguarded dismissal or raw review write.
 - A failed or pending CI check blocks approval but is not by itself a change
@@ -140,7 +139,16 @@ or security findings, or any other approval gate in the policy.
 The queue prompt says which one applies; the ledger's `review_request.active` is the source.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and leave the row as it is.
-- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on CodeRabbit threads the author declined (ask to fix or resolve them with the reason). A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
+- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on a thread that "Unresolved threads" leaves blocking. A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
+
+## Unresolved threads
+
+An open thread is a question to judge, and its open state alone is never a finding. For each one, read the thread, the PR description and, when the ledger row has `ask`, the conversation behind it (`bun app/src/tasks.ts show <ask.task>`, then the live thread through its connector). An agreement I gave there binds this review.
+
+- Settled: the code or the author's explanation answers it, it concerns another PR, or the evidence it asks for can exist only after this PR merges and the author stated the condition that keeps the interim safe. When a bot opened the thread, reply on it with the reason in one or two sentences and resolve it (`gh api graphql`, `addPullRequestReviewThreadReply` then `resolveReviewThread`, with `GHTKN_APP=<write_app>`), re-read `updatedAt` and the threads, and record the new count.
+- Blocking: merging this PR causes a concrete harm that the author can remove before the merge. Record it as a finding that names the harm, and request that change. A thread a person opened stays theirs to resolve.
+
+Before a second change request, check that the author can satisfy it now and that their latest reply does not already answer it. `request-changes` hands a second one to the escalate runner unless CI failed.
 
 ## Dependency bot PRs
 
@@ -306,7 +314,8 @@ points per hour) with every other session on the same token. Spend it once:
     <PR_URL> review-artifacts/<owner>--<repo>--<number>-changes.md --execute
   ```
 
-  Keep ownership with the agent, monitor for a new head, and re-review.
+  Keep ownership with the agent, monitor for a new head or a reply from the
+  author, and re-review.
   A confirmed change request remains current while its base and head remain
   unchanged; do not refresh or resend it merely because its evidence aged.
 
