@@ -211,6 +211,77 @@ exit 1
     expect(run("due")).toBe(0);
   });
 
+  describe("direct observation", () => {
+    let merge: string;
+    const check = { name: "export", method: "http-get", target: "https://app.example.com/export", expected: "200 with tax", actual: "200 with tax", healthy: true };
+    const direct = (over: object = {}) => ({
+      type: "observation", merge_sha: merge, observed_at: ago(97), phase: "post_release", status: "healthy",
+      started_at: ago(99), ended_at: ago(98), log_source: "direct", issues: [], checks: [check], ...over,
+    });
+    beforeEach(() => {
+      merge = git("rev-parse", "HEAD~1");
+      const release = git("rev-parse", "HEAD");
+      seed("github-actions", merge);
+      const url = "https://github.com/example-org/x/actions/runs/7";
+      const rel = { type: "release", merge_sha: merge, release_id: "7", release_attempt: 1, release_identifier: "deploy", environment: "production", commit_sha: release, release_url: url, evidence: ["run"] };
+      writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, conclusion: "success", databaseId: 7, headSha: release, status: "completed", url, workflowName: "deploy" }));
+      expect(run("record", URL, receipt("s.json", { ...rel, observed_at: ago(120), status: "started" }))).toBe(0);
+      expect(run("record", URL, receipt("ok.json", { ...rel, observed_at: ago(100), status: "succeeded" }))).toBe(0);
+    });
+
+    it("completes from a read-only check without a 30-minute window or SIEM signals", () => {
+      expect(run("record", URL, receipt("d.json", direct()))).toBe(0);
+      expect(run("complete", URL)).toBe(0);
+      expect(readLedger(ledger)[0].status).toBe("completed");
+    });
+
+    it("keeps the window for SIEM monitoring", () => {
+      const signals = [{ name: "errors", source: "siem", healthy: true, evidence: "flat" }];
+      expect(run("record", URL, receipt("d.json", direct({ log_source: "siem", checks: undefined, signals })))).toBe(1);
+      expect(out.at(-1)).toBe("error: healthy observation window is too short");
+    });
+
+    it("does not complete from a check made before the release succeeded", () => {
+      expect(run("record", URL, receipt("d.json", direct({ started_at: ago(110) })))).toBe(0);
+      expect(run("complete", URL)).toBe(2);
+      expect(lastJson().missing).toEqual(["post-release observation started before release success"]);
+    });
+
+    it("refuses missing, writing, loading, or unhealthy checks", () => {
+      for (const [over, message] of [
+        [{ checks: [] }, "direct observation requires at least one check"],
+        [{ checks: [{ ...check, method: "http-post" }] }, "direct check method must be http-get, http-head, screen, read-command"],
+        [{ checks: [{ ...check, actual: "" }] }, "check actual must be a non-empty string"],
+        [{ checks: [{ ...check, healthy: false }] }, "healthy observation contains an unhealthy check"],
+        [{ log_source: "datadog" }, "observation log_source must be siem or direct"],
+      ] as const) {
+        expect(run("record", URL, receipt("d.json", direct(over)))).toBe(1);
+        expect(out.at(-1)).toBe(`error: ${message}`);
+      }
+    });
+
+    it("moves to recovery when a direct check fails", () => {
+      const checks = [{ ...check, actual: "500", healthy: false }];
+      expect(run("record", URL, receipt("d.json", direct({ status: "degraded", issues: ["export returns 500"], checks })))).toBe(0);
+      expect(readLedger(ledger)[0].status).toBe("recovering");
+    });
+  });
+
+  it("requires the checks a plan names as direct", () => {
+    seed("github-actions", A);
+    const [row] = readLedger(ledger);
+    row.approval.delivery_plan.monitoring.signals[0].source = "direct";
+    row.approval.delivery_plan_sha256 = deliveryPlanDigest(row.approval.delivery_plan);
+    writeLedger(ledger, [row]);
+    const observation = (name: string) => receipt("d.json", {
+      type: "observation", merge_sha: A, observed_at: ago(97), phase: "post_release", status: "healthy", started_at: ago(99), ended_at: ago(98),
+      log_source: "direct", issues: [], checks: [{ name, method: "screen", target: "t", expected: "e", actual: "a", healthy: true }],
+    });
+    expect(run("record", URL, observation("other"))).toBe(1);
+    expect(out.at(-1)).toBe("error: direct checks do not cover the frozen plan (missing: errors)");
+    expect(run("record", URL, observation("errors"))).toBe(0);
+  });
+
   it("rejects a release whose commit does not contain the merge", () => {
     const merge = git("rev-parse", "HEAD");
     const older = git("rev-parse", "HEAD~1");

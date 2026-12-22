@@ -289,20 +289,30 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
   if (!offline && status === "succeeded") verifyReleaseAncestry(row, mergeSha, r.commit_sha);
 }
 
-function validateObservation(r: Obj, p: Obj, observed: Micros, mergedAt: Micros): void {
-  if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have observation receipts");
-  if (!["post_release", "post_recovery"].includes(r.phase)) fail("observation phase must be post_release or post_recovery");
-  if (!["healthy", "degraded"].includes(r.status)) fail("observation status must be healthy or degraded");
-  const started = time(r.started_at);
-  const ended = time(r.ended_at);
-  if (started < mergedAt) fail("observation started before the merge");
-  if (ended < started) fail("observation ended_at precedes started_at");
-  if (future(ended)) fail("observation ended_at is in the future");
-  if (observed < ended) fail("observation observed_at precedes ended_at");
-  if (r.log_source !== "siem") fail("observation log_source must be siem");
-  const issues = r.issues;
-  if (!Array.isArray(issues) || issues.some((i) => typeof i !== "string" || !i.trim()))
-    fail("observation issues must be a list of non-empty strings");
+/** Read-only ways to look at the released change; load and data changes have no method here. */
+const DIRECT_METHODS = new Set(["http-get", "http-head", "screen", "read-command"]);
+
+/** Direct evidence: the changed function itself was exercised read-only on the deployed target. Returns each check's health. */
+function validateDirectChecks(r: Obj, p: Obj): boolean[] {
+  if (r.signals !== undefined) fail("direct observation records checks, not signals");
+  const checks = r.checks;
+  if (!Array.isArray(checks) || !checks.length) fail("direct observation requires at least one check");
+  const seen = new Set<string>();
+  for (const c of checks) {
+    if (!isObj(c)) fail("each direct check must be an object");
+    const name = nonempty(c.name, "check name");
+    if (seen.has(name)) fail("direct check names must be unique");
+    seen.add(name);
+    if (!DIRECT_METHODS.has(c.method)) fail("direct check method must be " + [...DIRECT_METHODS].join(", "));
+    for (const field of ["target", "expected", "actual"]) nonempty(c[field], `check ${field}`);
+    if (typeof c.healthy !== "boolean") fail("check healthy must be boolean");
+  }
+  const missing = p.monitoring.signals.filter((s: Obj) => s.source === "direct" && !seen.has(s.name)).map((s: Obj) => s.name);
+  if (missing.length) fail("direct checks do not cover the frozen plan (missing: " + missing.join(", ") + ")");
+  return checks.map((c: Obj) => c.healthy);
+}
+
+function validateSiemSignals(r: Obj, p: Obj): boolean[] {
   const signals = r.signals;
   if (!Array.isArray(signals)) fail("observation signals must be a list");
   const planned = new Set<string>(p.monitoring.signals.map((s: Obj) => s.name));
@@ -324,14 +334,35 @@ function validateObservation(r: Obj, p: Obj, observed: Micros, mergedAt: Micros)
     if (unexpected.length) details.push("unexpected: " + unexpected.join(", "));
     fail("observation signals do not match the frozen plan (" + details.join("; ") + ")");
   }
+  return signals.map((s: Obj) => s.healthy);
+}
+
+function validateObservation(r: Obj, p: Obj, observed: Micros, mergedAt: Micros): void {
+  if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have observation receipts");
+  if (!["post_release", "post_recovery"].includes(r.phase)) fail("observation phase must be post_release or post_recovery");
+  if (!["healthy", "degraded"].includes(r.status)) fail("observation status must be healthy or degraded");
+  const started = time(r.started_at);
+  const ended = time(r.ended_at);
+  if (started < mergedAt) fail("observation started before the merge");
+  if (ended < started) fail("observation ended_at precedes started_at");
+  if (future(ended)) fail("observation ended_at is in the future");
+  if (observed < ended) fail("observation observed_at precedes ended_at");
+  if (r.log_source !== "siem" && r.log_source !== "direct") fail("observation log_source must be siem or direct");
+  const direct = r.log_source === "direct";
+  const issues = r.issues;
+  if (!Array.isArray(issues) || issues.some((i) => typeof i !== "string" || !i.trim()))
+    fail("observation issues must be a list of non-empty strings");
+  const healthy = direct ? validateDirectChecks(r, p) : validateSiemSignals(r, p);
+  const kind = direct ? "check" : "signal";
   if (r.status === "healthy") {
     if (issues.length) fail("healthy observation must not contain issues");
-    if (signals.some((s: Obj) => !s.healthy)) fail("healthy observation contains an unhealthy signal");
-    if (ended - started < Math.max(30, p.monitoring.window_minutes) * MINUTE)
+    if (healthy.some((h) => !h)) fail(`healthy observation contains an unhealthy ${kind}`);
+    // Log analysis needs an interval to say anything; a direct check of the changed function is complete once it ran.
+    if (!direct && ended - started < Math.max(30, p.monitoring.window_minutes) * MINUTE)
       fail("healthy observation window is too short");
   } else {
     if (!issues.length) fail("degraded observation must contain at least one issue");
-    if (!signals.some((s: Obj) => !s.healthy)) fail("degraded observation must contain an unhealthy signal");
+    if (healthy.every((h) => h)) fail(`degraded observation must contain an unhealthy ${kind}`);
   }
 }
 

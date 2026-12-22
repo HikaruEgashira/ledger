@@ -81,17 +81,21 @@ A refusal for age means: re-read threads and `updatedAt`, rewrite the evidence,
 Approval and merge are intermediate states. Completion requires:
 
 - verified release of the reviewed merge SHA to the intended environment;
-- a continuous SIEM-log analysis interval of at least 30 minutes and at least
-  the frozen plan's monitoring window, whichever is longer;
-- every planned signal supported by SIEM evidence, with no relevant problem in
-  that interval;
-- if an incident occurred, successful reversible recovery, a complete
-  SIEM-only post-recovery monitoring window, and a postmortem;
+- a healthy observation of the release, from either:
+  - a direct read-only check of the changed function on the released target,
+    with no waiting time; or
+  - a continuous SIEM-log analysis interval of at least 30 minutes and at least
+    the frozen plan's monitoring window, whichever is longer, with every planned
+    signal supported by SIEM evidence and no relevant problem in it;
+- if an incident occurred, successful reversible recovery, a healthy
+  post-recovery observation from either source, and a postmortem;
 - tamper-evident receipts recorded in the ledger.
 
-SIEM is the only release-monitoring log source. Direct production endpoint/UI
-access, Datadog queries, and production infrastructure inspection are not
-monitoring evidence and must not be used to declare the phase healthy.
+A direct check exercises what the PR changed, through the production URL, the
+screen, or a read command. A green deploy job, a generic health endpoint, or
+infrastructure state says nothing about the change and is not one. Direct checks
+only read: never generate load or change data. For monitoring by logs, SIEM is
+the source.
 
 The agent owns release observation, routine rollback/redeploy, feature-flag
 containment, hotfix delivery, and recovery verification. Human dispatch during
@@ -105,10 +109,9 @@ confirmation. Never push to, amend, or force-push the reviewed PR's head
 branch. Use a new branch and separate PR from a normal implementation checkout
 outside this agent's checkout, with a signed commit and the repository's normal
 authenticated non-force push path. Stop on signing or authentication failure;
-do not bypass either requirement. Request review from the live author of the
-original ledger PR. Track it as an authored PR; never add it to the review
-ledger manually. Do not mark recovery successful until
-that PR's fix is merged, released, and verified.
+do not bypass either requirement. Do not request a review from anyone. Track it
+as an authored PR; never add it to the review ledger manually. Do not mark
+recovery successful until that PR's fix is merged, released, and verified.
 
 The corresponding post-merge reason codes are exactly:
 

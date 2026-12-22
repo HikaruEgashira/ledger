@@ -389,19 +389,25 @@ For every `merged_waiting_release` row:
    receipts with the real release identity, deployed revision, and environment.
    For GitHub Actions, the recorder reads the actual workflow run. On success,
    it also proves locally that the deployed commit contains the merge SHA.
-4. On success, enter the release-monitoring phase. Use SIEM logs as the only
-   monitoring evidence source: do not probe production endpoints, open the
-   production UI, query SIEM directly, or use production infrastructure
-   state as monitoring evidence. Analyze one continuous interval of at least
-   30 minutes and at least the frozen plan's `window_minutes`, whichever is
-   longer. Record `healthy` only when every planned signal has SIEM evidence
-   and the analyzed interval contains no relevant problem; otherwise record
+4. On success, enter the release-monitoring phase and record one observation
+   from either evidence source:
+   - Direct: exercise the changed function itself on the released target,
+     read-only (request the production URL, open the screen, run a read
+     command), and record what you expected and saw. Complete as soon as it
+     passes; there is no 30-minute wait. Never generate load or change data.
+   - SIEM: analyze one continuous interval of at least 30 minutes and at least
+     the frozen plan's `window_minutes`, whichever is longer, with evidence for
+     every planned signal.
+
+   A target without SIEM is verified directly, never left to be abandoned.
+   Record `healthy` only when no relevant problem was found; otherwise record
    `degraded` with the detected issues.
 5. On degradation, apply `incident-handling`: establish impact/severity from
-   SIEM evidence,
+   the observed evidence,
    contain, choose the pre-reviewed reversible recovery, execute it, and record
-   incident and recovery receipts. After recovery, monitor the full
-   post-recovery window using SIEM only and record a postmortem.
+   incident and recovery receipts. After recovery, verify the
+   recovered function directly or monitor the full post-recovery SIEM window,
+   and record a postmortem.
    When a forward fix is safer than a revert, follow the forward-fix PR flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md). Keep
    the original delivery row in `recovering` until the fix is merged, released,
