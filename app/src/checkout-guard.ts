@@ -27,10 +27,11 @@ export function checkoutOf(dir: string): { top: string; main: boolean } | null {
   }
 }
 
-/** Whether `dir` lies in a main checkout under the shared root (~/ghq by default). */
+/** Whether `dir` lies in a main checkout under the shared root (~/ghq by default). A clone under
+ * `respond-workspaces/` belongs to one worker (skills/respond-authored-prs), so it is not shared. */
 export const sharedCheckout = (dir: string, root = join(homedir(), "ghq")): string | null => {
   const c = checkoutOf(dir);
-  return c && c.main && (c.top + "/").startsWith(resolve(root) + "/") ? c.top : null;
+  return c && c.main && (c.top + "/").startsWith(resolve(root) + "/") && !c.top.includes("/respond-workspaces/") ? c.top : null;
 };
 
 const words = (s: string): string[] => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
