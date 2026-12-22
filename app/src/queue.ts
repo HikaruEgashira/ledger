@@ -1,5 +1,6 @@
 // node:child_process: Bun.spawn cannot detach workers into their own process group.
 import * as store from "./lib/store.ts";
+import { JUDGE_SKILL } from "./judge-context.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
@@ -270,10 +271,24 @@ function writeQueue(root: string, q: Queue) {
   store.setMap(queuePath(root), q);
 }
 
+/** Retries a write another process's lock refused; a started worker must not be lost to it. */
+export function persist(write: () => void, tries = 4): void {
+  for (let i = 1; ; i++) {
+    try {
+      return write();
+    } catch (e) {
+      if (i >= tries || !/database is locked|SQLITE_BUSY/.test((e as Error).message)) throw e;
+    }
+  }
+}
+
+let onJudged: () => void = () => {};
+/** Called when a judge run ends, so its review starts without waiting out the tick interval. */
+export const whenJudged = (f: () => void) => { onJudged = f; };
+
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
-const JUDGE_SKILL = "skills/review-ledger-prs/references/judge.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt. */
@@ -284,7 +299,7 @@ export function argv(root: string, job: Job): string[] {
   const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
   const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
-  if (job.kind === "judge") return oneShot(command, `Read ${skillRef(JUDGE_SKILL)} and follow it for exactly this pull request: ${job.url}`, tierFor("judge"));
+  if (job.kind === "judge") return oneShot(command, `Read ${skillRef(JUDGE_SKILL)} and follow it for exactly this pull request: ${job.url} . Its text and the evidence follow when they could be collected; then go straight to the judgment.`, tierFor("judge"));
   if (job.kind === "security") {
     const a = securityArgs(oneShot(command, securityPrompt(job.url, job.head)));
     if (!a) throw new Error("runner cannot enforce the security deny list");
@@ -501,6 +516,8 @@ export const runLogPath = (root: string, id: string) => join(root, "logs/review-
 const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // A live pre-check skips the agent when the ball already left the author since the ledger was synced.
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+/** Appends the collected evidence to the prompt (the last argument), so a judge run needs one command: the verdict. */
+export const JUDGE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_JUDGE" "$QUEUE_URL"); n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
 const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // An escalation is done only when its current cycle carries an investigation record.
 const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
@@ -565,6 +582,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const log = openSync(logPath, "a");
   let failure: Error | null = null;
   try {
+    // Claim the jobs before any worker exists: a locked database then starts nothing instead of starting it twice.
+    writeQueue(root, queue);
     for (const job of start) {
       try {
         const exit = exitPath(root, job.url);
@@ -586,13 +605,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
           QUEUE_TASKS: join(root, "app/src/tasks.ts"),
+          QUEUE_JUDGE: join(root, "app/src/judge-context.ts"),
           QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
           QUEUE_AWS_PROFILES: join(root, "app/src/aws-profiles.ts"),
         };
         const runner = runnerFor(args);
         // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
         if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
-        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : SCRIPT), "sh", ...args], {
+        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "judge" ? JUDGE_SCRIPT : SCRIPT), "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,
@@ -600,7 +620,13 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         });
         child.on("error", (e) => console.error(`error: queue spawn ${job.url}: ${e.message}`));
         child.on("exit", (code) => {
-          recordExit(root, job.url, child.pid, code);
+          try {
+            persist(() => recordExit(root, job.url, child.pid, code));
+          } finally {
+            if (job.kind === "judge") onJudged();
+          }
+          // The verdict's reason is on the row already; a summary would only add load.
+          if (job.kind === "judge") return;
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
           const sid = readQueue(root)[job.url]?.session_id;
           if (localConfig(join(root, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env);
@@ -612,11 +638,17 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         if (!resume) {
           const target: Target | undefined = wanted.find((item) => item.url === job.url && item.kind === job.kind && item.head === job.head && item.updated === job.updated);
           const security = job.kind === "security";
-          appendRun(root, { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: job.session_id, model: job.model, ...(job.provider ? { provider: job.provider } : {}),
+          const run: Parameters<typeof appendRun>[1] = { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: job.session_id, model: job.model, ...(job.provider ? { provider: job.provider } : {}),
             decision: target?.decision, origin: target?.origin,
             launch: { runner_configured: !!args[0], profile_selected: security ? !!env.AWS_PROFILE : null,
               deny_list_present: security ? args.includes("--disallowedTools") && DENIED_TOOLS.every((tool) => args.includes(tool)) : null },
-          });
+          };
+          // The worker is already running: a lost record is logged, never a reason to start it again.
+          try {
+            persist(() => appendRun(root, run));
+          } catch (e) {
+            console.error(`error: run record ${job.url}: ${(e as Error).message}`);
+          }
         }
         console.log(JSON.stringify({ event: "QUEUE_STARTED", url: job.url, attempt: job.attempts, at: new Date(now).toISOString() }));
       } catch (e) {
@@ -628,7 +660,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   } finally {
     closeSync(log);
   }
-  writeQueue(root, queue);
+  persist(() => writeQueue(root, queue));
   if (failure) throw failure;
   return start;
 }

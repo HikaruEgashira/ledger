@@ -16,7 +16,7 @@ import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
-import { CONCURRENCY, pausedUntil, readQueue, tick } from "./queue.ts";
+import { CONCURRENCY, pausedUntil, readQueue, tick, whenJudged } from "./queue.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { runnerFor } from "./lib/runner.ts";
 import { allCommands } from "./lib/worker.ts";
@@ -201,7 +201,10 @@ async function queueLoop() {
         process.exit(1);
       }
     }
-    await Bun.sleep(15_000);
+    await new Promise<void>((done) => {
+      const t = setTimeout(done, 15_000);
+      whenJudged(() => (clearTimeout(t), done()));
+    });
   }
 }
 // Worker health: a failure streak of the agent runner shows a dashboard banner; credentials are the runner's concern.
