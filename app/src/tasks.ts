@@ -92,6 +92,8 @@ export interface TaskRow {
   recorded_at?: string;
   /** The worker could not reach this source's MCP connector; the task waits until a sync proves it reachable again. */
   blocked_on?: { source: Source; since: string };
+  /** Last resend after a block, and the source activity it was sent with. */
+  released?: { at: string; activity: string };
 }
 
 /** A worker note saying a connector was unreachable (expired auth, server still starting), not a judgement about the task. */
@@ -104,12 +106,15 @@ export function blockedSource(text: string | undefined, own: Source, sources: st
   return sources.find((s) => near.includes(s.toLowerCase())) ?? own;
 }
 /** Tasks blocked on `source` (recorded, or legacy notes that say so) go back to the worker once that source answered a sync. */
-export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[]): string[] {
+/** A task blocked again on the same activity may lack a tool no sync can prove (a linked document's connector): one resend per day. */
+export const RESEND_MS = 86_400_000;
+export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[], now = Date.now()): string[] {
   const out: string[] = [];
   for (const r of rows) {
     if (r.ball === "done") continue;
     if ((r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources)) !== source) continue;
-    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: `${source} の接続復旧で再送` });
+    if (r.released && r.released.activity === r.activity && now - Date.parse(r.released.at) < RESEND_MS) continue;
+    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity } });
     out.push(r.id);
   }
   return out;
