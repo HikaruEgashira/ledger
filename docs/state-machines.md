@@ -30,7 +30,7 @@
   - `theirs`: `follow_up_at` まで相手を待つ
   - `human`: 人の判断待ち
   - `done`: 完了
-- **park**: 自分が作者の PR を、人に聞かずに自分の番から外す操作です。GitHub 上は作者の番に見えるが、次の一手が承認・base の修正・別 PR の apply など他にあるときに使います。`park <URL> --note "<何を待つか>"` がその時点の head と activityKey を記録し、どちらかが変わると外れて job に戻ります。agent 自身のコメントでは外れません。実装は `app/src/authored-prs.ts` の `park` と `isParked` です。
+- **park**: 自分が作者の PR を、人に聞かずに自分の番から外す操作です。GitHub 上は作者の番に見えるが、次の一手が承認・base の修正・別 PR の apply など他にあるときに使います。`park <URL> --note "<何を待つか>"` がその時点の head と activityKey を記録し、どちらかが変わるか、人がコメントするか、再確認の期限（2 日。変化が無いまま park し直すたびに倍、最大 16 倍）が来ると外れて job に戻ります。人が選んだ HOLD には期限がありません。agent 自身のコメントでは外れません。実装は `app/src/authored-prs.ts` の `park` と `isParked` です。
 - **人の判断待ち**: agent が決められない問いを人に出した状態です。自分が作者の PR では `dispatch`、タスクでは ball が `human` です。回答は画面か GitHub の通知 Issue で受け、HOLD 以外の回答で job に戻り、HOLD は park になります。PR では push すると外れます。conflict の PR は人の判断待ちにしません。
 - **escalateStuck**: 自分が作者の PR の job が同じ head で試行を使い切ったとき、人の判断待ちにする処理です。
 - **escalate runner**: config `worker_commands.escalate` に置く強いモデルの runner です。job の最後の試行と、worker が引き継いだ問いを受けます。レビューの `escalation` はここで approve か request-changes に決着させます。
