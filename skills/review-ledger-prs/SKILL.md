@@ -342,9 +342,9 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
     --message "<concise correction>" --execute
   ```
 
-- `review` or `wait_ci`: continue investigation or monitoring. These
-  are not human-dispatch reasons. On a requested PR, `review`/`wait_ci` is not an
-  end state: send `request-changes` per "Requested vs unrequested".
+- `review`: continue investigating. On a requested PR, decide per "Requested vs unrequested".
+- `wait_ci`: leave the row at `wait_ci` for re-evaluation when CI settles. Pending CI
+  alone does not justify a change request. Neither state calls for human dispatch.
 
 - If a guarded review write has an unknown outcome, verify externally that no
   matching review was created, then reconcile the exact current-ref attempt
