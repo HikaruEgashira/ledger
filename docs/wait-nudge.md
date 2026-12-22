@@ -20,7 +20,7 @@ Stop hook は git の work tree の中で動くセッションを対象とする
 
 Claude Code は、Stop hook が終了を止めるたびに `stop hook problem · ctrl+o to see` (notification key `stop-hook-error`) を表示する。`decision: block`、exit 2、`suppressOutput` のどれでも同じ表示になる。差し戻しが働いた印として読む。
 
-再開の指示は、前面の Bash で `/bin/sleep` を挟んで状態を確かめ、DoD まで続け、PR の URL と CI の状態を書くことである。
+再開の指示は、sleep を使わず `gh run watch` か Monitor で結果を受け、DoD まで続け、PR の URL と CI の状態を書くことである。
 
 ## 指標
 

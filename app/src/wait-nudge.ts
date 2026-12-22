@@ -4,9 +4,9 @@ import { events } from "./lib/runner.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-/** The prompt of the one resume: wait in the foreground, then check, then carry the work to its DoD. */
+/** The prompt of the one resume. It never tells the worker to sleep: the user forbade it (2026-11-29, 12-02, 12-07). */
 export const NUDGE =
-  "前のターンは「待つ」と書いて終わったが、通知であなたが起こされることは無い。ターンを終えずに、前面の Bash で `/bin/sleep 60` などを挟んで CI・merge・deploy の状態を自分で確かめ、作業を DoD (merge、deploy、本番での確認) まで続けよ。最後に PR の URL と CI の状態を書け。";
+  "前のターンは「待つ」と書いて終わった。監視 (watch_pull_request、Monitor、run_in_background) を登録済みなら、そのまま終えてよい。登録していなければ通知は届かない。sleep は使わず、`gh run watch <run-id> --exit-status` か Monitor で CI・merge・deploy の結果を受け、作業を DoD (merge、deploy、本番での確認) まで続けよ。最後に PR の URL と CI の状態を書け。";
 
 // A wait stated as the plan for after this turn: Japanese and English forms seen in delegate endings.
 const WAIT = new RegExp(

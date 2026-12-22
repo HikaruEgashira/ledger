@@ -30,6 +30,13 @@ describe("sharedCheckout", () => {
   test("main checkout under root", () => expect(sharedCheckout(join(main, "src"), root)).toBe(main));
   test("linked worktree is not shared", () => expect(sharedCheckout(wt, root)).toBeNull());
   test("outside root is not shared", () => expect(sharedCheckout(main, join(root, "other"))).toBeNull());
+  test("a worker's own clone under respond-workspaces is not shared", () => {
+    const own = join(main, "respond-workspaces/o/r-1");
+    mkdirSync(join(own, ".git"), { recursive: true });
+    expect(sharedCheckout(own, root)).toBeNull();
+    expect(preToolUse(bash("git merge origin/main", own), env, root)).toBeNull();
+    expect(preToolUse(bash("git merge origin/main"), env, root)?.sub).toBe("merge");
+  });
 });
 
 describe("preToolUse", () => {
