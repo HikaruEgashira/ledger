@@ -10,7 +10,7 @@ the scope are in `docs/formal-verification.md`. Read that table before you judge
 
 ## Does my change touch verified code?
 
-Covered code (host paths refer to `HikaruEgashira/hikaevi-personal`):
+The host paths below match the TypeScript implementation checked by `tests/formal-conformance.test.ts`.
 
 | Code | Lean |
 |---|---|
