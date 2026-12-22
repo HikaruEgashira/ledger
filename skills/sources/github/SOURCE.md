@@ -22,4 +22,4 @@ One task per PR: `axis: "review"`, `url` = PR URL, `activity` = `updatedAt`, `co
 
 ## Act
 
-Never review, comment or approve as the watched person. Dispatch for the human to relay.
+Never review, comment or approve as the watched person. Follow the `for` handling in [respond-tasks](../../respond-tasks/SKILL.md). Do not relay the request.

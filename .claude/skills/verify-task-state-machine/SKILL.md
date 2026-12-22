@@ -1,6 +1,6 @@
 ---
 name: verify-task-state-machine
-description: "Check a change against the Lean 4 proofs of the ledger/host task state machine (Issue stage, holds, retries, dispatch, verification, PR statuses). Use when a change touches packages/core/src/stage.ts, pr.ts, holds.ts, or a host's src/ledger.mjs issueStage/withStoredLabels, src/invoke.mjs AGENT_KINDS/providerHold, src/reconcile.mjs refusal or triage holds, scripts/heal.py retry constants, scripts/intake.py retirement/backlog logic, scripts/review_worker.py DECISIONS/release_action."
+description: "Check a change against the Lean 4 proofs of the ledger/host task state machine (Issue stage, holds, retries, dispatch, verification, PR statuses). Use when a change touches packages/core/src/stage.ts, pr.ts, holds.ts, or the host's stage, admission, intake, dispatch, reconciliation or review code listed below."
 ---
 
 # Verify the task state machine
@@ -10,20 +10,20 @@ the scope are in `docs/formal-verification.md`. Read that table before you judge
 
 ## Does my change touch verified code?
 
-Covered code (sync commit below):
+Covered code (host paths refer to `HikaruEgashira/hikaevi-personal`):
 
 | Code | Lean |
 |---|---|
 | ledger `packages/core/src/stage.ts` `issueStage`, `ISSUE_STAGES` | `formal/Formal/Stage.lean` `issueStage` |
 | ledger `packages/core/src/pr.ts` `ACTIVE_STATUSES`, `ALL_STATUSES`, `PRE_MERGE`, `invalidate` | `formal/Formal/Pr.lean` |
 | ledger `packages/core/src/holds.ts` `HUMAN_HOLD_LABEL`, `BOT_HOLD_LABEL` | `model.json` `hold_labels` |
-| a host's `src/ledger.mjs` `issueStage`, `withStoredLabels`, status sets | `Stage.lean` `issueStage`, `storedView`; `Pr.lean` |
-| a host's `scripts/heal.py` `REPAIR_ATTEMPTS`, `MAX_RETIREMENTS`, `MAX_PROGRESS_RETIREMENTS`, `MANUAL_RETRY_LIMIT`, `retire_terminal_issue` | `formal/Formal/Issue.lean` constants, `fail` |
-| a host's `scripts/intake.py` `charged`, backlog after `MAX_RETIREMENTS`, request-info | `Issue.lean` `fail`, `triageAsk`, `ownerInfo` |
-| a host's `src/invoke.mjs` `AGENT_KINDS`, `providerHold`, `repositoryHolds` | `Issue.lean` `dispatch` guard (S2) |
-| a host's `src/reconcile.mjs` `REFUSAL_PROBE_MS`, `refusalState`, `markRefusal`, `triageHold` | `Issue.lean` `refuse`, `holdExpire`; fairness F1 |
-| a host model routing recurrence ladder (`RECURRENCE_LADDER`, in progress) | `formal/Formal/Ladder.lean` |
-| a host's `scripts/review_worker.py` `DECISIONS`, `RELEASE_WAITING`, `RELEASE_TIMEOUT`, `release_action` | `Pr.lean` |
+| a host's `src/ledger.ts` `issueStage`, `issueStageOf`, status sets | `Stage.lean` `issueStage`, `storedView`; `Pr.lean` |
+| a host's `src/admission.ts` `REPAIR_ATTEMPTS`, `MAX_RETIREMENTS`, `MAX_PROGRESS_RETIREMENTS` and `src/reconcile.ts` `MANUAL_RETRY_LIMIT` | `formal/Formal/Issue.lean` constants, `fail` |
+| a host's `scripts/intake-apply-plan.ts` `charged`, backlog after `MAX_RETIREMENTS`, request-info | `Issue.lean` `fail`, `triageAsk`, `ownerInfo` |
+| a host's `src/invoke.ts` `AGENT_KINDS`, `providerHold`, `repositoryHolds` | `Issue.lean` `dispatch` guard (S2) |
+| a host's `src/reconcile.ts` `REFUSAL_PROBE_MS`, `refusalState`, `markRefusal`, `triageHold` | `Issue.lean` `refuse`, `holdExpire`; fairness F1 |
+| a host `src/modelTiers.ts` `RECURRENCE_LADDER` | `formal/Formal/Ladder.lean` |
+| a host's `scripts/review-decision.ts` `DECISIONS`, `src/ledger.ts` `RELEASE_WAITING`, `scripts/review-sweep.ts` `RELEASE_TIMEOUT_HOURS` | `Pr.lean` |
 | ledger `packages/core/src/review-request.ts` `reviewRequests`, `isRequested`, `scopeOf`, `peers`, `takenByOther`, `admitted`, `holdSettles`; `app/src/queue.ts` `targets`, `plan` silent hold | `formal/Formal/Review.lean`; `model.json` `review_table`, `taken_table`, `row_table`, `peers_table`, `hold_table` |
 
 A change also counts when it adds a new path that writes these labels or fields (a new event), even in another file.
@@ -39,7 +39,7 @@ It builds every proof (`lake build`, toolchain pinned by `formal/lean-toolchain`
 `Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then runs
 `conformance/check-core.ts` with bun against `packages/core/src`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
 
-On a host: run its `tests/formal-conformance.test.mjs`
+On a host: run its `tests/formal-conformance.test.ts`
 (with `CI=1` it also compares the fixture with ledger main).
 
 ## Reading a failure
