@@ -1,6 +1,7 @@
 // node:child_process: Bun.spawn cannot detach workers into their own process group.
 import * as store from "./lib/store.ts";
 import { JUDGE_SKILL } from "./judge-context.ts";
+import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
@@ -288,7 +289,6 @@ export const whenJudged = (f: () => void) => { onJudged = f; };
 
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
-const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt. */
@@ -320,7 +320,7 @@ export function argv(root: string, job: Job): string[] {
   const last = esc ? " You are the escalation runner: settle every escalation reason yourself and end with approve or request-changes." : "";
   return [
     ...command.slice(0, -1),
-    reviewPrompt(command.at(-1)!) + mode + edit + last + " Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + mode + edit + last + " The skill, the ledger row, the live PR, its open threads and the diff follow when they could be collected. Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 
@@ -516,8 +516,8 @@ export const runLogPath = (root: string, id: string) => join(root, "logs/review-
 const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // A live pre-check skips the agent when the ball already left the author since the ledger was synced.
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
-/** Appends the collected evidence to the prompt (the last argument), so a judge run needs one command: the verdict. */
-export const JUDGE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_JUDGE" "$QUEUE_URL"); n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
+/** Appends the collected evidence to the prompt (the last argument), so a judge needs one command (the verdict) and a review starts at the diff. */
+export const EVIDENCE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_EVIDENCE" "$QUEUE_URL"); n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
 const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // An escalation is done only when its current cycle carries an investigation record.
 const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
@@ -605,14 +605,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
           QUEUE_TASKS: join(root, "app/src/tasks.ts"),
-          QUEUE_JUDGE: join(root, "app/src/judge-context.ts"),
+          QUEUE_EVIDENCE: join(root, job.kind === "judge" ? "app/src/judge-context.ts" : "app/src/review-context.ts"),
           QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
           QUEUE_AWS_PROFILES: join(root, "app/src/aws-profiles.ts"),
         };
         const runner = runnerFor(args);
         // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
         if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
-        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "judge" ? JUDGE_SCRIPT : SCRIPT), "sh", ...args], {
+        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...args], {
           cwd: root,
           stdio: ["ignore", log, log],
           detached: true,

@@ -14,6 +14,7 @@ import {
   isBlank,
 } from "./lib/util.ts";
 import {
+  ACTIVE_STATUSES,
   applyLive,
   DEFAULT_LEDGER,
   ghView,
@@ -21,6 +22,7 @@ import {
   newRow,
   prefetchSync,
   readLedger,
+  syncRows,
   writeLedger,
 } from "./reviewctl/core.ts";
 import { rejudge } from "@hikae/ledger-core";
@@ -355,8 +357,18 @@ function syncDirectRequests(
   const dismissedUrls = dismissed.map((r) => r.url as string).filter((u) => !currentByUrl.has(u));
   const existing = withLedgerLock(
     DEFAULT_LEDGER,
-    () => new Set(readLedger(DEFAULT_LEDGER).map((r) => r.url)),
+    () => new Map(readLedger(DEFAULT_LEDGER).map((r) => [r.url as string, r])),
   );
+  // The search already saw the push: refresh these rows now, else the queue reviews the old head and then the new one again.
+  const refreshed = new Map<string, Obj>();
+  for (const [url, request] of currentByUrl) {
+    if (!behindRequest(existing.get(url), request)) continue;
+    try {
+      refreshed.set(url, ghView(url));
+    } catch (e) {
+      if (!(e instanceof ReviewCtlError)) throw e; // the full-ledger refresh retries it
+    }
+  }
   const liveAdditions = new Map<string, Obj>();
   const failures: string[] = [];
   const candidates = [...currentByUrl.keys(), ...dismissedUrls];
@@ -380,6 +392,10 @@ function syncDirectRequests(
     let added = 0;
     const rows = readLedger(DEFAULT_LEDGER);
     const byUrl = new Map(rows.map((r) => [r.url as string, r]));
+    const refresh = (row: Obj) => {
+      const live = refreshed.get(row.url);
+      if (live && ACTIVE_STATUSES.has(row.status) && behindRequest(row, { head_sha: live.headRefOid })) events.push(...syncRows([row], row.url, () => live));
+    };
     for (const [url, request] of currentByUrl) {
       let row = byUrl.get(url);
       let ledgerAction = "existing";
@@ -414,8 +430,11 @@ function syncDirectRequests(
         event = "REQUEST_UPDATED";
       // GitHub drops my request when I review, so listed again after my verdict means re-requested, even if no sync saw the gap.
       else if (statusOnRequest(row, previous.observed_at) !== row.status) event = "REQUEST_READDED";
-      // An unchanged request leaves the row untouched; rewriting observed_at every run made sync-ledger skip the row as concurrently modified.
-      else continue;
+      // An unchanged request leaves its observed_at alone; rewriting it every run made sync-ledger skip the row as concurrently modified.
+      else {
+        refresh(row);
+        continue;
+      }
       // observed_at is the queue's human-event trigger: activity on the same head must not re-run a review.
       if (event === "REQUEST_UPDATED" && sameValue(previous.head_sha, meta.head_sha) && sameValue(previous.reviewer, meta.reviewer))
         meta.observed_at = previous.observed_at;
@@ -425,6 +444,7 @@ function syncDirectRequests(
       row.review_request = meta;
       row.status = statusOnRequest(row, meta.observed_at);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
+      refresh(row);
     }
     for (const url of dismissedUrls) {
       if (byUrl.has(url)) continue;
@@ -526,6 +546,10 @@ const PROGRAM: Program<Args> = {
     },
   },
 };
+
+/** The ledger's last look at a known row predates the head GitHub now lists the request on. */
+export const behindRequest = (row: Record<string, any> | undefined, request: Record<string, any>): boolean =>
+  !!row?.live?.headRefOid && !!request.head_sha && row.live.headRefOid !== request.head_sha;
 
 /** Whether a verdict of mine was written after `since`: GitHub drops my request on review, so only then is a listed request a re-request. */
 export function verdictSince(row: Record<string, any>, since: unknown): boolean {

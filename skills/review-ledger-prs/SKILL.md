@@ -223,6 +223,8 @@ points per hour) with every other session on the same token. Spend it once:
 
 ## Process the queue
 
+A queue run for one PR gets this skill, its references, the ledger row, the live PR, the open threads and the diff in its prompt: start at step 3.
+
 1. Validate the current ledger, run direct-request sync first, validate the
    resulting unified ledger, and only then select work:
 
