@@ -83,7 +83,16 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 ## Act, by axis
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
-- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「その後いかがでしょうか」「状況どうでしょう？」); never label it 催促, リマインド or 念のため, which reads as rude.
+- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, follow "Before a follow-up" below; when the request is still open on their side, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「#12 のレビュー、その後いかがでしょうか」); never label it 催促, リマインド or 念のため, which reads as rude.
+
+## Before a follow-up
+
+A silent thread says nothing about the request itself. Open what I asked about first: every PR in `show`'s `pr_states` (live), every PR, stack, ticket or doc the thread links that is missing there, and the reactions on my messages.
+
+- Fulfilled (PR merged or approved, ticket done, doc signed off) or moot (PR closed): post nothing and `record <ID> --ball done --note "<what settled it>"`. When only some items are settled, carry on with the rest.
+- The next move is mine (changes requested, unanswered review comments, failing checks, conflicts): do that instead of asking.
+- Unreadable (`UNREADABLE`, connector down): post nothing and record it `--blocked-on` that source.
+- Still waiting on them: ask, naming only the items still open.
 
 ## Drive an owned ticket
 

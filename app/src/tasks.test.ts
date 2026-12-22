@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -547,4 +547,15 @@ describe("connector blocked", () => {
     expect(settled(r)).toBe(true); // recording the block is a finished run, not a failed one
     expect(settled({ ...r, blocked_on: undefined })).toBe(false);
   });
+});
+
+it("a request's PR states cover every PR its group names, once each", () => {
+  const pr = (n: number) => `https://github.com/acme/app/pull/${n}`;
+  const seen: string[] = [];
+  const states = prStates([{ prs: [pr(1)], links: [pr(1), "https://acme.atlassian.net/browse/X-1"] }, { reviews: [pr(2)] }], (url) => {
+    seen.push(url);
+    return { url, state: url === pr(1) ? "MERGED" : "OPEN" };
+  });
+  expect(seen).toEqual([pr(1), pr(2)]);
+  expect(states.map((s) => s.state)).toEqual(["MERGED", "OPEN"]);
 });
