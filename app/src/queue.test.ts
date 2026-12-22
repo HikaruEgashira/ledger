@@ -160,6 +160,15 @@ describe("requested reviews", () => {
     const owned = { ...row(false), relevance: { verdict: "relevant", reason: "owned review scope gh-intel-all" } };
     expect(targets([owned], none)[0].requested).toBe(true);
   });
+  it("skips an unrequested review while a required check failed", () => {
+    const failed = [{ __typename: "CheckRun", name: "check", status: "COMPLETED", conclusion: "FAILURE" }];
+    const row = (active: boolean, login = "dev") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, review_request: { active }, live: { author: { login }, mergeable: "MERGEABLE", checks: failed } });
+    expect(targets([row(false)], none)).toEqual([]);
+    expect(targets([row(true)], none)[0].requested).toBe(true);
+    expect(targets([row(false, "app/dependabot")], none)[0].editable).toBe(true);
+    const green = { ...row(false), live: { ...row(false).live, checks: [] } };
+    expect(targets([green], none).length).toBe(1);
+  });
   it("keeps an unrequested clean hold done", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
   });

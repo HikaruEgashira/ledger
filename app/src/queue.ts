@@ -187,6 +187,8 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     // Nobody asked and a conflict blocks approval: a run can only hold silently, so wait for the author to push.
     if (!requested && !editable && r.live?.mergeable === "CONFLICTING") continue;
+    // Nobody asked and a required check already failed: approval is blocked the same way until the author pushes or CI is rerun.
+    if (!requested && !editable && /\|ci:.*failure:/.test(updated)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
     const trigger = asks.length ? JSON.stringify(asks) : undefined;
     out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
