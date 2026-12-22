@@ -2,7 +2,7 @@
 
 worker の進め方のうち、1 件の中身の質に関わる指示は [pstack](https://github.com/cursor/plugins/tree/main/pstack)（cursor/plugins, MIT, (c) 2026 Lauren Tan）の文言を取り入れています。各 skill に文言として持ちます。ledger は流量管理（台帳、ball、dispatch）、pstack は 1 件の中身の質が主題で、根本の設計は異なります。
 
-この文書は、pstack のどの指示を ledger のどこに置いたか、何を取り入れなかったかを記録します。
+この文書は、pstack のどの指示を ledger のどこに置いたかを記録します。
 
 ## 取り入れたもの
 
@@ -43,20 +43,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
   - ledger: user 側の `communication` skill に「文章の規則（Slack 以外の文章全般）」の節として日本語向けに翻案して追加した。3 skill の返信、note、PR 本文、コミットメッセージ、レビュー文面から参照する
   - 境界: Slack 投稿の文体と下書き運用は `communication` の既存の規則が優先する。worker の自動返信には下書き運用を適用しない
   - 外した部分: 英語固有の規則（冠詞、"-ing"、em dash、sentence case の見出し）
-  - 注意: `communication` は ledger の repo の外（`~/.claude/skills/communication`）にある。無い環境では参照が空振りする
-
-## 取り入れなかったもの
-
-- 外部操作（チーム chat、チケット更新）を聞かずに進める規則。ledger では各 connector の `SOURCE.md` が返信先と下書きに留める範囲を決める
-- babysit の「rebase しない」
-  - `respond-authored-prs` は conflict を base の merge で解決する規則を持つ
-- 22 の playbook から選ぶ入口、`/setup-pstack` による役割ごとのモデル設定、複数モデルのレビューパネル、`arena`、`swarm`
-- マージまで進める playbook（shipping、autopilot）。マージは ledger では完了状態にならず、delivery lifecycle で扱う
-- `correct`（繰り返すミスを型・lint・CI に昇格する）、`show-me-your-work`、検証 skill の生成
-
-## 未確認
-
-- 本文を読んでいない pstack の skill は、取り入れ可否を判断していない。`principle-explain-the-number`、`benchmark-checklist`、`create-verification-skill` など
+  - 注意: `communication` は ledger の repo の外（`~/.claude/skills/communication`）にある
 
 ## 据え置いた ledger の規則
 
