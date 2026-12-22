@@ -36,7 +36,7 @@ bun app/src/tasks.ts link <ID> <url> [<url>...]   # prints the resulting primary
 
 Linking can make another task the primary (a system of record such as a ticket leads a conversation). If the printed primary is not your ID, finish by `record <ID> --ball theirs --follow-up <ISO> --note "grouped into <primary>"`; the primary's worker takes over and owes the reply here.
 
-Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. On every primary run, for each member in `show` with `owes`: once every PR that answers that member's request is merged (read it live), post the reply in that thread as its connector says (what was done, the PR links), then
+Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. On every primary run, for each member in `show` with `owes`: once every PR that answers that member's request is merged (read it live), post the reply in that thread as its connector says (which request it answers, what was done, the PR links), then run `reply` with its permalink. When the thread already carries that answer, skip the post and give the permalink of the existing message:
 
 ```sh
 bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --pr <merged PR URL> [--pr ...]
@@ -81,6 +81,8 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 7. Otherwise set the axis and a one-line title, then act below in the same run: `record <ID> --ball mine --axis <review|respond> --title "<request>"`.
 
 ## Act, by axis
+
+Every message I post in a conversation answers a message there that asks me something, or follows up my own ask when it is due. Name that message before posting. When there is none (people discussing, a progress update nobody asked for, a PR that merged on a topic someone once mentioned), post nothing and record the outcome in `--note`.
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
 - `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, follow "Before a follow-up" below; when the request is still open on their side, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「#12 のレビュー、その後いかがでしょうか」); never label it 催促, リマインド or 念のため, which reads as rude.

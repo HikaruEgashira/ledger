@@ -85,7 +85,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
 | G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
 | G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
-| GR1 | 返信を負うメンバーは閉じない。返信義務は会話（system of record でも keyword でも watched でもない）にだけ生じる | `Formal.Group.step_inv` | `tasks.ts` `settleMembers`、`owesReply`、`closeBlocker`、`staleDone`、`merge` |
+| GR1 | 返信を負うメンバーは閉じない。返信義務は、自分に依頼があった会話（system of record でも keyword でも watched でもない）にだけ生じる。読んだスレッドに自分宛ての依頼がなければ義務を外す | `Formal.Group.step_inv` | `tasks.ts` `settleMembers`、`owesReply`、`askedOfMe`、`releaseUnasked`、`closeBlocker`、`staleDone`、`merge` |
 | GR2 | primary へのまとめは、依頼のあった会話を閉じず、返信を負わせて結果待ちにする | `Formal.Group.group_owes_conversation` | `tasks.ts` `settleMembers` |
 | GR3 | 返信義務を消せるのは、GitHub で答えの PR が merge された後に、そのスレッドへ返信したときだけ | `Formal.Group.discharge_only_by_reply`、`run_discharge` | `tasks.ts` `applyReply`、`closeBlocker` |
 | GR4 | primary（チケット）を閉じられるのは、全メンバーへの返信が済んだ後だけ | `Formal.Group.primary_done_needs_replies` | `tasks.ts` `closeBlocker` |

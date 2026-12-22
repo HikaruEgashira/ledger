@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -398,6 +398,27 @@ describe("owed replies (Group.lean)", () => {
     expect(done).toMatchObject({ ball: "done", owes: undefined, replied: { url: permalink, at, prs: [pr] } });
     expect(closeBlocker([ticket, done], "jira:SEC-1")).toBeNull();
     expect(() => applyReply(done, permalink, [pr], () => true, at)).toThrow("owes no reply");
+  });
+  it("GR1: a thread where nobody asked me owes no reply, and a debt recorded there is dropped", () => {
+    const no = () => false, unknown = () => undefined;
+    expect(settleMembers([ticket, thread], "jira:SEC-1", at, no)[1]).toMatchObject({ ball: "done", owes: undefined });
+    expect(settleMembers([ticket, thread], "jira:SEC-1", at, unknown)[1]!.owes).toBeTruthy();
+    const owed = settleMembers([ticket, thread], "jira:SEC-1", at);
+    const r = releaseUnasked(owed, no);
+    expect(r.released).toEqual(["slack:C1:1.1"]);
+    expect(r.rows[1]).toMatchObject({ ball: "done", owes: undefined, follow_up_at: undefined });
+    expect(closeBlocker(r.rows, "jira:SEC-1")).toBeNull();
+    expect(releaseUnasked([ticket, { ...owed[1]!, ball: "triage" }], no).rows[1]).toMatchObject({ ball: "triage", owes: undefined });
+    expect(releaseUnasked(owed, unknown).released).toEqual([]);
+  });
+  it("counts only someone else's mention of me, or a DM, as an ask", () => {
+    const self = new Set(["me [bot]"]), ids = ["UME", "S1"], m = (author: string, text: string) => ({ author, text });
+    expect(askedOfMe("slack:C1:1.1", [m("Rei", "I think we can skip this"), m("me [bot]", "<@UME> merged")], self, ids)).toBe(false);
+    expect(askedOfMe("slack:C1:1.1", [m("Rei", "<@UME|me> can you look?")], self, ids)).toBe(true);
+    expect(askedOfMe("slack:C1:1.1", [m("Rei", "<!subteam^S1> can you look?")], self, ids)).toBe(true);
+    expect(askedOfMe("slack:D1:1.1", [], self, ids)).toBe(true);
+    expect(askedOfMe("slack:C1:1.1", [], self, ids)).toBeUndefined();
+    expect(askedOfMe("jira:SEC-1", [m("Rei", "x")], self, ids)).toBeUndefined();
   });
   it("GR7: an owed reply whose timer fired wakes the primary", () => {
     const rows = [ticket, { ...thread, ball: "theirs" as const, owes: { to: "jira:SEC-1", since: at }, follow_up_at: "2026-12-01T00:00:00Z" }];
