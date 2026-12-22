@@ -89,7 +89,7 @@ Every message I post in a conversation answers a message there that asks me some
 
 ## Before a follow-up
 
-Check the time of my last message that asks first. Unless a stated deadline comes sooner, a follow-up is due 2 business days (Asia/Tokyo) after it. Earlier than that, whatever woke this run (triage, new activity, a linked PR), post nothing about it and `record <ID> --ball theirs --follow-up <the due time>`.
+Check the time of my last message that asks first. Unless a stated deadline comes sooner, a follow-up is due 2 business days (Asia/Tokyo) after it. Earlier than that, whatever woke this run (triage, new activity or a timer), post nothing about it and `record <ID> --ball theirs --follow-up <the due time>`.
 
 A silent thread says nothing about the request itself. Open what I asked about first: every PR in `show`'s `pr_states` (live), every PR, stack, ticket or doc the thread links that is missing there, and the reactions on my messages.
 
@@ -107,8 +107,8 @@ Each run:
 
 1. Read the checklist and the live state of every linked PR (`gh pr view`). Merged is not applied: for infra repos a step is satisfied only when its apply or deploy is proven (the apply workflow succeeded on the merge commit, or the release shows the new version), never by merge alone.
 2. Tick the steps whose evidence you just read (`- [x]`, with the PR or run URL).
-3. Take the first unticked step whose `needs:` are satisfied and do exactly that one step as in "Changes as pull requests" (PR as the user, Slack request per the user's instructions, auto merge where the repository allows it). `link` every PR you create to this task.
-4. Record: `record <ID> --ball theirs --follow-up <ISO> --note "<step> 待ち: <what it waits on>"`. Follow-up = next business day 10:00 JST, or 1 hour when it waits on CI or apply. The queue runs you again when a linked PR changes state or the timer fires.
+3. Advance every unticked step whose `needs:` are satisfied in this run. Follow "Changes as pull requests", link each PR to the task and check existing PRs before opening new ones. Serialize steps that write to the same place. While one step waits, continue independent work and revisit any steps whose prerequisites are now proven.
+4. Once all remaining steps are blocked, record the earliest useful recheck and list the outstanding steps and evidence in `--note`. For your own CI, apply or merge use `record <ID> --ball theirs --wait-for <ci|apply|merge> --follow-up <ISO> --note "<steps and outstanding checks>"`. Use the expected completion time or one hour if unknown. The queue checks the timer. For a counterpart's reply, omit `--wait-for` and keep the timing in "Before a follow-up".
 5. When every step is ticked and the ticket's outcome is verified on the real system (the feature works, the monitor is clean), move the ticket to Done and `record --ball done`. Nothing else closes an owned ticket.
 
 A step that needs a person's decision, an irreversible operation or a policy exception is a dispatch (see below); all other steps proceed without asking.
@@ -139,7 +139,7 @@ bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I re
 bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 ```
 
-A tracked PR is handled there: record this task `done` with that note.
+A tracked PR is handled there. If the PR is the entire request, record the handoff as `done`. For an owned ticket, continue the checklist and verify delivery as above.
 
 The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Being in the thread, the channel, or a team the PR requested is not an ask; when in doubt it is not mine. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>... --asked "<the message that asks me, quoted>"`; if you cannot quote one, it is not mine. Then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
 

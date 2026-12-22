@@ -129,8 +129,12 @@ Read [../respond-tasks/references/human-decisions.md](../respond-tasks/reference
 
 ## Never
 
-Force-push, rewrite history, merge a PR (the ledger server merges a ready PR or enables auto-merge by itself with `authored-prs.ts merge`; do not hand the merge to the human), dismiss reviews, bypass branch
+Force-push, rewrite history, merge a PR, hand the merge to the human, dismiss reviews, bypass branch
 protection, mark a thread resolved without a reply, or act on a PR outside this PR's stack (another author's PR or any draft is always outside it). The only draft exception is `ready <URL>` on the PR in the prompt, as described under `draft`. Never close a PR except the fully superseded one verified under `conflicting`.
+
+With a nonempty `authored_auto_merge_app`, the server runs `authored-prs.ts merge --yes` after a successful sync.
+For eligible PRs it attempts a direct merge when ready or requests GitHub auto-merge otherwise. With the setting
+absent or empty, the server syncs authored PRs and skips that merge step.
 
 ## Report back to the decide thread
 

@@ -3,38 +3,38 @@ import Formal.Stage
 Lifecycle model of one Issue run in the remote factory. Each `Event` is one indivisible step that a reviewer can
 find in a host:
 
-  triageAdmit    scripts/intake.py queues a triaged request (factory:queued); Triage is not nominated while
+  triageAdmit    scripts/intake-apply-plan.ts queues a triaged request (factory:queued); Triage is not nominated while
                  factory:paused (docs/labels.md)
   triageBacklog  Triage files it as backlog / observation (factory:backlog, improvement:observation)
   triageClose    Triage closes it as not planned / duplicate
   triageAsk      Triage asks the owner (needs-info / factory:blocked / factory:held, docs/mentions.md)
-  dispatch       src/invoke.mjs admits an agent kind (AGENT_KINDS) — gated by providerHold and the hold labels
-  refuse         provider refusal: src/reconcile.mjs markRefusal, the run returns to the queue
-  holdExpire     src/reconcile.mjs refusalState: REFUSAL_PROBE_MS after the mark the hold becomes a probe
+  dispatch       src/invoke.ts admits an agent kind (AGENT_KINDS) — gated by providerHold and the hold labels
+  refuse         provider refusal: src/reconcile.ts markRefusal, the run returns to the queue
+  holdExpire     src/reconcile.ts refusalState: REFUSAL_PROBE_MS after the mark the hold becomes a probe
   deliver        the repair merges and the Issue gets done:pr-<N> (verification evidence)
-  repairFail p   a failed repair attempt; scripts/heal.py REPAIR_ATTEMPTS, MAX_RETIREMENTS, MAX_PROGRESS_RETIREMENTS
-                 (`p` = the retirement passed more checks than the previous one, heal.retirement_progress)
+  repairFail p   a failed repair attempt; src/admission.ts REPAIR_ATTEMPTS, MAX_RETIREMENTS, MAX_PROGRESS_RETIREMENTS
+                 (`p` = the retirement passed more checks than the previous one, src/no-pr-ci.ts retirementProgress)
   verifyPass     the verification path closes the Issue as completed
   verifyFail     verification of a factory delivery fails: counted like a failed attempt
   ownerRejected  verification of an owner-supplied done:<sha> fails: back to the owner
   pause/unpause  a human adds / removes factory:paused
-  ownerRetry     factory:retry after the attempts are spent (heal.py MANUAL_RETRY_LIMIT)
+  ownerRetry     factory:retry after the attempts are spent (src/reconcile.ts MANUAL_RETRY_LIMIT)
   ownerEvidence  a local worker / the owner adds done:<sha> or done:pr-<N>
-  ownerInfo      the owner answers the question (src/ledger.mjs owner answers); Triage runs again
+  ownerInfo      the owner answers the question (scripts/intake-apply-plan.ts owner_answer); Triage runs again
   ownerClose     a human closes the Issue
   reopen         a human reopens a closed Issue (a new run)
 -/
 namespace Formal.Issue
 
-/-- scripts/heal.py REPAIR_ATTEMPTS -/
+/-- src/admission.ts REPAIR_ATTEMPTS -/
 def REPAIR_ATTEMPTS : Nat := 2
-/-- scripts/heal.py MAX_RETIREMENTS -/
+/-- src/admission.ts MAX_RETIREMENTS -/
 def MAX_RETIREMENTS : Nat := 2
-/-- scripts/heal.py MAX_PROGRESS_RETIREMENTS -/
+/-- src/admission.ts MAX_PROGRESS_RETIREMENTS -/
 def MAX_PROGRESS_RETIREMENTS : Nat := 3
-/-- scripts/heal.py MANUAL_RETRY_LIMIT -/
+/-- src/reconcile.ts MANUAL_RETRY_LIMIT -/
 def MANUAL_RETRY_LIMIT : Nat := 1
-/-- src/reconcile.mjs REFUSAL_PROBE_MS (fairness assumption F1 is stated against this bound) -/
+/-- src/reconcile.ts REFUSAL_PROBE_MS (fairness assumption F1 is stated against this bound) -/
 def REFUSAL_PROBE_MS : Nat := 3600000
 
 inductive Phase
@@ -84,7 +84,7 @@ def Event.isClose : Event → Bool
   | .triageClose | .ownerClose => true
   | _ => false
 
-/-- Outcome of a failed attempt (scripts/heal.py retire_terminal_issue + scripts/intake.py charged / backlog). -/
+/-- Outcome of a failed attempt (scripts/terminal-issue.ts reconcileTerminal + scripts/intake-apply-plan.ts charged / backlog). -/
 def fail (s : St) (progressed : Bool) : St :=
   let a := s.attempts + 1
   if a < REPAIR_ATTEMPTS then { s with phase := .queued, attempts := a, evidence := false, byOwner := false }
@@ -93,7 +93,7 @@ def fail (s : St) (progressed : Bool) : St :=
   else if s.retirements + 1 < MAX_RETIREMENTS then
     { s with phase := .triage, attempts := 0, retirements := s.retirements + 1, evidence := false, byOwner := false }
   else
-    -- "A request retired MAX_RETIREMENTS times goes back to backlog instead of the queue" (scripts/intake.py)
+    -- "A request retired MAX_RETIREMENTS times goes back to backlog instead of the queue" (scripts/intake-apply-plan.ts)
     { s with phase := .backlog, attempts := a, retirements := MAX_RETIREMENTS, evidence := false, byOwner := false }
 
 /-- The transition function: `none` = the event is not enabled in `s`. -/
@@ -134,7 +134,7 @@ def active (s : St) : Prop :=
   s.phase = .triage ∨ s.phase = .queued ∨ s.phase = .running ∨ s.phase = .human ∨
     (s.phase = .verifying ∧ s.byOwner = false)
 
-/-- The state invariant: every counter stays within its bound from scripts/heal.py. -/
+/-- The state invariant: every counter stays within its bound from src/admission.ts or src/reconcile.ts. -/
 structure Inv (s : St) : Prop where
   attempts_le : s.attempts ≤ REPAIR_ATTEMPTS
   retirements_le : s.retirements ≤ MAX_RETIREMENTS
@@ -191,7 +191,7 @@ theorem terminal_absorbing {e : Event} {s s' : St} (ht : terminal s) (hs : Step 
   cases e <;> simp_all [terminal, fail]
 
 /-- Spec S2 (holds block dispatch): an agent is dispatched only when neither factory:paused / factory:held nor the
-provider refusal hold is active (src/invoke.mjs providerHold, src/reconcile.mjs triageHold / repositoryHolds). -/
+provider refusal hold is active (src/invoke.ts providerHold / repositoryHolds, src/reconcile.ts triageHold). -/
 theorem holds_block_dispatch {s s' : St} (hs : Step .dispatch s s') :
     s.paused = false ∧ s.providerHeld = false := by
   simp only [Step, apply] at hs

@@ -237,10 +237,10 @@
   ],
   "host": [
     {
-      "code": "src/ledger.mjs",
+      "code": "src/ledger.ts",
       "symbols": [
-        "issueStage",
-        "withStoredLabels"
+        "issueStageOf",
+        "withStoredState"
       ],
       "lean": "Formal/Stage.lean",
       "theorems": [
@@ -249,23 +249,31 @@
       ]
     },
     {
-      "code": "scripts/heal.py",
+      "code": "src/admission.ts",
       "symbols": [
         "REPAIR_ATTEMPTS",
         "MAX_RETIREMENTS",
-        "MAX_PROGRESS_RETIREMENTS",
-        "MANUAL_RETRY_LIMIT",
-        "retire_terminal_issue"
+        "MAX_PROGRESS_RETIREMENTS"
       ],
       "lean": "Formal/Issue.lean",
       "theorems": [
         "REPAIR_ATTEMPTS",
         "MAX_RETIREMENTS",
+        "MAX_PROGRESS_RETIREMENTS"
+      ]
+    },
+    {
+      "code": "scripts/terminal-issue.ts",
+      "symbols": [
+        "reconcileTerminal"
+      ],
+      "lean": "Formal/Issue.lean",
+      "theorems": [
         "fail"
       ]
     },
     {
-      "code": "scripts/intake.py",
+      "code": "scripts/intake-apply-plan.ts",
       "symbols": [
         "charged",
         "MAX_RETIREMENTS"
@@ -278,7 +286,7 @@
       ]
     },
     {
-      "code": "src/invoke.mjs",
+      "code": "src/invoke.ts",
       "symbols": [
         "AGENT_KINDS",
         "providerHold",
@@ -290,21 +298,23 @@
       ]
     },
     {
-      "code": "src/reconcile.mjs",
+      "code": "src/reconcile.ts",
       "symbols": [
         "REFUSAL_PROBE_MS",
         "refusalState",
         "markRefusal",
-        "triageHold"
+        "triageHold",
+        "MANUAL_RETRY_LIMIT"
       ],
       "lean": "Formal/Issue.lean",
       "theorems": [
         "refuse",
-        "holdExpire"
+        "holdExpire",
+        "MANUAL_RETRY_LIMIT"
       ]
     },
     {
-      "code": "src/modelTiers.json",
+      "code": "src/modelTiers.ts",
       "symbols": [
         "RECURRENCE_LADDER"
       ],
@@ -314,17 +324,34 @@
       ]
     },
     {
-      "code": "scripts/review_worker.py",
+      "code": "scripts/review-decision.ts",
       "symbols": [
-        "DECISIONS",
-        "RELEASE_WAITING",
-        "RELEASE_TIMEOUT",
-        "release_action"
+        "DECISIONS"
       ],
       "lean": "Formal/Pr.lean",
       "theorems": [
-        "DECISIONS",
-        "RELEASE_WAITING",
+        "DECISIONS"
+      ]
+    },
+    {
+      "code": "src/ledger.ts",
+      "symbols": [
+        "RELEASE_WAITING"
+      ],
+      "lean": "Formal/Pr.lean",
+      "theorems": [
+        "RELEASE_WAITING"
+      ]
+    },
+    {
+      "code": "scripts/review-sweep.ts",
+      "symbols": [
+        "RELEASE_TIMEOUT_HOURS",
+        "settleRelease"
+      ],
+      "lean": "Formal/Pr.lean",
+      "theorems": [
+        "RELEASE_TIMEOUT_HOURS",
         "releaseAction"
       ]
     }

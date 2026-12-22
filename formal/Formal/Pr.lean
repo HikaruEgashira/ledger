@@ -1,6 +1,6 @@
 /-
 PR ledger rows: packages/core/src/pr.ts (ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, invalidate) and the review worker
-of a host scripts/review_worker.py (DECISIONS, RELEASE_WAITING, RELEASE_TIMEOUT, release_action).
+of a host (scripts/review-decision.ts, src/ledger.ts and scripts/review-sweep.ts).
 The status vocabularies are compared with the code by the conformance check.
 -/
 namespace Formal.Pr
@@ -14,13 +14,13 @@ def ALL_STATUSES : List String := ACTIVE_STATUSES ++ TERMINAL_STATUSES
 def PRE_MERGE : List String :=
   ["queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "approval_pending_verification",
    "approved", "escalation", "error"]
-/-- scripts/review_worker.py DECISIONS (agent decision → row status) -/
+/-- scripts/review-decision.ts DECISIONS (agent decision → row status) -/
 def DECISIONS : List (String × String) :=
   [("approve", "ready_to_approve"), ("request_changes", "changes_requested"), ("wait_ci", "waiting_ci"),
    ("escalation", "escalation")]
-/-- scripts/review_worker.py RELEASE_WAITING -/
+/-- src/ledger.ts RELEASE_WAITING -/
 def RELEASE_WAITING : List String := ["merged_waiting_release", "release_in_progress"]
-/-- scripts/review_worker.py RELEASE_TIMEOUT (hours) -/
+/-- scripts/review-sweep.ts RELEASE_TIMEOUT_HOURS -/
 def RELEASE_TIMEOUT_HOURS : Nat := 24
 
 /-- Spec P1: active and terminal statuses are disjoint, so a completed / closed / abandoned row is never worked on. -/
@@ -44,7 +44,7 @@ def onInvalidation (status : String) : String := if status ∈ PRE_MERGE then "q
 theorem invalidation_keeps_post_merge (s : String) (h : s ∉ PRE_MERGE) : onInvalidation s = s := by
   simp [onInvalidation, h]
 
-/-- scripts/review_worker.py `release_action`: `some reason` = complete the row. -/
+/-- scripts/review-sweep.ts `settleRelease`: `some reason` = complete the row. -/
 def releaseAction (status : String) (containsMerge : Bool) (waitedHours : Nat) (signalled : Bool) : Option String :=
   if status ∉ RELEASE_WAITING then none
   else if containsMerge then some "deploy-includes-merge"
