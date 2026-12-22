@@ -11,10 +11,10 @@ export function extensionOf(path: string, root = ROOT): string | undefined {
   return existsSync(join(root, ext)) ? ext : undefined;
 }
 
-/** Prompt phrase naming a core skill and its host extension, if any. */
+/** Prompt phrase naming a core skill and its host extension, if any; absolute, since runners look up a relative skill path in their own skill directories. */
 export function skillRef(path: string, root = ROOT): string {
   const ext = extensionOf(path, root);
-  return ext ? `${path} (then ${ext}, this host's extension of it)` : path;
+  return ext ? `${join(root, path)} (then ${join(root, ext)}, this host's extension of it)` : join(root, path);
 }
 
 /** Connector roots: core skills/sources, then extensions/skills/sources. */
