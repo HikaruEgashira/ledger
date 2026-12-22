@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { context, liveEvidence } from "./judge-context.ts";
-import { JUDGE_SCRIPT, persist } from "./queue.ts";
+import { EVIDENCE_SCRIPT, persist } from "./queue.ts";
 
 const pr = {
   author: { login: "alice" }, title: "t", state: "OPEN", isDraft: false, reviewDecision: "REVIEW_REQUIRED", body: "x".repeat(5000),
@@ -27,8 +27,8 @@ describe("judge evidence", () => {
     const dir = mkdtempSync(join(tmpdir(), "judge-"));
     const bun = join(dir, "bun"), exit = join(dir, "exit");
     writeFileSync(bun, "#!/bin/sh\nprintf '%s' ' EVIDENCE \"q\" $x'\n", { mode: 0o755 });
-    const r = Bun.spawnSync(["/bin/sh", "-c", 'run() { "$@"; }; ' + JUDGE_SCRIPT, "sh", "/bin/sh", "-c", 'printf "%s|" "$@"; exit 3', "r", "a b", "prompt"], {
-      env: { ...process.env, QUEUE_BUN: bun, QUEUE_JUDGE: "j", QUEUE_URL: "u", QUEUE_EXIT_FILE: exit },
+    const r = Bun.spawnSync(["/bin/sh", "-c", 'run() { "$@"; }; ' + EVIDENCE_SCRIPT, "sh", "/bin/sh", "-c", 'printf "%s|" "$@"; exit 3', "r", "a b", "prompt"], {
+      env: { ...process.env, QUEUE_BUN: bun, QUEUE_EVIDENCE: "j", QUEUE_URL: "u", QUEUE_EXIT_FILE: exit },
     });
     expect(r.stdout.toString()).toBe('a b|prompt EVIDENCE "q" $x|');
     expect(readFileSync(exit, "utf8")).toBe("3\n");

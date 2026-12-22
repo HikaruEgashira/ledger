@@ -38,8 +38,10 @@ describe("cold-start queue ticks", () => {
     writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
     writeFileSync(join(root, "config/config.toml"), [
       `gh_path = ${JSON.stringify(gh)}`,
-      'worker_command = ["/bin/sh", "-c", "echo local-worker; exit 1", "review"]',
+      `worker_command = ["/bin/sh", "-c", 'case "$0" in *COLLECTED) echo local-worker;; esac; exit 1', "review"]`,
     ].join("\n"));
+    mkdirSync(join(root, "app/src"), { recursive: true });
+    writeFileSync(join(root, "app/src/review-context.ts"), 'console.log(" COLLECTED")');
     const url = T(1).url;
     const rows = [{ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }];
     expect(tick(root, rows, 0).map((j) => j.url)).toEqual([url]);

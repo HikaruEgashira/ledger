@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
+import { behindRequest, dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
 
 describe("verdictSince", () => {
   const seen = "2026-12-18T07:41:11Z";
@@ -13,6 +13,16 @@ describe("verdictSince", () => {
   });
   it("refreshes when the previous sighting time is unknown", () => {
     expect(verdictSince({}, undefined)).toBe(true);
+  });
+});
+
+describe("behindRequest", () => {
+  const row = (head?: string) => ({ live: head ? { headRefOid: head } : {} });
+  it("refreshes a known row only when the request is on another head", () => {
+    expect(behindRequest(row("a"), { head_sha: "b" })).toBe(true);
+    expect(behindRequest(row("a"), { head_sha: "a" })).toBe(false);
+    expect(behindRequest(row(), { head_sha: "b" })).toBe(false);
+    expect(behindRequest(undefined, { head_sha: "b" })).toBe(false);
   });
 });
 
