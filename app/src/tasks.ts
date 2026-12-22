@@ -291,6 +291,13 @@ export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now)
 /** Human tasks whose evaluations ran out: closed as stale without another evaluation. */
 export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
   rows.filter((r) => waitingHuman(r, now) && (r.rechecks ?? 0) >= STALE_EVALS).map((r) => r.id);
+/** A due recheck whose source shows no activity since the question was last read: nothing new to read, so it counts without a worker. */
+export const quietRecheck = (r: TaskRow, now = Date.now()) => recheckDue(r, now) && r.recheck_activity !== undefined && r.recheck_activity === r.activity;
+/** Due rechecks of unchanged sources, recorded without a worker (members with fresh activity still wake the primary). */
+export const quietRechecks = (rows: TaskRow[], now = Date.now()) => {
+  const gs = groups(rows), byId = new Map(rows.map((r) => [r.id, r]));
+  return rows.filter((r) => isPrimary(gs, r.id) && quietRecheck(r, now) && !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.owes)).map((r) => r.id);
+};
 /** A recheck that left the question standing: counts one evaluation; unchanged activity backs off (2,4,8,16 days), new activity resets. */
 export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
   ...r,
@@ -313,7 +320,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
     const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
     const fresh = [r, ...members].filter((m) => m.ball === "triage");
-    const recheck = recheckDue(r, now);
+    const recheck = recheckDue(r, now) && !(quietRecheck(r, now) && !fresh.length && !owed);
     if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
     // A conversation still moving is read once it pauses, not once per message.
     // A review ask that already names its PR is complete, so it is read at once.
@@ -712,6 +719,13 @@ function closeStale(path: string): void {
     if (!ids.size) return;
     writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: ${STALE_EVALS}回評価しても human のまま gave up` } : r)));
     for (const id of ids) console.log(`stale-gave-up\t${id}`);
+  });
+  withLedgerLock(path, () => {
+    const rows = readTasks(path), ids = new Set(quietRechecks(inScope(rows, Date.now(), true)));
+    if (!ids.size) return;
+    const at = new Date().toISOString();
+    writeTasks(path, rows.map((r) => (ids.has(r.id) ? restartRecheck(r, at) : r)));
+    for (const id of ids) console.log(`quiet-recheck\t${id}`);
   });
 }
 
