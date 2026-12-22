@@ -87,6 +87,7 @@ const GH_FIELDS = [
   "reviewDecision",
   "latestReviews",
   "reviews",
+  "comments",
   "reviewRequests",
   "mergeCommit",
   "mergedAt",
@@ -303,6 +304,24 @@ export function standingChangeRequests(reviews: Obj[]): { login: string; commit:
     .map(([login, review]) => ({ login, commit: review.commit?.oid || "" }));
 }
 
+/** When the PR author last wrote on the PR; a thread reply reaches GitHub as a COMMENTED review of theirs. */
+export function authorRepliedAt(payload: Obj): string | null {
+  const author = payload.author?.login;
+  if (!author) return null;
+  const times = [
+    ...(payload.reviews ?? []).map((r: Obj) => [r.author?.login, r.submittedAt]),
+    ...(payload.comments ?? []).map((c: Obj) => [c.author?.login, c.createdAt]),
+  ].filter(([login, at]) => login === author && at).map(([, at]) => String(at));
+  return times.sort(compareStrings).at(-1) ?? null;
+}
+
+/** The author wrote after my confirmed change request on the current head, so the request needs another look. */
+export function repliedToChangeRequest(row: Obj, live: Obj): boolean {
+  const cr = row.change_request || {};
+  return cr.write_outcome === "confirmed" && !isBlank(cr.submitted_at) && sameValue(cr.head_sha, live.headRefOid) &&
+    !isBlank(live.authorRepliedAt) && parseTime(live.authorRepliedAt) > parseTime(cr.submitted_at);
+}
+
 export interface GhResult {
   returncode: number;
   stdout: string;
@@ -342,7 +361,9 @@ export function ghView(url: string, timeoutSec = 60): Obj {
   payload.checks = normalizeChecks(payload.statusCheckRollup ?? [], payload.updatedAt ?? "");
   delete payload.statusCheckRollup;
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
+  payload.authorRepliedAt = authorRepliedAt(payload);
   delete payload.reviews;
+  delete payload.comments;
   return payload;
 }
 
@@ -881,6 +902,16 @@ export function pendingCiOnlyChange(row: Obj, reasons: string[], root = ROOT): b
   return findings.length > 0 && pending.length > 0 && findings.every((f) => pending.some((n) => text(f).includes(n)));
 }
 
+/** A second change request means the first did not settle the PR; one that reports failed CI is routine. */
+export const repeatsChangeRequest = (row: Obj, reasons: string[]): boolean =>
+  row.change_request?.write_outcome === "confirmed" && !reasons.some((r) => r.startsWith("failed checks: "));
+
+/** The author wrote after the evidence read the threads, so the verdict has not seen it. */
+export function unreadReply(row: Obj, root = ROOT): boolean {
+  const readAt = loadArtifact(row, root)?.review_threads?.verified_at;
+  return !isBlank(readAt) && !isBlank(row.live?.authorRepliedAt) && parseTime(row.live.authorRepliedAt) > parseTime(readAt);
+}
+
 export function evaluate(
   row: Obj,
   opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj } = {},
@@ -1069,6 +1100,14 @@ export function applyLive(
     !headChanged
   )
     invalidate({ event: "PR_UPDATED", url: row.url });
+  if (
+    live.state === "OPEN" &&
+    previousStatus === "changes_requested" &&
+    !invalidated &&
+    !sameValue(previous.authorRepliedAt, live.authorRepliedAt) &&
+    repliedToChangeRequest(row, live)
+  )
+    invalidate({ event: "AUTHOR_REPLIED", url: row.url });
 
   const newFailures = newNames(
     namesIn(live.checks, "failure"),

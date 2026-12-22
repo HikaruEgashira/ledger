@@ -41,6 +41,7 @@ const edges: Edge[] = [
   { from: "dismissed", to: "candidate", bend: 26, label: "判定後の直接依頼", detail: "review-requests.ts statusOnRequest、core pr.ts rejudge" },
   { from: "candidate", to: "queued", label: "judge relevant", detail: "commands.ts commandJudge、core pr.ts judge" },
   { from: "queued", to: "changes_requested", label: "request-changes", detail: "commands.ts commandRequestChanges: evaluate が changes_requested のとき投稿" },
+  { from: "changes_requested", to: "queued", bend: 40, label: "作者の返信", detail: "core.ts applyLive: AUTHOR_REPLIED" },
   { from: "ready_to_approve", to: "approval_pending_verification", label: "approve 投稿", detail: "commands.ts commandApprove: evaluate が approve のとき投稿" },
   { from: "approval_pending_verification", to: "approved", label: "承認後を確認", detail: "commands.ts commandRecord: 承認後にスレッドと証跡を取り直した" },
   { from: REEVAL, to: "approved", bend: -70, label: "確認済みの承認", detail: "core.ts applyLive: evaluate が approve で hasConfirmedApproval" },

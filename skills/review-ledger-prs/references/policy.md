@@ -11,11 +11,13 @@ Approve only when all conditions are true immediately before the write:
 5. Proportionate local verification passed or is explicitly not applicable with
    a concrete reason.
 6. Required CI has no pending or failed result.
-7. Unresolved review threads are verified as zero using the gh cli.
+7. Unresolved review threads are verified as zero using the gh cli, after each
+   one was judged as in the skill's "Unresolved threads".
 8. No active `CHANGES_REQUESTED` review remains. The agent's own confirmed
    change request bound to an older head is satisfied, not active, when the
-   completed evidence approves the exact current head; same-head, unverified,
-   or others' change requests remain active.
+   completed evidence approves the exact current head. One on the same head is
+   satisfied by evidence reviewed after it, when it is the sole blocker.
+   Unverified or others' change requests remain active.
 9. No unresolved Critical, High, or Medium finding remains.
 10. A concrete release, monitoring, and reversible recovery plan is recorded,
     or the change is explicitly proven non-releasing.

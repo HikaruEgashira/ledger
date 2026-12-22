@@ -10,6 +10,7 @@ import {
 import * as store from "../lib/store.ts";
 import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
+import { handOff } from "../escalation.ts";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
@@ -33,6 +34,8 @@ import {
   loadArtifact,
   printJson,
   readLedger,
+  repeatsChangeRequest,
+  unreadReply,
   rejectedWriteStatus,
   resolveArtifactPath,
   STATUS_FOR_ACTION,
@@ -487,6 +490,14 @@ export function commandRequestChanges(args: Args): void {
       writeLedger(args.ledger, rows);
       printJson({ action: "request_changes", execute: false, head_sha: headSha, url: row.url });
       return null;
+    }
+    if (unreadReply(row)) {
+      writeLedger(args.ledger, rows);
+      throw new ReviewCtlError("the author replied after the threads were read; read the reply and record the evidence again");
+    }
+    if (repeatsChangeRequest(row, reasons)) {
+      writeLedger(args.ledger, rows);
+      handOff("review", "a second change request on this PR: decide whether the author's answer already settles it");
     }
     const baseSha: string = row.live.baseRefOid;
     let result, response;
