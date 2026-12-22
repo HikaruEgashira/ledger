@@ -21,6 +21,12 @@ describe("codex adapter", () => {
     expect(codex.pin(CX, "s")).toBeNull();
     expect(codex.deny(CX, ["Edit"])).toBeNull();
   });
+  it("hands ledger's marks to the tool shell, before a resume subcommand", () => {
+    const out = codex.shellEnv(codex.resume(CX, "t1", "go"), { LEDGER_JOB: "1", QUEUE_URL: "https://example.com/pull/1" });
+    expect(out.slice(1, 6)).toEqual(["exec", "-c", 'shell_environment_policy.set.LEDGER_JOB="1"', "-c", 'shell_environment_policy.set.QUEUE_URL="https://example.com/pull/1"']);
+    expect(out.slice(-3)).toEqual(["resume", "t1", "go"]);
+    expect(claude.shellEnv(CL, { LEDGER_JOB: "1" })).toEqual(CL);
+  });
   it("reads session, turns, messages and rate limits from JSONL", () => {
     const es = events([
       '{"type":"thread.started","thread_id":"t1"}',

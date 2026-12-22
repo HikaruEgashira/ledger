@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { beforeVerdict, behindRequest, dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
+import { beforeVerdict, behindRequest, dedupeByUrl, dismissedReview, judgeDirect, statusOnRequest, verdictSince } from "./review-requests.ts";
 
 describe("verdictSince", () => {
   const seen = "2026-12-18T07:41:11Z";
@@ -50,6 +50,23 @@ describe("statusOnRequest", () => {
   it("reopens my verdicts and leaves finished rows alone", () => {
     expect(statusOnRequest(row("changes_requested", judged), judged)).toBe("queued");
     for (const s of ["closed", "completed", "approved", "candidate"]) expect(statusOnRequest(row(s, judged), "2026-12-22T07:26:45Z")).toBe(s);
+  });
+});
+
+describe("judgeDirect", () => {
+  const at = "2026-12-22T20:10:02Z";
+  it("records an unjudged or dismissed row as mine without a judge run", () => {
+    for (const row of [{ status: "candidate" }, { status: "queued" }, { status: "dismissed", relevance: { verdict: "dismissed", at: "2026-12-22T21:08:00Z" } }] as Record<string, any>[]) {
+      expect(judgeDirect(row, "me", at)).toBe(true);
+      expect(row).toEqual({ status: "queued", relevance: { verdict: "relevant", reason: "GitHub requests me by login", by: "rule", at } });
+    }
+  });
+  it("leaves judged and finished rows as they are", () => {
+    for (const row of [{ status: "queued", relevance: { verdict: "relevant", by: "agent" } }, { status: "closed" }, { status: "completed" }, { status: "approved" }] as Record<string, any>[]) {
+      const before = structuredClone(row);
+      expect(judgeDirect(row, "me", at)).toBe(false);
+      expect(row).toEqual(before);
+    }
   });
 });
 

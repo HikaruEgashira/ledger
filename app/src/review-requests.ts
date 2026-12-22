@@ -25,7 +25,7 @@ import {
   syncRows,
   writeLedger,
 } from "./reviewctl/core.ts";
-import { rejudge } from "@hikae/ledger-core";
+import { judge, rejudge } from "@hikae/ledger-core";
 import { reopenOnRequest } from "./task-reviews.ts";
 
 const SCHEMA_VERSION = 1;
@@ -399,6 +399,7 @@ function syncDirectRequests(
     for (const [url, request] of currentByUrl) {
       let row = byUrl.get(url);
       if (row && beforeVerdict(row, request)) continue;
+      if (row && judgeDirect(row, login, observedAt)) events.push({ event: "JUDGED_DIRECT", url });
       let ledgerAction = "existing";
       if (!row) {
         // A PR that failed its live check is retried next run; it must not block the other requests.
@@ -413,6 +414,7 @@ function syncDirectRequests(
           head_sha: live.headRefOid,
           pr_updated_at: live.updatedAt,
         };
+        judgeDirect(row, login, observedAt);
         applyLive(row, live);
         rows.push(row);
         byUrl.set(url, row);
@@ -569,6 +571,15 @@ export function verdictSince(row: Record<string, any>, since: unknown): boolean 
 export function statusOnRequest(row: Record<string, any>, requestedAt: unknown): string {
   const requestedAfter = Date.parse(String(requestedAt ?? "")) > Date.parse(String(row.relevance?.at ?? ""));
   return rejudge(reopenOnRequest(row.status), requestedAfter);
+}
+
+const UNJUDGED = new Set(["candidate", "queued", "dismissed"]);
+/** GitHub requests me by login, which judge.md already settles as mine: record that judgment without a run, also over an earlier dismissal. Team requests stay with the judge. */
+export function judgeDirect(row: Record<string, any>, login: string, at: string): boolean {
+  if (row.relevance?.verdict === "relevant" || !UNJUDGED.has(row.status)) return false;
+  row.relevance = { verdict: "relevant", reason: `GitHub requests ${login} by login`, by: "rule", at };
+  row.status = judge("candidate", true);
+  return true;
 }
 
 export const main = (argv: string[]): number =>

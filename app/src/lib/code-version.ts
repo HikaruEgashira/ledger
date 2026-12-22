@@ -23,4 +23,11 @@ export function runMergedMain(root: string, remote = "origin"): string {
   return branch === "main" ? "main" : `left:${branch}`;
 }
 
+/** Between retros: takes merged fixes on main only, and leaves whatever side branch someone is on (12/23: fixes merged at 01:27 reached serve at 07:08, about 100 runs later). */
+export function followMain(root: string, remote = "origin"): string {
+  const branch = git(root, "branch", "--show-current").stdout.trim();
+  return branch === "main" ? runMergedMain(root, remote) : `kept:${branch}`;
+}
+
+if (import.meta.main && process.argv[2] === "follow") console.log(followMain(process.argv[3] ?? process.cwd()));
 if (import.meta.main && process.argv[2] === "main") console.log(runMergedMain(process.argv[3] ?? process.cwd()));

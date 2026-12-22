@@ -11,6 +11,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 - セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
 - 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
 - Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
+- Codex は `shell_environment_policy` でコマンドに渡す環境変数を絞ることがある。引き継ぎの判定が worker を見分けられるように、`shellEnv` が `LEDGER_JOB`・`QUEUE_URL`・`QUEUE_ESCALATED` を `-c shell_environment_policy.set.*` で渡す。
 - 新しい runner は adapter を 1 つ追加し、`RUNNERS` に登録する。
 
 ## 資格情報 (credential provider)

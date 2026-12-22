@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { context, liveEvidence } from "./judge-context.ts";
+import { askedByName, context, liveEvidence, SETTLED } from "./judge-context.ts";
 import { EVIDENCE_SCRIPT, persist } from "./queue.ts";
 
 const pr = {
@@ -32,6 +32,29 @@ describe("judge evidence", () => {
     });
     expect(r.stdout.toString()).toBe('a b|prompt EVIDENCE "q" $x|');
     expect(readFileSync(exit, "utf8")).toBe("3\n");
+  });
+});
+
+describe("askedByName", () => {
+  const data = (requestedReviewer: object | null, state = "OPEN") => ({ viewer: { login: "Me" }, repository: { pullRequest: { state, reviewRequests: { nodes: [{ requestedReviewer }] } } } });
+  it("settles only an open PR that requests me by login", () => {
+    expect(askedByName(data({ __typename: "User", login: "me" }))).toBe("me");
+    expect(askedByName(data({ __typename: "User", login: "alice" }))).toBeNull();
+    expect(askedByName(data({ __typename: "Team", slug: "me" }))).toBeNull();
+    expect(askedByName(data(null))).toBeNull();
+    expect(askedByName(data({ __typename: "User", login: "me" }, "MERGED"))).toBeNull();
+    expect(askedByName(null)).toBeNull();
+  });
+  it("ends the job cleanly without starting the agent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "judge-"));
+    const bun = join(dir, "bun"), exit = join(dir, "exit");
+    writeFileSync(bun, `#!/bin/sh\nexit ${SETTLED}\n`, { mode: 0o755 });
+    const r = Bun.spawnSync(["/bin/sh", "-c", 'run() { "$@"; }; ' + EVIDENCE_SCRIPT, "sh", "/bin/sh", "-c", "echo started"], {
+      env: { ...process.env, QUEUE_BUN: bun, QUEUE_EVIDENCE: "j", QUEUE_URL: "u", QUEUE_EXIT_FILE: exit },
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).toBe("");
+    expect(readFileSync(exit, "utf8")).toBe("0\n");
   });
 });
 

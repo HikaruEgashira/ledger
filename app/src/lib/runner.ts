@@ -27,6 +27,8 @@ export interface Runner {
   pin(argv: string[], session: string): string[] | null;
   /** argv that denies these tools to the agent, or null when the runner cannot enforce a deny list. */
   deny(argv: string[], tools: string[]): string[] | null;
+  /** argv whose tool shell sees these variables too, for a runner that filters the environment it hands to commands. */
+  shellEnv(argv: string[], vars: Record<string, string>): string[];
   parse(line: string): RunnerEvent | null;
   /** Whether tier overrides (model) take effect. */
   tiered: boolean;
@@ -78,6 +80,7 @@ export const claude: Runner = {
     const i = argv.lastIndexOf("-p");
     return i < 0 ? null : [...argv.slice(0, i), "--disallowedTools", ...tools, ...argv.slice(i)];
   },
+  shellEnv: (argv) => argv,
   parse(line) {
     const o = json(line);
     if (!o) return null;
@@ -127,6 +130,11 @@ export const codex: Runner = {
   },
   pin: () => null,
   deny: () => null,
+  // shell_environment_policy.inherit = "core" drops ledger's variables, so the hand-off guard saw no worker (12/23: a second change request went out unchecked).
+  shellEnv(argv, vars) {
+    const i = argv.indexOf("exec") + 1;
+    return [...argv.slice(0, i), ...Object.entries(vars).flatMap(([k, v]) => ["-c", `shell_environment_policy.set.${k}=${JSON.stringify(v)}`]), ...argv.slice(i)];
+  },
   parse(line) {
     const o = json(line);
     if (!o) return null;
