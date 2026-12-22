@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
-import { events, runnerFor } from "./lib/runner.ts";
+import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
 import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
@@ -360,8 +360,11 @@ function zoned(y: number, mo: number, d: number, h: number, mi: number, tz: stri
 }
 
 /** If worker output shows the account's usage limit (429), when to try again; otherwise null. */
-export function rateLimitUntil(output: string, now: number): number | null {
-  const msg = events(output).findLast((e) => e.rateLimit !== undefined)?.rateLimit;
+export function rateLimitUntil(output: string, now: number, provider?: string): number | null {
+  // The shared log also contains tee'd output from other providers.
+  const runner = RUNNERS.find((r) => r.name === provider);
+  const parsed = runner ? output.split("\n").map(runner.parse) : events(output);
+  const msg = parsed.findLast((e) => e?.rateLimit !== undefined)?.rateLimit;
   if (msg === undefined) return null;
   const m = /resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i.exec(msg);
   if (!m) return now + RATE_LIMIT_FALLBACK_MS;
@@ -399,7 +402,7 @@ export const VERDICT_NUDGE =
   "前のターンは判定を記録せずに終わった。gate に残る理由は review evidence is missing だけで、その証拠を書くのがこの run の仕事である。続きから再開し、残りの差分と検証を終えて verdict を決めよ。release・監視・復旧の計画は対象 repo の workflow と差分から自分で書く。手元で動かせない検証は policy の Approval gate 5 に従う。artifact を review-artifacts/ に保存して record と gate を実行し、gate の結果に従って進めよ。承認できない具体的な理由があれば verdict を changes_requested にして record する。PR への書き込みの可否は最初の指示のとおり。";
 
 export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
-/** A usage limit belongs to one runner's account: only jobs on that runner wait it out. */
+/** A runner's configuration failure or usage limit holds only jobs on that runner. */
 export const providerPausePath = (root: string, provider: string) => join(root, `poller_rate_limit_${provider}`);
 const untilOf = (path: string, skip?: string): number => {
   const d = store.doc<{ until?: string; reason?: string }>(path, {});
@@ -414,8 +417,7 @@ export const providerPausedUntil = (root: string, provider: string): number => u
 // 126/127: the runner itself could not be executed (config or PATH broken), so no session ran.
 export const launchFailed = (code: number | null) => code === 126 || code === 127;
 
-// EX_CONFIG (sysexits 78): the runner itself is misconfigured (e.g. a missing login token), so every job dies the same way.
-// Like a 429 it says nothing about the PR: pause the queue instead of spending each job's attempts.
+// EX_CONFIG (sysexits 78) signals runner misconfiguration. Retry without spending a PR attempt.
 export const CONFIG_PAUSE_MS = 15 * 60_000;
 export const configFailed = (code: number | null) => code === 78;
 
@@ -473,15 +475,15 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     }
   }
   if (code !== 0) {
-    // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
-    const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(output, Date.now());
+    const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(output, Date.now(), job.provider);
     if (until) {
       job.rate_limited_until = new Date(until).toISOString();
-      const scoped = !configFailed(code) && job.provider;
-      const path = scoped ? providerPausePath(root, job.provider!) : rateLimitPath(root);
-      if (until > (scoped ? providerPausedUntil(root, job.provider!) : pausedUntil(root))) {
-        store.setDoc(path, { until: job.rate_limited_until, at: new Date().toISOString(), reason: scoped ? "provider_rate_limit" : configFailed(code) ? "worker_config_failed" : "provider_rate_limit_unscoped" });
-        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url, ...(scoped ? { provider: job.provider } : {}) }));
+      const { provider } = job;
+      const path = provider ? providerPausePath(root, provider) : rateLimitPath(root);
+      if (until > (provider ? providerPausedUntil(root, provider) : pausedUntil(root))) {
+        const reason = configFailed(code) ? "worker_config_failed" : provider ? "provider_rate_limit" : "provider_rate_limit_unscoped";
+        store.setDoc(path, { until: job.rate_limited_until, at: new Date().toISOString(), reason });
+        console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url, reason, provider }));
       }
     }
   }
@@ -578,8 +580,7 @@ const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_
 let lastGithubBlock: string | null = null;
 function startBudget(root: string, running: number, now: number): number {
   if (!readWorkerReadiness(root).ready) return 0;
-  // While the account is over its usage limit every worker dies at once: settle exits but start nothing.
-  // Account switching is the worker_command's job (e.g. a wrapper that retries on another login); this only waits out a 429.
+  // Shared GitHub failures and failures with no known provider hold all starts.
   if (now < pausedUntil(root)) return 0;
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
   const gh = githubBudget(running, now, localConfig(join(root, "config/config.toml")));
@@ -596,7 +597,8 @@ function providerHold(root: string, job: Job, now: number, cfg: Record<string, a
   const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
   if (check && !checks[JSON.stringify(check.cmd)]?.ready) return `${runner.name}_preflight`;
-  return now < providerPausedUntil(root, runner.name) ? "provider_rate_limit" : null;
+  const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, runner.name), {});
+  return now < Date.parse(pause.until ?? "") ? pause.reason ?? "provider_rate_limit" : null;
 }
 
 const lastHold = new Map<string, string>();

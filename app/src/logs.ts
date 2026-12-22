@@ -116,7 +116,7 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
     out.push({ source: "alert", level: "warn", ts: pause.at ?? now, links: [], msg: `workers paused (${pause.reason ?? "provider rate limit"}) until ${pause.until}` });
   for (const name of ["claude", "codex"]) {
     const p = store.doc<Record<string, any>>(join(root, `poller_rate_limit_${name}`), {});
-    if (Date.parse(p.until) > Date.parse(now)) out.push({ source: "alert", level: "warn", ts: p.at ?? now, links: [], msg: `${name} jobs paused (usage limit) until ${p.until}` });
+    if (Date.parse(p.until) > Date.parse(now)) out.push({ source: "alert", level: "warn", ts: p.at ?? now, links: [], msg: `${name} jobs paused (${p.reason === "worker_config_failed" ? "configuration error" : "usage limit"}) until ${p.until}` });
   }
   const readiness = store.doc<WorkerReadiness | null>(workerReadinessPath(root), null);
   for (const { runner, ready } of Object.values(readiness?.runners ?? {}))
