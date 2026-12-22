@@ -9,9 +9,9 @@ theorems below therefore assume `Fair`:
   F0 (quiescence) disruptive events — pause, provider refusal, Triage asking the owner, rejection of an owner's
      evidence, reopen — happen only finitely often.
   F1 (responsiveness) while the run is not terminal, some actor eventually takes a step. On a host this is the
-     conjunction of: the provider hold turns into a probe after REFUSAL_PROBE_MS (src/reconcile.mjs refusalState);
-     the overdue / hourly passes re-dispatch a queued Issue (scripts/review_worker.py STALE_QUEUED, the reconcile
-     schedule); a dispatched agent ends within its workflow deadline; the owner eventually answers a
+     conjunction of: the provider hold turns into a probe after REFUSAL_PROBE_MS (src/reconcile.ts refusalState);
+     the overdue / hourly passes re-dispatch a queued Issue (src/invoke.ts providerHold and the
+     reconcile schedule); a dispatched agent ends within its workflow deadline; the owner eventually answers a
      human_required / backlog Issue (retry, evidence, information or close).
 
 Nothing else is assumed (no proof holes, no added axioms; check.sh enforces it). Under F0 ∧ F1 every run reaches a terminal state and stays there,

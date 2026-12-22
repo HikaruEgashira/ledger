@@ -142,7 +142,8 @@ name = "team-authors"
 authors = ["teammate-login"]
 repos = ["example-org/another-repo"]
 
-# A worker that hits the Claude usage limit (429) pauses every start until the reset it names.
+# A usage limit (429) pauses starts on the identified runner until reset.
+# If the runner is unknown, the pause applies to all workers.
 # To keep going on another login, put a wrapper in worker_command that retries the run there; the queue does not switch accounts.
 
 # Optional: read-only AWS profiles task workers may use, by account ID (app/src/aws-profiles.ts).

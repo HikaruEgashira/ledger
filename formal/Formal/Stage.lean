@@ -1,8 +1,7 @@
 /-
-Issue stage classifier. Mirrors `issueStage` in packages/core/src/stage.ts (and the identical copy in
-a host src/ledger.mjs) line for line, and `withStoredLabels`' factory:held → factory:paused view
-(a host src/ledger.mjs). The conformance executable (Conformance.lean) prints this function's table over
-every combination of the label vocabulary below; CI compares it with the TypeScript implementations.
+Issue stage classifier. Mirrors `issueStage` in packages/core/src/stage.ts. The conformance executable
+(Conformance.lean) prints its table over every combination of the label vocabulary below. A host tests
+the precedence of structured state in src/ledger.ts `issueStageOf` separately.
 -/
 namespace Formal
 
@@ -47,8 +46,7 @@ def issueStage (i : IssueLike) : IssueStage :=
   else if has "factory:queued" || has "ready-for-doing" then .queued
   else .triage
 
-/-- a host src/ledger.mjs `withStoredLabels`: the factory's own pause (factory:held, state store only)
-reads as factory:paused. The check there is case-sensitive, so it is here too. -/
+/-- The label model reads factory:held as factory:paused, with case-sensitive matching. -/
 def storedView (labels : List String) : List String :=
   if labels.contains "factory:held" && !labels.contains "factory:paused" then labels ++ ["factory:paused"] else labels
 

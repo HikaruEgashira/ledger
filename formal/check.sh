@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for the whole check: proofs, no sorry / extra axioms, model.json up to date, core conformance.
-# Run from anywhere: formal/check.sh. Needs elan (lean-toolchain pins the version) and Node >= 22.
+# Run from anywhere: formal/check.sh. Needs elan (lean-toolchain pins the version) and Bun.
 set -euo pipefail
 cd "$(dirname "$0")"
 lake build
