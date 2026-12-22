@@ -412,6 +412,10 @@ export const configFailed = (code: number | null) => code === 78;
 // The write token lost the org's SAML grant: every approve 403s until a human re-authorizes it, so reviews only burn the usage limit.
 export const WRITE_REVOKED_RE = /Resource protected by organization SAML enforcement|token's access was revoked/;
 
+// Every worker shares one GitHub token: a run that stopped on its rate limit judged nothing, and the next start would hit the same limit.
+export const GH_RATE_LIMIT_RE = /API rate limit (?:already )?exceeded|secondary rate limit/i;
+export const GH_RATE_PAUSE_MS = 15 * 60_000;
+
 /** The file from `offset` on, without loading what precedes it (worker.log runs to gigabytes). */
 function readFrom(path: string, offset: number): string {
   if (!existsSync(path)) return "";
@@ -449,6 +453,15 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       console.log(JSON.stringify({ event: "WRITE_TOKEN_REVOKED", until: new Date(until).toISOString(), url }));
     }
   }
+  if (!job.rate_limited_until && GH_RATE_LIMIT_RE.test(finalMessage(output, session))) {
+    // Whatever the exit code, wait the limit out host-wide instead of resuming or spending an attempt.
+    const until = Date.now() + GH_RATE_PAUSE_MS;
+    Object.assign(job, { exit_code: 1, rate_limited_until: new Date(until).toISOString() });
+    if (until > pausedUntil(root)) {
+      store.setDoc(rateLimitPath(root), { until: job.rate_limited_until, at: new Date().toISOString(), reason: "github_rate_limit" });
+      console.log(JSON.stringify({ event: "RATE_LIMITED", until: job.rate_limited_until, url, reason: "github_rate_limit" }));
+    }
+  }
   if (code !== 0) {
     // Output of concurrent workers interleaves, but the usage limit is account-wide, so any 429 since this start means this run hit it too.
     const until = configFailed(code) ? Date.now() + CONFIG_PAUSE_MS : rateLimitUntil(output, Date.now());
@@ -474,7 +487,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     }
   }
   // Resuming keeps the diff already read; a new run would read it all again and stop at the same place.
-  if (code === 0 && !job.kind && !job.nudged && !job.escalate && job.session_id && undecided(store.rows<Row>(join(root, "pull_requests")).find((r) => r.url === url), root)) {
+  if (code === 0 && !job.rate_limited_until && !job.kind && !job.nudged && !job.escalate && job.session_id && undecided(store.rows<Row>(join(root, "pull_requests")).find((r) => r.url === url), root)) {
     Object.assign(job, { nudge_session: job.session_id, nudged: true, exit_code: 1 });
     console.log(JSON.stringify({ event: "VERDICT_MISSING", url, attempt: job.attempts, at: new Date().toISOString() }));
   }

@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { readRuns } from "./lib/run-budget.ts";
 import { skillRef } from "./lib/extensions.ts";
@@ -517,6 +517,22 @@ describe("usage limit", () => {
     const before = Date.now();
     recordExit(root, T(1).url, 9, 0);
     expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
+  });
+  it("waits out a GitHub rate limit host-wide on a clean exit, without resuming or spending an attempt", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-ghrate-"));
+    const r = plan({}, [T(1)], 0, dead);
+    Object.assign(r.queue[T(1).url], { pid: 9, session_id: "s1" });
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), JSON.stringify({ type: "result", session_id: "s1", result: "レビューを書けませんでした。`API rate limit exceeded` のため止めました。" }) + "\n");
+    store.setMap(queuePath(root), r.queue);
+    const before = Date.now();
+    recordExit(root, T(1).url, 9, 0);
+    expect(pausedUntil(root)).toBeGreaterThanOrEqual(before + GH_RATE_PAUSE_MS);
+    const job = readQueue(root)[T(1).url]!;
+    expect(job.nudged).toBeFalsy();
+    const s = plan(readQueue(root), [T(1)], before + 1, dead);
+    expect(s.start).toEqual([]);
+    expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0 });
   });
   it("pauses only the runner whose account hit its usage limit", () => {
     const root = mkdtempSync(join(tmpdir(), "queue-429-"));
