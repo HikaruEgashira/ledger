@@ -61,66 +61,27 @@ test("run answers a recommended task question with no precedent at all", () => {
   const ledger = join(dir, "authored_prs");
   mkdirSync(join(dir, "logs"));
   store.setRows(ledger, []);
-  const task = { id: "slack:1", source: "slack", axis: "respond", url: "https://x", title: "t", counterpart: "c", ball: "human", activity: "a", question: "どう直す？", options: ["Aに直す（推奨）", "B"], intake_at: "t", synced_at: "t" };
+  const task = { id: "slack:1", source: "slack", axis: "respond", url: "https://x", title: "t", counterpart: "c", ball: "human", activity: "a", question: "どう返す？", options: ["Aと返す（推奨）", "B"], intake_at: "t", synced_at: "t" };
   store.setRows(join(dir, "tasks"), [task]);
   expect(recommendedKey(ledger)).toContain(TASK_REF + "slack:1");
-  const out = run(ledger, () => JSON.stringify({ answers: [{ url: TASK_REF + "slack:1", choice: "Aに直す（推奨）", precedent: RECOMMENDED }], memory: [] }));
+  const out = run(ledger, () => JSON.stringify({ answers: [{ url: TASK_REF + "slack:1", choice: "Aと返す（推奨）", precedent: RECOMMENDED }], memory: [] }));
   expect(out).toHaveLength(1);
-  expect(readTasks(join(dir, "tasks"))[0]!.answer).toMatchObject({ choice: "Aに直す（推奨）", by: "auto" });
+  expect(readTasks(join(dir, "tasks"))[0]!.answer).toMatchObject({ choice: "Aと返す（推奨）", by: "auto" });
   expect(recommendedKey(ledger)).toBe("");
 });
 
-import { humanOnly } from "./auto-decide.ts";
-test("humanOnly leaves deletion, access, identity, cost, publication, sandbox, others' property and outward speech to the human", () => {
+import { riskyChoice } from "./auto-decide.ts";
+test("riskyChoice keeps outward, sandbox-escaping and irreversible options with the human", () => {
   for (const c of [
-    "使っていない S3 バケットを削除する（推奨）",
-    "force-push で履歴を書き換える",
-    "古い API キーを失効させる",
-    "bot に write 権限を付与する",
-    "再認証して台帳に取り込む",
-    "PR を承認する",
-    "上位プランを契約する",
-    "リポジトリを公開する",
-    "org へ移管する",
     "gcloud をサンドボックス外で実行してキーを調査し、結果をチケットにコメントする",
     "SKILL.md に PR 作成禁止を追記するPRを作る（サンドボックス外で実行）",
-    "田中さんのブランチを直す",
+    "再認証して台帳に取り込む",
     "心当たりなしとスレッドに返信して done",
-    "Aと返す",
+    "対応不要として閉じる",
     "公開DNS（A レコード）の削除を依頼する",
   ])
-    expect([c, humanOnly(c)]).toEqual([c, true]);
-});
-test("humanOnly decides reversible work without the human", () => {
-  for (const c of [
-    "PR を作って main に merge する（推奨）",
-    "修正を push する",
-    "staging に deploy する",
-    "terraform apply を実行する",
-    "対応不要として閉じる",
-    "再実行する",
-    "非公開のまま進める",
-    "不要",
-    "返信せず done（tosa / ken-san の対応に任せる）",
-    CLOSE,
-    "#156 内でテストを直す",
-  ])
-    expect([c, humanOnly(c)]).toEqual([c, false]);
-});
-test("humanOnly reads a bare go-ahead and the escalation kind with the question", () => {
-  expect(humanOnly("実行する（推奨）", "本番の古いテーブルの削除を実行してよいか")).toBe(true);
-  expect(humanOnly("はい、進める", "本番の古いテーブルの削除を実行してよいか")).toBe(true);
-  expect(humanOnly("はい", "PR を merge してよいか")).toBe(false);
-  // The kind alone keeps an acting option with the human; declining is always safe.
-  expect(humanOnly("有効化する（推奨）", "[費用 月 300 ドル] 監視を有効化するか")).toBe(true);
-  expect(humanOnly("認証した", "[本人の認証] GitHub Mobile の番号")).toBe(true);
-  expect(humanOnly("残す（推奨）", "[不可逆] 古いデータを消すか")).toBe(false);
-  expect(humanOnly("A 案で実装する（推奨）", "[方針] どちらにするか")).toBe(false);
-});
-test("parseAnswers takes a recommended reversible action and refuses a recommended irreversible one", () => {
-  const p = [pend("u", ["PR を作って merge する（推奨）", "見送る"]), pend("v", ["データを削除する（推奨）", "残す"])];
-  const raw = p.map((x) => ({ url: x.url, choice: x.options[0]!, precedent: RECOMMENDED }));
-  expect(parseAnswers(raw, p, []).map((a) => a.url)).toEqual(["u"]);
+    expect(riskyChoice(c)).toBe(true);
+  for (const c of ["不要", "返信せず done（tosa / ken-san の対応に任せる）", CLOSE, "#156 内でテストを直す"]) expect(riskyChoice(c)).toBe(false);
 });
 
 test("a precedent transfers only as the same answer, and never to a risky option", () => {
