@@ -106,7 +106,7 @@ Each run:
 
 1. Read the checklist and the live state of every linked PR (`gh pr view`). Merged is not applied: for infra repos a step is satisfied only when its apply or deploy is proven (the apply workflow succeeded on the merge commit, or the release shows the new version), never by merge alone.
 2. Tick the steps whose evidence you just read (`- [x]`, with the PR or run URL).
-3. Take the first unticked step whose `needs:` are satisfied and do exactly that one step as in "Changes as pull requests" (PR as the user, reviewer and Slack request per the user's instructions, auto merge where the repository allows it). `link` every PR you create to this task.
+3. Take the first unticked step whose `needs:` are satisfied and do exactly that one step as in "Changes as pull requests" (PR as the user, Slack request per the user's instructions, auto merge where the repository allows it). `link` every PR you create to this task.
 4. Record: `record <ID> --ball theirs --follow-up <ISO> --note "<step> 待ち: <what it waits on>"`. Follow-up = next business day 10:00 JST, or 1 hour when it waits on CI or apply. The queue runs you again when a linked PR changes state or the timer fires.
 5. When every step is ticked and the ticket's outcome is verified on the real system (the feature works, the monitor is clean), move the ticket to Done and `record --ball done`. Nothing else closes an owned ticket.
 
@@ -122,7 +122,7 @@ A task whose thread root is a monitoring alert (CloudWatch alarm, error-rate ale
 4. Decide:
    - Already fixed and deployed, and the metric has been clean since: reply in the alert thread with the cause in one line and the fixing PR, then `record --ball done`.
    - Transient outside the user's control (an upstream outage that recovered): reply with the cause and evidence, then `record --ball done`.
-   - A code or config fix within the user's role: make it a pull request as in "Changes as pull requests" (reviewer = whoever reviewed recent PRs on the same path, ticket per the user's instructions), reply in the alert thread with the reviewer's mention and the PR link, then `record --ball theirs` with a follow-up.
+   - A code or config fix within the user's role: make it a pull request as in "Changes as pull requests", follow the user's instructions for the ticket, reply in the alert thread with the PR link, then `record --ball theirs` with a follow-up.
    - Findings that settle it: reply in the alert thread with the measured ones, then `record --ball done`. When the cause stays unconfirmed, the reply carries only what was measured; the open part goes to `--note`. This is the default; do not dispatch to ask whether to report.
    - Otherwise (a decision only the user can make: an owner to chase, a fix outside the user's role, deleting a resource), dispatch with what you found and concrete options, the recommended one marked `（推奨）`. One option is always to reply in the alert thread with the findings as handled; never offer a silent done.
 5. Recovery (OK) notices: done, unless the same alarm keeps flapping, which is itself the investigation.
@@ -149,7 +149,7 @@ When the request is a code or configuration change (add an allowlist entry, fix 
 1. Work in `respond-workspaces/<owner>/<repo>-task-<short id>` (gitignored): clone the repository there, branch from the default branch, never touch the read-only `repositories/` checkouts.
 2. Make the smallest change the evidence justifies, following the repository's own instructions (CLAUDE.md/AGENTS.md, CODEOWNERS, PR template). A change that "might help" is a hypothesis and does not ship. Narrow anything broad (an IP range, a permission) to what the evidence supports, and say so in the PR.
 3. Commit with the repository's normal signing and push with a normal non-force push to the new branch. If signing or authentication fails, dispatch; never bypass it.
-4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the labels and reviewers the repository and the user's instructions require.
+4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the required labels. Follow the owner's [review request policy](../respond-authored-prs/SKILL.md#stacks).
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
 The PR then lives in the own-PR ledger like any other; do not review or merge it here. When the change needs a choice the thread did not settle, handle it as in "Proactive pull requests" below.
@@ -159,7 +159,7 @@ The PR then lives in the own-PR ledger like any other; do not review or merge it
 When a thread raises a problem that a code or config change within the user's reach would fix (a complaint such as 「多すぎない？」, a noisy notification, an error, something the counterpart wants next, a 「検討します」 I wrote), open the PR instead of replying with an offer or a plan. Nobody needs to ask, and taking it on is not a precondition: 「PR出しました」 beats 「PR出しましょうか？」 or 「検討します」.
 
 1. Follow "Changes as pull requests" steps 1-4, finding the repository and path from the thread, the system's code (see "Read the system's code") and recent similar PRs.
-2. Where the thread left a choice open, take the option most consistent with existing code and list the open choices under `## Scope`. Ready, not draft; reviewer = the person who raised it when they have a GitHub login, else whoever reviewed recent PRs on the same path.
+2. Where the thread left a choice open, take the option most consistent with existing code and list the open choices under `## Scope`.
 3. Reply in the thread with a mention of who raised it, one line on what the PR changes, and the link; `link` the PR and record `theirs` with a follow-up.
 
 Dispatch only when the fix is outside the user's role, irreversible, or no repository can be identified after searching; a reply without a PR is the fallback, not the default.
