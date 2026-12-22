@@ -36,7 +36,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
 - 可逆な作業では人を待たない（自律度）
   - pstack: `principle-never-block-on-the-human`、`poteto-mode` の Autonomy（進めてから提示する、実験で決められる分岐は聞かない、No も正当な答え、不可逆な操作だけ止まる）
   - ledger: `respond-tasks/references/human-decisions.md`（全 respond worker 共通）と `review-ledger-prs` の手順 3。読む・実行する・小さな probe で決まる分岐は dispatch しない。推奨を採用して進める既存の規則に加える
-  - 境界: 不可逆な操作（force-push、データ削除、deploy、第三者への本人名義の発言）、policy 上の判断、intent を超える scope、`for` 付き task の本人名義の操作、review-only は変えない
+  - 境界は [Human decisions](../skills/respond-tasks/references/human-decisions.md#escalation-scope) に従う。依頼範囲内で復旧手段があるデプロイは進める（[#272](https://github.com/HikaruEgashira/ledger/pull/272)）。`for` 付き task の本人名義の操作と review-only の扱いは各 skill に従う
 
 - 文章の規則
   - pstack: `unslop`、`technical-writing`

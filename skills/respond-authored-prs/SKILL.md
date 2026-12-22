@@ -17,7 +17,7 @@ The first task's description starts with `目標:` and restates the PR's intent 
 
 The job is done only when the ball is with someone else:
 
-- every reviewer is pending (yellow) again, or the PR is ready to merge, or
+- every requested review is already pending, or the PR is ready to merge, or
 - you dispatched the PR to the human (see below), or
 - you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
   when the next move is someone else's (approval, a base fix, an answer you carried out)
@@ -88,12 +88,15 @@ signing or authentication fails, stop and dispatch; never bypass it, and never c
 
 Stack members are only PRs that are authored by the authenticated user and not draft. A PR authored by anyone else, or any draft (including your own), is never a stack member, even when this PR's base branch is its head: do not push to its branch, merge into it, comment on it, request reviews on it, or close it. Check `author.login` and `isDraft` with `gh pr view` before touching any PR other than the one in the prompt.
 
-Own stacked PRs (base→head chained in one repo) are approved first and merged together later, so every operation except merging applies to the whole stack: pushing to, resolving, and re-requesting review on any member is in scope.
+Own stacked PRs (base→head chained in one repo) are approved first and merged together later. Pushing fixes and resolving threads on any member is in scope.
 - `re_request`: a reviewer responded without an approval that counts. Handle
-  every unresolved thread and review comment, then re-request review from those
-  reviewers so they are pending again.
-- `needs_reviewer`: nobody is pending and no approval counts. Do not request a review from anyone: the user
-  ruled it out on 2026-11-29 because the request only disturbs people. `park <URL> --note "waits: approval"`.
+  every unresolved thread and review comment, then check the live PR again.
+  When approval is the remaining blocker, `park <URL> --note "waits: approval"`.
+- `needs_reviewer`: nobody is pending and no approval counts. When approval is
+  required, `park <URL> --note "waits: approval"`.
+
+The owner asked on 2026-11-29 to stop sending review requests. That applies to
+initial requests and re-requests. Reply to existing review comments as usual.
 
 ## Judging review comments (including CodeRabbit and other bots)
 
