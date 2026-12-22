@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitWrites, isDelegate, OVERRIDE, preToolUse, sharedCheckout } from "./checkout-guard";
 
@@ -21,6 +21,12 @@ describe("gitWrites", () => {
   test("ignores reads", () => {
     for (const c of ["git status", "git log --oneline", "git fetch", "git stash list", "git branch", "git tag", "git worktree add ../w b", "echo git commit"])
       expect(gitWrites(c, "/x")).toEqual([]);
+  });
+  test("leaves out a write whose directory the shell decides", () => {
+    for (const c of ["cd $TMPDIR/pr && git reset --hard", 'git -C "$W" checkout x', "cd $(mktemp -d) && git commit -m x", "cd $W && cd sub && git add ."])
+      expect(gitWrites(c, "/x")).toEqual([]);
+    expect(gitWrites("cd $W && cd /a && git add .", "/x")).toEqual([{ dir: "/a", sub: "add" }]);
+    expect(gitWrites("cd $HOME/r && git add .", "/x")).toEqual([{ dir: join(homedir(), "r"), sub: "add" }]);
   });
   test("skips heredoc bodies", () => expect(gitWrites("cat <<'EOF' > f\ngit commit -m x\nEOF\ngit status", "/x")).toEqual([]));
   test("branch delete is a write", () => expect(gitWrites("git branch -D x", "/x")).toEqual([{ dir: "/x", sub: "branch" }]));

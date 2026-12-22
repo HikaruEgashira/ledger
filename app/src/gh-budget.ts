@@ -1,7 +1,7 @@
 // Per-agent GitHub API budget. Every agent on this Mac (ledger workers, T3 delegates, any
 // Claude session) shares one personal 5000/h REST limit; one agent looping on `gh` drained it for all of them. The gh
 // wrapper (dotfiles ai-sandbox.nix) calls `gate` before each personal-token call: an agent gets PER_AGENT calls in any
-// sliding hour, and past that it waits (or fails) alone while the others keep their share.
+// sliding hour. Past that the wrapper reads the account's remaining limit and stops the agent only when it is under the reserve.
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
