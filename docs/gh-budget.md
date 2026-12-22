@@ -8,7 +8,7 @@
 | --- | --- |
 | gh wrapper (dotfiles `modules/programs/harness/ai-sandbox.nix`) | 個人 token で叩く呼び出しの前に `bun app/src/gh-budget.ts gate <担当>` を呼ぶ。担当は `LEDGER_AGENT`、無ければ `CLAUDE_CODE_SESSION_ID` |
 | `app/src/gh-budget.ts` | 担当ごとに直近 1 時間の呼び出し時刻を `~/.local/state/ledger/gh-budget/<担当>.log` に持つ。`GH_BUDGET_PER_AGENT` (既定 500) 未満なら通す。超えたら exit 75 と、窓が空くまでの秒数を返す |
-| 超えた担当 | 待ちが `GH_BUDGET_WAIT_MAX` 秒 (既定 300) 以内なら sleep して続ける。それより長ければ exit 75 で失敗する。ほかの担当は自分の枠で動き続ける |
+| 超えた担当 | アカウントの実残量 (REST と GraphQL の少ない方) が `GH_BUDGET_RESERVE` (既定 1000) 以上なら、wrapper はそのまま通す。下回るときだけ止める。待ちが `GH_BUDGET_WAIT_MAX` 秒 (既定 300) 以内なら sleep して続ける。それより長ければ exit 75 で失敗する。ほかの担当は自分の枠で動き続ける |
 | 別 token への退避 | 一部の owner の repo は wrapper が GitHub App bot の installation token を発行して使う |
 | ledger の queue (`lib/github-budget.ts`) | 残量が reserve (既定 1000) を下回ったら新しい job を起動しない |
 
@@ -16,7 +16,7 @@
 
 ## 指標
 
-予算超過は SQLite の `gh_budget` テーブルに 1 行ずつ記録する。
+枠の超過は、残量があって通した呼び出しも含めて SQLite の `gh_budget` テーブルに 1 行ずつ記録する。
 
 ```sh
 sqlite3 review-factory.db "select substr(at, 1, 13), data ->> '$.agent', count(*) from gh_budget group by 1, 2"

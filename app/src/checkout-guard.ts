@@ -35,12 +35,18 @@ export const sharedCheckout = (dir: string, root = join(homedir(), "ghq")): stri
 };
 
 const words = (s: string): string[] => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
-const expand = (p: string, cwd: string) => resolve(cwd, p.replace(/^~(?=\/|$)/, homedir()));
+/** The directory a path names, or null when the shell decides it (an unknown variable, a substitution). */
+const expand = (p: string, cwd: string | null): string | null => {
+  const s = p.replace(/^~(?=\/|$)/, homedir()).replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, homedir());
+  if (/[$`]/.test(s)) return null;
+  return isAbsolute(s) ? resolve(s) : cwd === null ? null : resolve(cwd, s);
+};
 
-/** The git writes in a shell command, each with the directory it runs in (following `cd` and `git -C`). */
+/** The git writes in a shell command, each with the directory it runs in (following `cd` and `git -C`). A write whose
+ * directory cannot be known from the text is left out: guessing denied work in temporary clones. */
 export function gitWrites(command: string, cwd: string): { dir: string; sub: string }[] {
   const out: { dir: string; sub: string }[] = [];
-  let here = cwd;
+  let here: string | null = cwd;
   // A heredoc body is data (a script, a commit message), not commands run here.
   const body = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "");
   for (const part of body.split(/&&|\|\||;|\||\n/)) {
@@ -52,7 +58,7 @@ export function gitWrites(command: string, cwd: string): { dir: string; sub: str
     }
     const g = w.indexOf("git");
     if (g < 0 || (g > 0 && !["command", "exec", "env", "time", "nice", "sudo"].includes(w[g - 1]))) continue;
-    let dir = here;
+    let dir: string | null = here;
     let i = g + 1;
     for (; i < w.length && w[i].startsWith("-"); i++) {
       if (w[i] === "-C" && w[i + 1]) dir = expand(w[++i], dir);
@@ -64,7 +70,7 @@ export function gitWrites(command: string, cwd: string): { dir: string; sub: str
       // `git stash list|show` and `git tag` with no name only read.
       if (sub === "stash" && ["list", "show"].includes(w[i + 1])) continue;
       if (sub === "tag" && (w.length === i + 1 || ["-l", "--list"].includes(w[i + 1]))) continue;
-      out.push({ dir, sub });
+      if (dir !== null) out.push({ dir, sub });
     }
   }
   return out;
@@ -97,9 +103,9 @@ export function preToolUse(input: HookInput, env: Record<string, string | undefi
       top,
       sub,
       reason:
-        `共有の checkout ${top} で \`git ${sub}\` は禁止。担当専用の worktree を作り、そこで作業せよ: ` +
+        `共有の checkout ${top} での \`git ${sub}\` を止めた。ほかの担当と同じ checkout を使うと、branch や stash を互いに書き換えてしまう。担当専用の worktree なら続けられる: ` +
         `\`cd ${top} && gh wt add --new <branch>\` の後、表示された worktree に cd して続ける。` +
-        `共有の checkout では読み取り (status, log, diff, fetch) のみ許す。この制限を回避しようとしてはならない。`,
+        `読み取り (status, log, diff, fetch) は共有の checkout でも通る。`,
     };
   }
   return null;
