@@ -52,6 +52,10 @@ signing or authentication fails, stop and dispatch; never bypass it, and never c
 
 `bun app/src/authored-prs.ts list --all | grep <URL>` shows the reason.
 
+- Any reason: first read the human reviews (their body text too, not only threads) and comments
+  nobody answered yet, and handle them as under `re_request`. The reason names only one blocker, and
+  a review that arrived after your question restarts this run. A blocker you cannot clear, such as
+  unreadable CI logs, holds back only the steps that need it: finish the rest before dispatching.
 - `ci_failed`: every shipped line traces to evidence. Reproduce the failure from the
   check logs (locally when the repo allows it), rule out candidate causes until one
   survives, then fix where the system first went wrong. A retry, clamp, swallowed
