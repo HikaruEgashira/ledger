@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -503,7 +506,11 @@ describe("connector blocked", () => {
   it("classifies unreachable-connector notes by the source named next to the failure", () => {
     expect(blockedSource("認証・アクセス不足: Slack MCPツールがこの実行環境に公開されておらず", "jira", sources)).toBe("slack");
     expect(blockedSource("Jira API token 未設定で本文を読めず、Jira MCP も利用不可。", "slack", sources)).toBe("jira");
-    expect(blockedSource("Slack依頼スレッドを確認。Google Drive MCPがこの実行環境に無くDDを読めない", "slack", sources)).toBe("slack");
+    expect(blockedSource("Slack依頼スレッドを確認。Google Drive MCPがこの実行環境に無くDDを読めない", "slack", sources)).toBe("google-drive");
+    expect(blockedSource("この実行環境に Google Docs/Drive コネクタがなく文書を読めない", "jira", sources)).toBe("google-docs");
+    expect(blockedSource("Google Drive / Docs / Sheets コネクタがこのセッションにありません", "jira", sources)).toBe("google-drive");
+    expect(blockedSource("Atlassian Jira MCP が利用できない", "slack", sources)).toBe("jira");
+    expect(blockedSource("Jira コネクタで確認済み。相手の返信がない", "jira", sources)).toBeNull();
     expect(blockedSource("返信済み。相手の確認待ち", "slack", sources)).toBeNull();
   });
   it("sends blocked tasks again once their source answered a sync, and only those", () => {
@@ -534,6 +541,28 @@ describe("connector blocked", () => {
     expect(releaseBlocked([r], "jira", sources, at + 3_600_000)).toEqual([]);
     expect(releaseBlocked([r], "slack", sources, at + 86_400_000)).toEqual(["a"]);
     expect(r).toMatchObject({ ball: "mine", blocked_on: undefined });
+  });
+  it("backs off resends for a tool no sync can prove, until the source moves", () => {
+    const day = 86_400_000, at = Date.parse("2026-12-01T00:00:00Z");
+    const r = { id: "a", source: "jira", ball: "mine", activity: "1" } as TaskRow;
+    const sent: number[] = [];
+    for (let d = 0; d <= 12; d++) {
+      if (!r.blocked_on) r.blocked_on = { source: "doc-viewer", since: new Date(at + d * day).toISOString() };
+      if (releaseBlocked([r], "jira", sources, at + d * day).length) { sent.push(d); r.blocked_on = { source: "doc-viewer", since: new Date(at + d * day).toISOString() }; }
+    }
+    expect(sent).toEqual([1, 2, 4, 8, 12]);
+    r.activity = "2";
+    expect(releaseBlocked([r], "jira", sources, at + 13 * day)).toEqual(["a"]);
+    expect(r.released?.count).toBe(1);
+  });
+  it("parks on the missing document viewer even when the worker names the task's own source", () => {
+    const dir = mkdtempSync(join(tmpdir(), "blocked-")), path = join(dir, "tasks");
+    const run = (id: string, ...a: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), "record", id, "--ledger", path, ...a]).stdout.toString();
+    writeTasks(path, ["jira:X-1", "jira:X-2"].map((id) => ({ ...merge([], [I()], now).rows[0]!, id, source: "jira" })));
+    const note = "Google Drive MCPがなく、リンク先を読めない";
+    expect(run("jira:X-1", "--ball", "mine", "--blocked-on", "jira", "--note", note)).toContain("google-drive");
+    expect(run("jira:X-2", "--ball", "theirs", "--follow-up", "2026-12-24T01:00:00Z", "--note", note)).toContain("theirs");
+    rmSync(dir, { recursive: true, force: true });
   });
   it("reads each source's excluded scopes once per pass", () => {
     const read: string[] = [];

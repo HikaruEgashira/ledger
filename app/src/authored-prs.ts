@@ -578,7 +578,7 @@ export function mergeView(repository: string, number: number, run: (args: string
 }
 
 /** Leaves draft only after re-checking the Definition of Ready on the live PR; workers never call `gh pr ready` themselves. */
-export function markReady(url: string, run: (args: string[]) => string = gh): number {
+export function markReady(url: string, run: (args: string[]) => string = gh, write = run): number {
   const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
   if (!m) throw new Error(`not a pull request URL: ${url}`);
   const { live, viewer } = mergeView(m[1]!, Number(m[2]), run);
@@ -591,7 +591,7 @@ export function markReady(url: string, run: (args: string[]) => string = gh): nu
     console.log(`not-ready\t${url}\t${unmet.join("; ")}`);
     return 1;
   }
-  run(["pr", "ready", url]);
+  write(["pr", "ready", url]);
   console.log(`ready\t${url}`);
   return 0;
 }
@@ -639,11 +639,16 @@ function readFailed(ledger: string): Record<string, string> {
   return store.map(failedPath(ledger));
 }
 
-function gh(args: string[]): string {
-  let r = exec(["gh", ...args], { timeoutMs: 120_000 });
+/** The default token may be read-only; writes on own PRs use the app configured for them. */
+const ghWrite = (args: string[]): string => {
+  const app = localConfig().authored_auto_merge_app;
+  return gh(args, typeof app === "string" && app ? { ...process.env, GHTKN_APP: app } : undefined);
+};
+function gh(args: string[], env?: Record<string, string | undefined>): string {
+  let r = exec(["gh", ...args], { timeoutMs: 120_000, env });
   for (let i = 0; args[0] === "api" && r.code !== 0 && i < 3 && (r.timedOut || /HTTP 5\d\d|timeout/i.test(r.stderr)); i++) {
     Bun.sleepSync(2 ** i * 1000);
-    r = exec(["gh", ...args], { timeoutMs: 120_000 });
+    r = exec(["gh", ...args], { timeoutMs: 120_000, env });
   }
   if (r.code !== 0) throw new Error(`gh ${args[0]} failed${r.timedOut ? " (timeout)" : ""}: ${r.stderr.split("\n").filter((l) => !/WRN|(?:ipg|vpng)_check|agent-guard/.test(l)).join(" ").trim()}`);
   return r.stdout;
@@ -767,7 +772,7 @@ if (import.meta.main) {
     console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT|parked URL|dor URL|ready URL}");
     process.exit(2);
   }
-  if (cmd === "ready") process.exit(markReady(positionals[1]!));
+  if (cmd === "ready") process.exit(markReady(positionals[1]!, (a) => gh(a), ghWrite));
   if (cmd === "dor") {
     const r = readAuthored(values.ledger!).find((x) => x.url === positionals[1]);
     console.log(r?.dor ? (r.dor.length ? r.dor.join("\n") : "ready") : "not a draft");
@@ -785,9 +790,10 @@ if (import.meta.main) {
   if (cmd === "dispatch") requireRecommendation(values.option ?? [], values["no-recommend"]);
   if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], gate(positionals[1], values.reason!, { kind: values.kind, monthlyUsd: values["monthly-usd"], planSearch: values["plan-search"] }), values.option ?? []), 0));
   if (cmd === "decision") {
+    // No answer is the usual case, not a failure: a silent exit 1 made workers give up as if the command were broken.
     const a = readDecisions(values.ledger!)[positionals[1]];
-    if (a) console.log(`question\t${a.question}\nchoice\t${a.choice}\nhead\t${a.head}\nat\t${a.at}`);
-    process.exit(a ? 0 : 1);
+    console.log(a ? `question\t${a.question}\nchoice\t${a.choice}\nhead\t${a.head}\nat\t${a.at}` : `none\t${positionals[1]}\tno human decision recorded; continue`);
+    process.exit(0);
   }
   if (cmd === "merge") process.exit(merge(values.ledger!, positionals.slice(1), values.yes!));
   const rows = cmd === "sync" ? sync(values.ledger!) : readAuthored(values.ledger!);

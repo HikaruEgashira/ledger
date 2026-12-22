@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, setDefaultTimeout } from "bun:test";
 import { completionGaps, main, removePartialPacks, setRoot } from "./deliveryctl.ts";
 import {
   MINUTE,
@@ -12,6 +12,9 @@ import {
   timestamp,
 } from "./lib/util.ts";
 import { deliveryPlanDigest, newRow, readLedger, writeLedger } from "./reviewctl/core.ts";
+
+// Each test spawns git many times, past the default 5 s on a busy host.
+setDefaultTimeout(30_000);
 
 const URL = "https://github.com/example-org/x/pull/1";
 const A = "a".repeat(40);

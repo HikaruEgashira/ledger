@@ -93,15 +93,19 @@ export interface TaskRow {
   /** The worker could not reach this source's MCP connector; the task waits until a sync proves it reachable again. */
   blocked_on?: { source: Source; since: string };
   /** Last resend after a block, and the source activity it was sent with. */
-  released?: { at: string; activity: string };
+  released?: { at: string; activity: string; count?: number };
 }
 
 /** A worker note saying a connector was unreachable (expired auth, server still starting), not a judgement about the task. */
-const BLOCKED_RE = /(?:MCP|connector|コネクタ)[^\n]{0,60}?(?:unavailable|not available|UNAUTHORIZED|\b429\b|利用不可|利用でき|使え|未提供|存在せず|無く|無い|公開されて|startup|pending)|認証(?:切れ|待ち|[・\/]?(?:アクセス|接続)?(?:不足|待ち))|authentication required|ghtkn[^\n]{0,40}?(?:socket|sock)[^\n]{0,20}?(?:拒否|denial|denied)/i;
-/** Source whose connector the note says was unreachable: a source named next to the failure, else the task's own. */
+const BLOCKED_RE = /(?:MCP|connector|コネクタ)[^\n]{0,60}?(?:unavailable|not available|UNAUTHORIZED|\b429\b|利用不可|利用でき|使え|未提供|存在せず|無く|無い|公開されて|startup|pending)|(?:MCP|connector|コネクタ)(?:が|は|も)?\s*(?:この[^\n、。]{1,12}に(?:は|も)?)?(?:な[いく]|ありません|見当たら)|認証(?:切れ|待ち|[・\/]?(?:アクセス|接続)?(?:不足|待ち))|authentication required|ghtkn[^\n]{0,40}?(?:socket|sock)[^\n]{0,20}?(?:拒否|denial|denied)/i;
+/** A multi-word product name right before the failing connector ("Google Drive MCP"); a single word may be the gateway serving a source. */
+const TOOL_RE = /([A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)+)(?:\s*\/\s*[A-Za-z0-9]+)*\s*(?:の|参照|閲覧|用)*\s*$/;
+/** Source whose connector the note says was unreachable: the tool named right before the failure, a source named near it, else the task's own. */
 export function blockedSource(text: string | undefined, own: Source, sources: string[]): Source | null {
   const m = text ? BLOCKED_RE.exec(text) : null;
   if (!m) return null;
+  const tool = TOOL_RE.exec(text!.slice(0, m.index))?.[1]?.toLowerCase();
+  if (tool) return sources.find((s) => tool.includes(s.toLowerCase())) ?? (loadSources().find((s) => s.mcp && tool.includes(s.mcp.toLowerCase()))?.name || tool.replaceAll(" ", "-"));
   const near = text!.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40).toLowerCase();
   return sources.find((s) => near.includes(s.toLowerCase())) ?? own;
 }
@@ -109,6 +113,8 @@ export function blockedSource(text: string | undefined, own: Source, sources: st
 /** A tool without a connector here (a document viewer) answers no sync, so any sync resends its tasks once a day. */
 /** A task blocked again on the same activity may lack a tool no sync can prove (a linked document's connector): one resend per day. */
 export const RESEND_MS = 86_400_000;
+/** No sync proves a tool without a connector is back, so its resends on unchanged activity back off: 1, 2, then every 4 days. */
+const resendMs = (r: TaskRow, unsynced: boolean) => (unsynced ? RESEND_MS * 2 ** Math.min(Math.max(0, (r.released?.count ?? 1) - 1), 2) : RESEND_MS);
 export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[], now = Date.now()): string[] {
   const out: string[] = [];
   for (const r of rows) {
@@ -116,8 +122,8 @@ export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[
     const on = r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources);
     const unsynced = !!r.blocked_on && !sources.includes(on!);
     if (unsynced ? now - Date.parse(r.blocked_on!.since) < RESEND_MS : on !== source) continue;
-    if (r.released && r.released.activity === r.activity && now - Date.parse(r.released.at) < RESEND_MS) continue;
-    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: unsynced ? `${on} 待ちから1日経過で再送` : `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity } });
+    if (r.released && r.released.activity === r.activity && now - Date.parse(r.released.at) < resendMs(r, unsynced)) continue;
+    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: unsynced ? `${on} 待ちから1日経過で再送` : `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity, count: r.released && r.released.activity === r.activity ? (r.released.count ?? 1) + 1 : 1 } });
     out.push(r.id);
   }
   return out;
@@ -126,7 +132,9 @@ const sourceNames = () => loadSources().map((s) => s.name);
 /** A record or dispatch whose note says the connector was unreachable parks the task instead of asking me. */
 function blockedPatch(r: TaskRow, text: string | undefined, explicit?: string): Partial<TaskRow> | null {
   if (explicit && !/^[a-z][a-z0-9-]*$/.test(explicit)) throw new Error(`--blocked-on must be a source or tool name like google-docs: ${explicit}`);
-  const src = explicit || blockedSource(text, r.source, sourceNames());
+  const sources = sourceNames(), named = blockedSource(text, r.source, sources);
+  // The task's own source given for a missing viewer of a linked document would be resent by that source's next sync.
+  const src = explicit && !(explicit === r.source && named && !sources.includes(named)) ? explicit : named;
   return src ? { ball: "mine", blocked_on: { source: src, since: new Date().toISOString() }, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: text } : null;
 }
 
@@ -918,7 +926,9 @@ if (import.meta.main) {
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
     const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
     if (blocked) throw new Error(blocked);
-    if (ball !== "done" && (v["blocked-on"] || blockedSource(v.note, "", sourceNames()) !== null)) {
+    const sources = sourceNames(), named = blockedSource(v.note, "", sources);
+    // A wait on the counterpart stands even when the note adds that some other tool was missing.
+    if (ball !== "done" && (v["blocked-on"] || (named !== null && (ball === "mine" || !named || sources.includes(named))))) {
       const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.note, v["blocked-on"])!, recorded_at: new Date().toISOString() }));
       console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
       process.exit(0);
