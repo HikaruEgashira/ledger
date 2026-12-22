@@ -118,14 +118,42 @@ and evidence fields, but omit `release_attempt`.
 ```
 
 Use phase `post_release` or `post_recovery`, and status `healthy` or
-`degraded`. `log_source` and every signal `source` must be exactly `siem`.
+`degraded`. `log_source` is `siem` (above) or `direct` (below).
+
+For `siem`, every signal `source` must be exactly `siem`.
 Analyze one continuous SIEM interval of at least 30 minutes and at least the
 plan's full observation window, whichever is longer. A healthy receipt requires
-every planned signal to be healthy and `issues` to be empty. Any relevant
-problem makes the receipt degraded and must be recorded in `issues`. The exact
-planned signal set is required; timestamps must be ordered, after merge, and
-not in the future. Direct production probes, production UI access, Datadog
-queries, and infrastructure state are not observation evidence.
+every planned signal to be healthy. The exact planned signal set is required.
+
+For `direct`, replace `signals` with `checks`, each of which exercised the
+changed function on the released target:
+
+```json
+{
+  "log_source": "direct",
+  "issues": [],
+  "checks": [
+    {
+      "name": "invoice export",
+      "method": "http-get",
+      "target": "https://app.example.com/invoices/export?month=2026-07",
+      "expected": "200 and the tax column the PR adds",
+      "actual": "200, header row contains tax",
+      "healthy": true
+    }
+  ]
+}
+```
+
+`method` is `http-get`, `http-head`, `screen`, or `read-command`. Checks only
+read: never generate load or change data. There is no minimum interval;
+`started_at` and `ended_at` are when the checks ran, after release (or recovery)
+success. A plan signal whose `source` is `direct` must appear among the checks by
+name. SIEM signals in the plan do not block a direct observation.
+
+For both, any relevant problem makes the receipt degraded and must be recorded
+in `issues`, a healthy receipt has empty `issues`, and timestamps must be
+ordered, after merge, and not in the future.
 
 ### Incident
 
@@ -175,23 +203,21 @@ address the root cause. Implementing and publishing the smallest root-cause
 remediation needs no separate user confirmation. This standing authority does
 not cover unrelated cleanup or any human-only recovery boundary.
 
-1. Resolve the original ledger PR's author from live GitHub metadata. Do not
-   infer it from commits, CODEOWNERS, or stale evidence.
-2. Never push to, amend, or force-push the reviewed PR's head branch. Use a
+1. Never push to, amend, or force-push the reviewed PR's head branch. Use a
    normal implementation checkout outside this agent's checkout, create a new
    branch, read the repository instructions, make the smallest root-cause fix,
    add a regression check, and run proportionate verification.
-3. Create a signed commit and publish a separate remediation PR through the
+2. Create a signed commit and publish a separate remediation PR through the
    repository's normal authenticated non-force push path. Link the original PR
-   and incident evidence, and request review from the original PR author. Stop
+   and incident evidence. Do not request a review from anyone. Stop
    on signing or authentication failure; never use an unsigned or alternate
    authentication fallback.
-4. Keep the original delivery row in `recovering`. An open, approved, or merged
+3. Keep the original delivery row in `recovering`. An open, approved, or merged
    remediation PR is not itself a successful recovery.
-5. After the fix is released, record a `recovery` receipt with strategy
+4. After the fix is released, record a `recovery` receipt with strategy
    `hotfix` or `compatibility`, include the remediation PR and release evidence,
    and set `deviation_reason` when it differs from the frozen plan.
-6. Complete the full SIEM-only post-recovery window and postmortem before
+5. Complete the post-recovery observation and postmortem before
    running the completion gate.
 
 The remediation PR is outside the original ledger URL's action scope. It is the
@@ -220,12 +246,11 @@ ledger manually.
 - the merge commit is known;
 - the latest release event is a plan-bound success, has a matching start event,
   and its real commit contains the reviewed merge commit;
-- the latest relevant observation is a full healthy SIEM-only post-release
-  window of at least 30 minutes; or
+- the latest relevant observation is a healthy post-release one: a direct check
+  of the changed function, or a full SIEM window of at least 30 minutes; or
 - after a failed release, degraded observation, or incident, the latest
   recovery after the latest adverse event succeeded, the latest relevant
-  observation is a full healthy SIEM-only post-recovery window of at least
-  30 minutes, and a postmortem exists after the latest incident and recovery.
+  observation is a healthy post-recovery one from either source, and a postmortem exists after the latest incident and recovery.
 
 The gate evaluates the latest coherent chronological sequence. An old success
 cannot mask a later failed/started release, degraded observation, incident, or

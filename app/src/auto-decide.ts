@@ -17,6 +17,7 @@ import {
   readHistory,
   type PendingDecision,
 } from "./authored-prs.ts";
+import { KINDS } from "./escalation.ts";
 import { localConfig } from "./lib/org.ts";
 import { decideTask, historyPath as taskHistoryPath, pendingTasks, readTasks, TASK_LEDGER } from "./tasks.ts";
 import { exec } from "./lib/util.ts";
@@ -89,9 +90,11 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
     "You auto-answer questions an agent asked about the user's own pull requests and work-tool tasks, using only the user's past answers as precedent.",
     "Answer a pending question ONLY when a past question is clearly the same kind of situation and the past choice transfers unambiguously.",
     "The answer must be copied verbatim from that pending question's options, and must be the very same text the past answer chose. A precedent only counts when it offered exactly the same options for the same kind of item; a merely similar topic is not precedent. When unsure, omit the question.",
-    "Never answer with an option that posts, replies, comments, sends, creates a PR, pushes, merges, deletes, approves, re-authenticates, or runs outside the sandbox; those always stay with the human.",
+    "Reversible work is decided without the human: creating a PR, pushing, merging, deploying, applying, closing, or running something is answered with the recommended option.",
+    "Leave to the human only an option that deletes data or resources, rewrites history, revokes or grants access, approves or authenticates as the user, spends a large amount, publishes or transfers something, runs outside the sandbox, changes what belongs to someone else, or speaks to others in the user's name (reply, comment, send, request).",
+    "Judge what the option carries out together with its question (「はい」 to a deletion is a deletion). When you cannot tell whether it is one of those, omit the question.",
     `Never answer "${HOLD}".`,
-    `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is irreversible or speaks for the user on money, people or commitments.`,
+    `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is left to the human by the rule above.`,
     "Also write the decision memory: short rules (Japanese, one line each), each restating what past answers actually chose. Give each rule the indexes of the past answers that chose it.",
     "Do not add a restriction no past answer states. In particular, never write that a kind of decision is reserved for the human, or forbidden, because it looks risky or because the question reached them. Drop such rules from the current memory.",
     "Reply with only a JSON object: {\"answers\": [{\"url\": string, \"choice\": string, \"precedent\": number | \"recommended\"}], \"memory\": [{\"rule\": string, \"precedents\": number[]}]} where precedent is the index of the past answer.",
@@ -113,10 +116,35 @@ export interface AutoAnswer {
   choice: string;
   precedent: number | typeof RECOMMENDED;
 }
-// Never auto-answered: anything that speaks outside, leaves the sandbox, touches credentials, or cannot be taken back.
-const RISKY = /サンドボックス外|sandbox|返信|投稿|送信|コメント|リアクション|スタンプ|メンション|下書き|PR\s*を?\s*(作|出|立)|push|プッシュ|merge|マージ|削除|delete|revoke|失効|承認|approve|認証|auth\b|login|ログイン|close|クローズ|閉じ|伝え|依頼|申請|招待|権限|付与|apply|deploy|デプロイ|実行/i;
+// Left to the human: what cannot be taken back, needs the user in person, or touches others. Reversible work is not listed.
+const HUMAN_ONLY = new RegExp(
+  [
+    "削除|消去|破棄|消す|delete|drop\\b|destroy|purge|truncate|rm -",
+    "force[- ]?push|強制\\s*(push|プッシュ)|履歴を書き換え(?!ず|ない)|reset --hard",
+    "失効|revoke|(鍵|キー|トークン|証明書|アカウント)[^、。]{0,8}無効|権限|付与|grant\\b|招待|アクセスを?許可",
+    "承認|approve|認証|auth\\b|login|ログイン|サインイン",
+    "費用|購入|課金|契約|支払|有料|[0-9]\\s*(円|ドル|USD)|\\$\\s*[0-9]",
+    "(?<!非)公開|publish|\\bpublic\\b|移管|譲渡|transfer",
+    "サンドボックス外|sandbox",
+    "(他人|他者|他の人|相手|さん|所有者|オーナー)\\s*の\\s*(PR|ブランチ|branch|リポジトリ|repo|Issue|チケット|設定|リソース|環境|アカウント|コード|データ|ファイル|ページ|予定)",
+    "返信|返答|と返す|投稿|送信|送る|連絡|問い合わせ|コメント|リアクション|スタンプ|メンション|伝え|依頼|申請",
+  ].join("|"),
+  "i",
+);
+/** An option that only says "go ahead" carries out what its question describes. */
+const BARE = /^((はい|yes|ok)([、,\s].*)?|(この|その|推奨)?(まま|案で|通り)?(許可|承諾|進め|実行|実施|対応|適用|反映|apply|deploy|デプロイ|merge|マージ|push)(る|する|してよい|てよい)?)$/i;
+/** The worker asked under a kind that is the human's by definition (escalation.ts gate prefixes the question with it). */
+const HUMAN_KIND = new RegExp(`^\\[(${[KINDS.cost, KINDS.irreversible, KINDS.auth, KINDS.others].join("|")})[ \\]]`);
+/** Not doing it is safe whatever the kind. */
+const DECLINE = /(しない|しません|不要|残す|維持(する)?|見送る?|やめる|待つ|据え置く|せず\s*(done|完了|終了)(に?する)?)$/;
 /** A negated action ("返信せず done", "投稿しない") is the safe side; only the affirmative wording counts. */
-export const riskyChoice = (choice: string) => choice !== CLOSE && RISKY.test(choice.replace(/[^\s、。（()）]*?(せず|しない|しません)/g, ""));
+export function humanOnly(choice: string, question = ""): boolean {
+  if (choice === CLOSE || choice === RETRY) return false;
+  const plain = choice.replace(/[（(][^（()）]*[)）]\s*$/, "").trim();
+  const affirmed = (s: string) => s.replace(/[^\s、。（()）]*?(せず|しない|しません)/g, "");
+  if (HUMAN_ONLY.test(affirmed(choice)) || (BARE.test(plain) && HUMAN_ONLY.test(affirmed(question)))) return true;
+  return HUMAN_KIND.test(question) && !DECLINE.test(plain);
+}
 /** The worker marked a recommendation: in the option itself, or by quoting the option's text in the question. */
 const recommends = (p: PendingDecision, choice: string) => choice.includes("推奨") || (p.question.includes("推奨") && p.question.includes(choice.slice(0, 20)));
 export interface MemoryRule {
@@ -165,7 +193,7 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
       !done.has(p.url) &&
       a.choice !== HOLD &&
       p.options.includes(a.choice) &&
-      !riskyChoice(a.choice) &&
+      !humanOnly(a.choice, p.question) &&
       (a.precedent === RECOMMENDED ? recommends(p, a.choice) : Number.isInteger(a.precedent) && sameSituation(p, ex[a.precedent], a.choice));
     if (ok) done.add(p!.url);
     return ok;

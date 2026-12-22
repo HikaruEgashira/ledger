@@ -15,4 +15,5 @@
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
 - `dismissed` の行は、判定より後に自分への直接依頼が来ると `candidate` に戻り、judge をやり直します。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
+- `post_release_monitoring` と `recovered_monitoring` は、変更した機能を本番で直接・読み取りで確かめた結果か、30 分以上の SIEM ログの分析のどちらかで完了します。直接確かめた場合は待ち時間がありません。
 - `delivery_abandoned` は、承認済みの delivery plan がない merge、merge から 3 日経過、release workflow がない場合です。

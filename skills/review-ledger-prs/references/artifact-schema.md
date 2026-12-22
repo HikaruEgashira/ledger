@@ -85,10 +85,11 @@ The delivery plan is mandatory before approval. `mode: "not_applicable"`
 requires a concrete release reason, no signals, and
 `preferred_strategy: "not_applicable"` with empty procedure/verification lists.
 Otherwise, identify the real release path, a monitoring window of at least 30
-minutes, every health/failure signal available from SIEM, and a reversible
-recovery procedure. Use exactly `siem` as every monitoring signal's `source`.
-Release monitoring must not depend on direct production access, Datadog, or
-another log source.
+minutes (it applies to SIEM monitoring only), the health/failure signals, and a
+reversible recovery procedure. Each signal's `source` is `siem` for a log signal,
+or `direct` for a read-only check of the changed function on the released target
+(production URL, screen, or read command). When the target has no SIEM logs, plan
+`direct` signals only.
 
 For `github-actions`, `delivery.release.identifier` is the exact workflow name
 reported by `gh run view --json workflowName`. Monitoring signal names must be
