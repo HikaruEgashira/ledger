@@ -29,7 +29,10 @@ describe("gitWrites", () => {
     expect(gitWrites("cd $HOME/r && git add .", "/x")).toEqual([{ dir: join(homedir(), "r"), sub: "add" }]);
   });
   test("skips heredoc bodies", () => expect(gitWrites("cat <<'EOF' > f\ngit commit -m x\nEOF\ngit status", "/x")).toEqual([]));
-  test("branch delete is a write", () => expect(gitWrites("git branch -D x", "/x")).toEqual([{ dir: "/x", sub: "branch" }]));
+  test("branch move and reset are writes, delete is not", () => {
+    for (const c of ["git branch -m a b", "git branch -f x HEAD~1", "git branch --move a b"]) expect(gitWrites(c, "/x")).toEqual([{ dir: "/x", sub: "branch" }]);
+    for (const c of ["git branch -d x", "git branch -D x", "git branch --delete x"]) expect(gitWrites(c, "/x")).toEqual([]);
+  });
 });
 
 describe("sharedCheckout", () => {
