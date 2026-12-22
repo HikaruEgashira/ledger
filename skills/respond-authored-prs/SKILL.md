@@ -65,8 +65,12 @@ signing or authentication fails, stop and dispatch; never bypass it, and never c
   checks (labels, milestones, PR metadata) apply what the check asks for when the
   repository's own rules determine the value; otherwise dispatch.
   Approval-gated checks (config `approval_gated_checks`) are already excluded from `ci_failed`; never try to make them pass.
-  When the failure is not caused by this PR (red on the base too, flaky or missing
-  infra credentials), do not
+  When the logs show a transient failure (runner loss, network error, timeout, rate limit, a test that
+  passes on the same commit), rerun only the failed jobs, once: `gh run rerun <run-id> --failed`. Do this only when
+  `gh run view <run-id> --json attempt` prints 1 and the failed jobs do not deploy, publish or apply. A pending rerun
+  is not on your side, so `check <URL>` and exit; a failure after it starts a new run, which no longer reruns it.
+  When the failure is not caused by this PR and a rerun cannot clear it (red on the base too, missing
+  infra credentials, or it failed again after that one rerun), do not
   retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then `check <URL>`;
   only if it is still `still-mine`, `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
   unrelated failure only ends in a "自動対応をN回試しました" question.

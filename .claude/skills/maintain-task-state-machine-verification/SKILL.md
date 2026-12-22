@@ -11,8 +11,8 @@ separate change.
 
 1. Read `.claude/skills/verify-task-state-machine/SKILL.md`: coverage table and sync commits.
 2. Run `formal/check.sh` as it is and record the result (a pass only says the old description holds).
-3. Read every change to covered code since the sync commits:
-   `git log --oneline 5e37e69..origin/main -- packages/core/src` here and
+3. Read every change to covered code since the sync commits (`<sync>`, from the verify skill's Sync section):
+   `git log --oneline <sync>..origin/main -- packages/core/src app/src/queue.ts` here and
    `gh api repos/<host-repo>/compare/<sync>...main --jq '.files[].filename'` filtered to the covered files, plus
    any new writer of the stage labels, holds or retry counters. Classify each as no effect / model no longer
    describes the code / promise changed on purpose (cite the evidence) / promise may be broken.

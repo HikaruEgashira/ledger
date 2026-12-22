@@ -26,7 +26,9 @@ acting on a merged PR. Merge is not a completion state.
 Reviewing is review-only. Never push commits, branches, tags, or other
 code/ref changes to a remote repository, including for a listed pull request.
 Do not run `git push` or an equivalent remote-code mutation. Guarded,
-ledger-scoped review metadata writes remain allowed.
+ledger-scoped review metadata writes remain allowed. The one exception is a PR
+the queue prompt says a dependency bot opened: fix it on its own head branch as
+"Dependency bot PRs" describes.
 
 When verified recovery evidence requires a code or configuration change, never
 push to, amend, or force-push the reviewed PR's head branch. Without separate
@@ -126,9 +128,10 @@ When CodeRabbit is configured for the repository:
   after it, for example once the author answered it. Once the author pushes a new head and fresh evidence approves it, the older-head
   request counts as satisfied and `approve` may proceed. Do not create that state for CodeRabbit-owned feedback,
   and never bypass it with an unguarded dismissal or raw review write.
-- A failed or pending CI check blocks approval but is not by itself a change
-  request. When the completed review finds no author code change is needed,
-  keep the row at `wait_ci`; never send `request-changes` merely to restate CI.
+- A failed or pending CI check blocks approval. While a check is pending, keep
+  the row at `wait_ci`; never send `request-changes` for it. A check that failed
+  is a change request when I am a requested reviewer, and is only recorded when
+  I am not (see "Requested vs unrequested").
 
 This boundary never waives stale-ref checks, failed or pending required CI,
 unresolved current threads, active changes requested, reproducible functional
@@ -440,8 +443,13 @@ Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`, `DRAFTED`,
 `CI_PENDING`, `CI_FAILED`, `CI_INVALIDATED_DECISION`,
 `REVIEW_INVALIDATED_DECISION`, `CHANGES_REQUESTED`, `APPROVAL_CANDIDATE`,
 `MERGED`, `CLOSED`, or `SYNC_FAILED` event in the same run. `SYNC_UNAVAILABLE`
-is an agent-wide credential or network outage: do not start per-PR work;
-ask the user to restore access (e.g. `ghtkn agent unlock`) and wait. The monitor emits it once per distinct outage and re-probes every minute, so silence means the outage persists. A
+is an agent-wide credential, network or GitHub outage: do not start per-PR work, because no live state can be read.
+Read its `error` to choose the recovery:
+
+- Only the user can restore it (a locked ghtkn agent, `HTTP 401` / `Bad credentials`, a logged-out `gh`, a revoked or SAML-blocked token): ask the user for that one action, e.g. `ghtkn agent unlock`.
+- Anything else (rate limit, `HTTP 50x`, timeout, connection or route error): ask nobody. The monitor resumes the rows itself once GitHub answers.
+
+The monitor emits it once per distinct outage and re-probes every minute, so silence means the outage persists. A
 `SYNC_FAILED` is emitted once per new error, so silence means no new work.
 Never expose deterministic gate or classification logic in author-facing
 review messages. For `due`, dispatch
