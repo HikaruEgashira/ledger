@@ -342,3 +342,29 @@ test("toRow keeps the latest comment by another human only", () => {
 test("checks past the first page keep GitHub's rollup from being read as green", () => {
   expect(toRow(heldPr({ totalCount: 2, nodes: [run("COMPLETED", "SUCCESS")] }), "").checks).toBe("PENDING");
 });
+
+test("a human review or comment after the question reopens the PR for a worker", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "reopen-"));
+  const ledger = pj(dir, "authored_prs");
+  md(pj(dir, "logs"));
+  const at = "2026-01-02T00:00:00Z", later = "2026-01-03T00:00:00Z";
+  const review = (over: any = {}) => ({ state: "COMMENTED", submittedAt: later, comments: { totalCount: 0 }, author: { __typename: "User", login: "alice" }, ...over });
+  const live = (...reviews: any[]) => toRow({ url: "u", number: 1, title: "t", isDraft: false, headRefOid: "h", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", latestReviews: { nodes: reviews }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } }, later);
+  const d = { u: { head: "h", reason: "q", at } };
+  const row = live(review());
+  expect(row.reason).toBe("ci_failed");
+  const [t] = authoredTargets([row], d);
+  expect(t!.updated).toContain(later);
+  expect(t!.trigger).toContain(later);
+  expect(responded(row, d)).toBe(false);
+  expect(pendingDecisions([row], d, {})).toEqual([]);
+  // Asking again after the review holds it once more.
+  expect(authoredTargets([row], { u: { ...d.u, at: "2026-01-04T00:00:00Z" } })).toEqual([]);
+  for (const r of [review({ submittedAt: "2026-01-01T00:00:00Z" }), review({ author: { __typename: "Bot", login: "ci" } }), review({ author: { __typename: "User", login: "me" } }), review({ state: "APPROVED" })])
+    expect(authoredTargets([live(r)], d)).toEqual([]);
+  expect(authoredTargets([live(review({ state: "APPROVED", comments: { totalCount: 1 } }))], d)).toHaveLength(1);
+  // A reopened PR whose worker gives up reaches the human as a new question.
+  store.setRows(ledger, [row]);
+  store.setMap(pj(dir, "authored_dispatched"), d);
+  expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual(["u"]);
+});

@@ -21,7 +21,7 @@ const PR_FIELDS = `
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { enabledAt }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
-  latestReviews(first: 30) { nodes { state authorCanPushToRepository author { __typename login } } }
+  latestReviews(first: 30) { nodes { state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
 const QUERY = `
@@ -64,7 +64,7 @@ export interface AuthoredRow {
   synced_at: string;
   /** Draft only: Definition of Ready items still unmet; empty means a worker may judge it complete and mark it ready. */
   dor?: string[];
-  /** Latest comment by a human other than the author; one newer than a park ends it. */
+  /** Latest comment or review by a human other than the author; one newer than a park or a dispatched question ends it. */
   commented_at?: string;
   /** Checks held by a deployment protection rule: they run only once someone approves them. */
   awaiting_approval?: string[];
@@ -137,7 +137,8 @@ export const awaitingApproval = (rollup: any, gated: string[] = approvalGatedChe
 
 /** Machine accounts often comment as plain users (acme-bot, acmebot), so the login suffix decides too. */
 const humanCommentAt = (n: any): string | undefined =>
-  (n.comments?.nodes ?? [])
+  // An approval without inline comments asks for nothing.
+  [...(n.comments?.nodes ?? []), ...(n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.comments?.totalCount)).map((r: any) => ({ author: r.author, createdAt: r.submittedAt }))]
     .filter((c: any) => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) && !/bot$/i.test(c.author.login) && c.author.login !== n.author?.login)
     .map((c: any) => c.createdAt as string)
     .sort()
@@ -303,8 +304,10 @@ export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.
 }
 export const isParked = (row: AuthoredRow, p: Record<string, Park>, now = Date.now()) => samePark(row, p[row.url]) && !parkEnded(row, p, now);
 
+/** The question asked at this head is still open: a human comment or review after it is new work. */
+const asked = (row: AuthoredRow, q?: Dispatch): q is Dispatch => q?.head === row.head_sha && !(row.commented_at && row.commented_at > q.at);
 // A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
-export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && d[row.url]?.head === row.head_sha;
+export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && asked(row, d[row.url]);
 
 /** The response is complete once the ball is with the reviewers (or a human took it over). */
 export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>, p: Record<string, Park> = {}) =>
@@ -328,13 +331,14 @@ export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDi
   return rows
     .filter((r) => r.status === "mine_changes_requested" && (r.reason !== "draft" || draftReady(r)) && !isDispatched(r, d) && !isParked(r, p))
     .map((r) => {
-      const ended = parkEnded(r, p);
+      const q = d[r.url];
+      const ended = parkEnded(r, p) ?? (q?.head === r.head_sha && !asked(r, q) ? { by: "comment" as const, key: r.commented_at! } : null);
       const answered = dec[r.url]?.at ?? "";
       return {
         url: r.url,
         scope: `authored-${r.reason}` as const,
         head: r.head_sha,
-        // An ended park is new input on an unchanged PR; without it in the key the queue sees the job it already finished.
+        // An ended park or question is new input on an unchanged PR; without it in the key the queue sees the job it already finished.
         updated: [activityKey(r), answered, ...(ended ? [`${ended.by}:${ended.key}`] : [])].join("|"),
         priority: 60,
         trigger: [r.responded_reviewers.join(","), answered, ...(ended?.by === "comment" ? [ended.key] : [])].join("|"),
@@ -509,7 +513,7 @@ export function escalateStuck(path: string, q: Queue): string[] {
   for (const r of readAuthored(path)) {
     const j = q[r.url];
     if (j?.kind !== "authored" || j.state !== "exhausted" || j.head !== r.head_sha) continue;
-    if (r.status !== "mine_changes_requested" || r.reason === "draft" || d[r.url]?.head === r.head_sha || isParked(r, p)) continue;
+    if (r.status !== "mine_changes_requested" || r.reason === "draft" || asked(r, d[r.url]) || isParked(r, p)) continue;
     dispatch(path, r.url, `自動対応を${j.attempts}回試しましたが ${r.reason} が解消しません。どうしますか？`, ["手元で対応する"]);
     out.push(r.url);
   }
