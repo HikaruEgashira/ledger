@@ -157,7 +157,7 @@ describe("requested reviews", () => {
     expect(targets([row(false)], none)).toEqual([]);
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false, "app/dependabot")], none)[0].editable).toBe(true);
-    const owned = { ...row(false), relevance: { verdict: "relevant", reason: "owned review scope gh-intel-all" } };
+    const owned = { ...row(false), relevance: { verdict: "relevant", reason: "owned review scope example-all" } };
     expect(targets([owned], none)[0].requested).toBe(true);
   });
   it("skips an unrequested review while a required check failed", () => {
