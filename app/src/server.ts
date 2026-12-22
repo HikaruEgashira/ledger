@@ -7,7 +7,7 @@ import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
-import { AUTHORED_LEDGER, authoredTargets, CLOSE, decide, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
+import { AUTHORED_LEDGER, assertLiveAuthored, authoredTargets, CLOSE, decide, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
 import { applySso, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -368,6 +368,10 @@ async function answer(req: Request): Promise<Response> {
     if (String(head).startsWith(TASK_HEAD)) return json(decideTask(TASK_LEDGER, String(head).slice(TASK_HEAD.length), String(choice), custom === true));
     if (!custom && choice === CLOSE) {
       if (typeof AUTO_MERGE_APP !== "string" || !AUTO_MERGE_APP) throw new Error("authored_auto_merge_app is not set");
+      const rows = readAuthored();
+      const pending = pendingDecisions(rows, readDispatched(), readDecisions()).find((p) => p.url === url && p.head === head);
+      if (!pending) throw new Error("question is stale");
+      assertLiveAuthored(rows.find((r) => r.url === url)!);
       const r = Bun.spawnSync(["gh", "pr", "close", url], { env: { ...process.env, GHTKN_APP: AUTO_MERGE_APP }, stderr: "pipe" });
       if (r.exitCode !== 0) throw new Error(`gh pr close failed: ${r.stderr.toString().trim()}`);
     }

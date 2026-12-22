@@ -23,7 +23,7 @@ export const authoredStates: Spec = {
   ],
   edges: [
     { from: START, to: "mine", label: "同期", detail: "authored-prs.ts sync: classify と ball で毎回分類し直す" },
-    { from: "mine", to: "job", label: "対応対象", detail: "authored-prs.ts authoredTargets（差分ゼロの検証と準備済みの draft を含む）" },
+    { from: "mine", to: "job", label: "対応対象", detail: "authored-prs.ts authoredTargets（draft を除き、差分ゼロの検証を含む）" },
     { from: "job", to: "theirs", label: "ball を返す", detail: "queue.ts の check: status が mine_changes_requested でなくなった" },
     { from: "job", to: "held", label: "park・dispatch", detail: "authored-prs.ts park と gate を通した dispatch" },
     { from: "held", to: "job", bend: 30, label: "push・反応・回答・期限", detail: "authored-prs.ts isParked と isDispatched: head か activityKey が変わった、人のコメントやレビュー、park の期限、HOLD 以外の回答" },

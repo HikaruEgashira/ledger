@@ -1,5 +1,6 @@
 // node:child_process: Bun.spawn cannot detach workers into their own process group.
 import * as store from "./lib/store.ts";
+import { START_AUTHORED } from "./authored-prs.ts";
 import { JUDGE_SKILL, SETTLED } from "./judge-context.ts";
 import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
@@ -567,7 +568,7 @@ const RUN = 'run() { if [ -z "$QUEUE_RUN_LOG" ]; then "$@"; return $?; fi; mkdir
 export const runLogPath = (root: string, id: string) => join(root, "logs/review-poller/runs", `${id}.log`);
 const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // A live pre-check skips the agent when the ball already left the author since the ledger was synced.
-const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL" && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL"; c=$?; [ "$c" -eq ' + START_AUTHORED + ' ] || { echo $c > "$QUEUE_EXIT_FILE"; exit $c; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 /** Appends the collected evidence to the prompt (the last argument), so a judge needs one command (the verdict) and a review starts at the diff. */
 export const EVIDENCE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_EVIDENCE" "$QUEUE_URL"); [ $? -eq ' + SETTLED + ' ] && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
 const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';

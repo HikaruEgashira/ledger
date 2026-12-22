@@ -8,6 +8,8 @@ description: Respond to one pull request authored by the authenticated user whos
 You act for the PR author on exactly one PR URL given in the prompt. Do not touch
 any other PR outside its stack (see Stacks), and do not use the review ledger (the `pull_requests` table).
 
+If the PR is now a draft, stop without acting on it (owner, 2026-11-30: 「draft PRは操作しないようにしてほしいです。」).
+
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list. When the runner has no TaskCreate, go straight to the work.
@@ -78,7 +80,6 @@ signing or authentication fails, stop and dispatch; never bypass it, and never c
   unrelated failure only ends in a "自動対応をN回試しました" question.
 - `ci_failed` on a terraform plan that reads an output or resource of another PR (`Unsupported attribute`, missing remote state output, missing resource): the cause is that PR's apply, not this one. Find that PR (stack base or the PR the description depends on). When it is not applied yet (merged without a successful apply run, or still open), `park <URL> --note "waits: <PR> apply"` and add the PR URL to the owning task's checklist as a prerequisite; never edit this PR to work around it and never `suppress-ci`. Once the apply succeeded, re-run the failed plan check (`gh run rerun`) and handle the result as usual.
 - After this PR merges, the follow-up belongs to its owning task (the ticket in the PR body or a linked task): `bun app/src/tasks.ts link <task> <URL>` so the task's worker takes the next step.
-- `draft`: you get a draft only after it met the Definition of Ready (green checks, mergeable, files changed, a description with no unchecked items, no WIP title; `bun app/src/authored-prs.ts dor <URL>` lists what is unmet). Read the description and the diff and judge whether the change is complete as described: no TODO/FIXME it adds, no step the description defers, no missing test or doc it promises. When it is complete, `bun app/src/authored-prs.ts ready <URL>`; it re-checks the Definition of Ready on the live PR and is the only way a draft leaves draft, so never run `gh pr ready` yourself. `not-ready`, or work that is not complete, means the draft stays a draft: change nothing and `park <URL> --note "draft: <what is missing>"`. Then handle the now-open PR by its new reason in the same run.
 - A run held for approval (`waiting_ci` on your side, or `ci_failed` whose root is a `CANCELLED` or timed-out approval job): nobody is told about a held run, and a cancelled one can no longer be approved, so waiting on it never ends.
   1. When the run is dead, start it again: `gh run rerun <run-id>` for every workflow the approval gates. Aggregate checks ("all passed") that failed only because of it recover with it.
   2. Read who may approve from `gh api repos/<owner>/<repo>/actions/runs/<run-id>/pending_deployments` and the repository's docs. Leave the approval itself to them.
@@ -130,7 +131,7 @@ Read [../respond-tasks/references/human-decisions.md](../respond-tasks/reference
 ## Never
 
 Force-push, rewrite history, merge a PR, hand the merge to the human, dismiss reviews, bypass branch
-protection, mark a thread resolved without a reply, or act on a PR outside this PR's stack (another author's PR or any draft is always outside it). The only draft exception is `ready <URL>` on the PR in the prompt, as described under `draft`. Never close a PR except the fully superseded one verified under `conflicting`.
+protection, mark a thread resolved without a reply, or act on a PR outside this PR's stack (another author's PR or any draft is always outside it). Never close a PR except the fully superseded one verified under `conflicting`.
 
 With a nonempty `authored_auto_merge_app`, the server runs `authored-prs.ts merge --yes` after a successful sync.
 For eligible PRs it attempts a direct merge when ready or requests GitHub auto-merge otherwise. With the setting
