@@ -86,8 +86,8 @@ export interface TaskRow {
   reviews_activity?: string;
   /** A reply is owed in this member's own thread since it was grouped into `to` (formal/Formal/Group.lean). */
   owes?: { to: string; since: string };
-  /** The owed reply as posted: its permalink and the merged PRs that answered the request. */
-  replied?: { url: string; at: string; prs: string[] };
+  /** The owed reply as posted: its permalink and the merged PRs or evidence of resolution without a PR. */
+  replied?: { url: string; at: string; prs: string[]; note?: string };
   intake_at: string;
   synced_at: string;
   /** When a worker last recorded the ball: unthreaded activity up to then is the worker's own edit. */
@@ -336,7 +336,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const members = gs.get(r.id)!.members.map((m) => byId.get(m)!);
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
-    // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply when the PR landed).
+    // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply once resolved).
     const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
     const fresh = [r, ...members].filter((m) => m.ball === "triage");
     const recheck = recheckDue(r, now) && !(quietRecheck(r, now) && !fresh.length && !owed);
@@ -810,19 +810,22 @@ function settleGroup(path: string, id: string): void {
 /** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
 export function closeBlocker(rows: TaskRow[], id: string): string | null {
   const r = rows.find((x) => x.id === id);
-  if (r?.owes) return `${id} owes a reply in its thread: use \`reply ${id} --url <permalink> --pr <merged PR>\``;
+  if (r?.owes) return `${id} owes a reply in its thread: use \`reply ${id} --url <permalink> (--pr <merged PR> | --note <resolution evidence>)\``;
   const g = groups(rows).get(id);
   const owed = g && g.primary === id ? g.members.filter((m) => rows.find((x) => x.id === m)?.owes) : [];
   return owed.length ? `members still owed a reply: ${owed.join(",")}` : null;
 }
 /** Group.lean `reply`: the permalink is in the member's own thread and every PR that answered it is merged (GitHub, read live). */
-export function applyReply(r: TaskRow, url: string, prs: string[], merged: (pr: string) => boolean, now: string): TaskRow {
+export function applyReply(r: TaskRow, url: string, input: string[], merged: (pr: string) => boolean, now: string, note?: string): TaskRow {
   if (!r.owes) throw new Error(`${r.id} owes no reply`);
   if (idFromUrl(url) !== r.id) throw new Error(`--url must be a message in ${r.id}'s thread: ${url}`);
-  if (!prs.length) throw new Error("--pr is required: the merged PRs that answered the request");
+  const prs = prUrls(input);
+  if (input.some((pr) => !prUrls([pr]).length)) throw new Error("--pr must be a GitHub pull request URL");
+  const evidence = note?.trim();
+  if (!prs.length && !evidence) throw new Error("--note must describe how the request was resolved without a PR");
   const open = prs.filter((u) => !merged(u));
   if (open.length) throw new Error(`not merged yet: ${open.join(",")}`);
-  return { ...r, ball: "done", owes: undefined, follow_up_at: undefined, replied: { url, at: now, prs }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
+  return { ...r, ball: "done", owes: undefined, follow_up_at: undefined, replied: { url, at: now, prs, ...(evidence ? { note: evidence } : {}) }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
 }
 const ghMerged = (pr: string): boolean => {
   const x = Bun.spawnSync(["gh", "pr", "view", pr, "--json", "state", "-q", ".state"], { stdout: "pipe", stderr: "inherit" });
@@ -875,7 +878,7 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -1008,8 +1011,7 @@ if (import.meta.main) {
   }
   if (cmd === "reply") {
     if (!v.url) throw new Error("--url is required: the permalink of the posted reply");
-    const pr = prUrls(v.pr ?? []);
-    update(path, id!, (r) => applyReply(r, v.url!, pr, ghMerged, new Date().toISOString()));
+    update(path, id!, (r) => applyReply(r, v.url!, v.pr ?? [], ghMerged, new Date().toISOString(), v.note));
     console.log(`replied\t${id}`);
     process.exit(0);
   }

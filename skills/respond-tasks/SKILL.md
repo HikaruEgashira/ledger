@@ -36,13 +36,14 @@ bun app/src/tasks.ts link <ID> <url> [<url>...]   # prints the resulting primary
 
 Linking can make another task the primary (a system of record such as a ticket leads a conversation). If the printed primary is not your ID, finish by `record <ID> --ball theirs --follow-up <ISO> --note "grouped into <primary>"`; the primary's worker takes over and owes the reply here.
 
-Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. On every primary run, for each member in `show` with `owes`: once every PR that answers that member's request is merged (read it live), post the reply in that thread as its connector says (which request it answers, what was done, the PR links), then run `reply` with its permalink. When the thread already carries that answer, skip the post and give the permalink of the existing message:
+Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. For each member with `owes`, verify the outcome. If PRs answer the request, wait for all of them to merge and include their links. If no PR was needed, record what you verified in `--note`. Follow the connector’s instructions to reply in that thread with the request and the outcome. Reuse the permalink if the answer is already there.
 
 ```sh
 bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --pr <merged PR URL> [--pr ...]
+bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --note "<evidence of resolution without a PR>"
 ```
 
-`reply` checks the PRs are merged on GitHub and the permalink is in that thread. Neither the member (`record --ball done`, stale close) nor the primary can be closed while a reply is owed.
+`reply` checks the thread permalink and verifies every supplied PR on GitHub, even when a note is present. Neither the member (`record --ball done`, stale close) nor the primary can be closed while a reply is owed.
 
 ## Done condition
 

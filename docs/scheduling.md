@@ -24,7 +24,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 
 ## follow-up のタイマー
 
-相手の対応を待つとき、skill は follow-up を設定する。タイマーが切れると queue がその task をもう一度実行する。worker は `tasks.ts show` の `pr_states`（PR の現在の状態）と、依頼先のチケットや doc を読む。依頼が残っていれば相手に状況を尋ね、済んでいれば task を `done` にする。
+相手の対応を待つとき、skill は follow-up を設定する。タイマーが切れると queue がその task をもう一度実行する。worker は `tasks.ts show` の `pr_states`（PR の現在の状態）と、依頼先のチケットや doc を読む。PR のレビュー待ちは状態の確認にとどめる。それ以外の依頼が残っていれば相手に状況を尋ね、済んでいれば task を `done` にする。
 
 自分の依頼だけで返信がない Slack スレッドは、取り込み時から相手待ち（`theirs`）になり、2 日後のタイマーまで worker は起動しない。
 
