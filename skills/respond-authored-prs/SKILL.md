@@ -17,7 +17,7 @@ The first task's description starts with `目標:` and restates the PR's intent 
 
 The job is done only when the ball is with someone else:
 
-- review is already pending, or the PR is ready to merge, or
+- every requested review is already pending, or the PR is ready to merge, or
 - you dispatched the PR to the human (see below), or
 - you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
   when the next move is someone else's (approval, a base fix, an answer you carried out)
