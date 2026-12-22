@@ -55,6 +55,8 @@ export interface TaskRow {
   activity: string;
   summary?: string;
   follow_up_at?: string;
+  /** Own delivery timer, separate from reminders to a counterpart. */
+  wait_for?: "ci" | "apply" | "merge";
   /** Source activity when the wait was last recorded, and how many waits in a row it stayed unchanged. */
   followed_activity?: string;
   follow_ups?: number;
@@ -246,7 +248,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
       changed.push(i.id);
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
-      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, ...follow, synced_at: now });
+      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, wait_for: undefined, ...follow, synced_at: now });
       changed.push(i.id);
     } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" && !old.owes ? { ball: "done" as Ball } : {}) });
   }
@@ -558,7 +560,7 @@ export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCoun
   // A watched person's item they hold: I only ever take one over when it reaches me, never chase it for them.
   if (r.for && r.ball === "theirs") return "watched_theirs";
   // An item I filed that nobody owns is my own backlog, not a wait: follow-ups have nobody to nudge.
-  if (r.axis === "respond" && r.ball === "theirs" && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
+  if (r.axis === "respond" && r.ball === "theirs" && !r.wait_for && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
   // Nobody moved the source for a while: an unanswered question goes quiet until the next activity revives it (waits on them close via staleDone).
   const t = latest;
   const waiting = r.ball === "human" && (!r.answer || r.answer.choice === HOLD);
@@ -583,7 +585,7 @@ function groupLatest(rows: TaskRow[]): (id: string) => number {
 export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
   if (!days) return [];
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.wait_for && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
 const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
@@ -846,6 +848,7 @@ if (import.meta.main) {
       ledger: { type: "string", default: process.env.TASK_LEDGER ?? TASK_LEDGER },
       ball: { type: "string" },
       "follow-up": { type: "string" },
+      "wait-for": { type: "string" },
       note: { type: "string" },
       reason: { type: "string" },
       option: { type: "string", multiple: true },
@@ -872,7 +875,7 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--follow-up ISO] [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK --pr URL...|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -950,6 +953,9 @@ if (import.meta.main) {
     if (!BALLS.includes(ball) || ball === "human" || ball === "triage") throw new Error("--ball must be mine|theirs|done (use dispatch for human)");
     const axis = v.axis as Axis | undefined;
     if (axis && !["review", "respond"].includes(axis)) throw new Error("--axis must be review|respond");
+    const wait = v["wait-for"];
+    if (wait !== undefined && (ball !== "theirs" || (wait !== "ci" && wait !== "apply" && wait !== "merge")))
+      throw new Error("--wait-for requires --ball theirs and ci|apply|merge");
     const fu = v["follow-up"];
     if (fu && Number.isNaN(Date.parse(fu))) throw new Error("--follow-up must be ISO 8601");
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
@@ -962,7 +968,9 @@ if (import.meta.main) {
       console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
       process.exit(0);
     }
-    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball, follow_up_at: fu, ...(ball === "theirs" ? backoffFollowUp(r, fu!) : { followed_activity: undefined, follow_ups: undefined }), note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
+    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
+      wait_for: wait, ...(ball === "theirs" && !wait ? backoffFollowUp(r, fu!) : { follow_up_at: fu, followed_activity: undefined, follow_ups: undefined }),
+      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
     settleGroup(path, id!);
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);

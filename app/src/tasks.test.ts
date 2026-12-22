@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -524,6 +524,31 @@ describe("selfNamesIn", () => {
 });
 
 describe("backoffFollowUp", () => {
+  it("keeps own CI, apply and merge deadlines through repeated records and resumes normal reminder timing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "delivery-wait-")), path = join(dir, "tasks");
+    const id = "jira:PROJ-1", due = "2026-12-01T01:00:00Z", at = Date.parse(due);
+    const record = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), "record", id,
+      "--ledger", path, "--ball", "theirs", "--follow-up", due, ...args]);
+    try {
+      writeTasks(path, [{ ...merge([], [I()], new Date(now).toISOString()).rows[0]!, ball: "theirs", followed_activity: "1", follow_ups: 4 }]);
+      for (const wait of ["ci", "ci", "apply", "merge"]) {
+        expect(record("--wait-for", wait).exitCode).toBe(0);
+        const rows = readTasks(path);
+        expect(rows[0]).toMatchObject({ wait_for: wait, follow_up_at: due });
+        expect(staleDone(rows, at, 1)).toEqual([]);
+        expect(taskTargets(rows, at - 1)).toHaveLength(0);
+        expect(taskTargets(rows, at).map((t) => t.url)).toEqual([id]);
+      }
+      expect(record("--wait-for", "review").exitCode).not.toBe(0);
+      expect(record().exitCode).toBe(0);
+      expect(readTasks(path)[0]).toMatchObject({ follow_up_at: due, follow_ups: 0 });
+      expect(readTasks(path)[0]!.wait_for).toBeUndefined();
+      expect(record().exitCode).toBe(0);
+      expect(readTasks(path)[0]!.follow_ups).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   const now = Date.parse("2026-12-17T01:00:00Z");
   const fu = "2026-12-18T01:00:00Z";
   it("keeps the worker's timer on a first wait or after new activity", () => {

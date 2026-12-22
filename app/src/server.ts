@@ -18,8 +18,7 @@ import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
 import { CONCURRENCY, pausedUntil, readQueue, tick, whenJudged } from "./queue.ts";
 import { githubBudget } from "./lib/github-budget.ts";
-import { runnerFor } from "./lib/runner.ts";
-import { allCommands } from "./lib/worker.ts";
+import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
 import { codeMoved, headOf } from "./lib/code-version.ts";
@@ -225,7 +224,7 @@ async function ssoLoop() {
     if (o) {
       try {
         const exec = async (cmd: string[], env: Record<string, string | undefined>) => {
-          const p = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+          const p = Bun.spawn(cmd, { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
           const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
           return { code, out: out + err };
         };
@@ -238,17 +237,11 @@ async function ssoLoop() {
           ...(probe.revoked.length ? [`ghtkn SSO revoked: ${probe.revoked.join(",")}`] : []),
           ...(probe.unavailable.length ? [`ghtkn unavailable: ${probe.unavailable.join(",")}`] : []),
         ];
-        for (const command of allCommands(cfg)) {
-          const runner = runnerFor(command), check = runner.preflight(command);
-          if (!check) continue;
-          const p = Bun.spawn(check.cmd, { cwd: ROOT, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
-          const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-          if (!check.ok(o + e, code)) blockers.push(`${runner.name} runner unavailable (${command[0]})`);
-        }
+        const runners = await probeRunners(cfg, (cmd) => exec(cmd, process.env));
         const budget = githubBudget(0, now, cfg);
         if (budget.starts === 0) blockers.push(budget.reason ?? "GitHub rate limit unavailable");
         if (pausedUntil(ROOT) > now) blockers.push("worker rate limit active");
-        const { previous, current } = writeWorkerReadiness(ROOT, blockers, now);
+        const { previous, current } = writeWorkerReadiness(ROOT, blockers, now, runners);
         if (previous.ready !== current.ready) console.log(JSON.stringify({ event: current.ready ? "WORKER_READINESS_READY" : "WORKER_READINESS_BLOCKED", blockers: current.blockers }));
       } catch (e) {
         writeWorkerReadiness(ROOT, [`preflight failed: ${(e as Error).message}`]);

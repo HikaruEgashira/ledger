@@ -1,5 +1,6 @@
 // Periodic probe of the ghtkn apps' SAML SSO grant: a revoked grant pauses worker starts until it is re-authorized.
 import { join } from "node:path";
+import type { RunnerChecks } from "./worker.ts";
 import * as store from "./store.ts";
 
 export const SSO_REVOKED_RE = /Resource protected by organization SAML enforcement|token's access was revoked|X-GitHub-SSO: required/i;
@@ -37,16 +38,16 @@ export async function revokedApps(apps: string[], org: string, exec: Exec): Prom
   return (await probeApps(apps, org, exec)).revoked;
 }
 
-export interface WorkerReadiness { ready: boolean; checked_at: string; blockers: string[] }
+export interface WorkerReadiness { ready: boolean; checked_at: string; blockers: string[]; runners?: RunnerChecks }
 export const workerReadinessPath = (root: string) => join(root, "worker_readiness");
 
 export function readWorkerReadiness(root: string): WorkerReadiness {
   return store.doc(workerReadinessPath(root), { ready: false, checked_at: "", blockers: ["preflight pending"] });
 }
 
-export function writeWorkerReadiness(root: string, blockers: string[], now = Date.now()): { previous: WorkerReadiness; current: WorkerReadiness } {
+export function writeWorkerReadiness(root: string, blockers: string[], now = Date.now(), runners?: RunnerChecks): { previous: WorkerReadiness; current: WorkerReadiness } {
   const previous = readWorkerReadiness(root);
-  const current = { ready: blockers.length === 0, checked_at: new Date(now).toISOString(), blockers: [...new Set(blockers)] };
+  const current = { ready: blockers.length === 0, checked_at: new Date(now).toISOString(), blockers: [...new Set(blockers)], runners: runners ?? previous.runners };
   store.setDoc(workerReadinessPath(root), current);
   return { previous, current };
 }

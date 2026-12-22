@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
+import { probeRunners } from "./lib/worker.ts";
+import { writeWorkerReadiness } from "./lib/token-sso.ts";
 import { alerts } from "./logs.ts";
 import { readRuns, runGate, runPolicy } from "./lib/run-budget.ts";
 import { skillRef } from "./lib/extensions.ts";
@@ -52,6 +54,53 @@ describe("cold-start queue ticks", () => {
     expect(readFileSync(exitPath(root, url), "utf8")).toBe("1\n");
     expect(tick(root, rows, 1)).toEqual([]);
     expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
+  });
+
+  it("holds only the failed login, including the last-attempt runner, until the next successful probe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-login-"));
+    mkdirSync(join(root, "config"));
+    mkdirSync(join(root, "app/src"), { recursive: true });
+    const gh = join(root, "gh"), codex = join(root, "codex");
+    writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
+    writeFileSync(codex, '#!/bin/sh\necho launched >> "$0.called"\n', { mode: 0o755 });
+    writeFileSync(join(root, "app/src/review-context.ts"), "");
+    writeFileSync(join(root, "app/src/tasks.ts"), "");
+    const command = [codex, "exec", "prompt"];
+    const config = `gh_path = ${JSON.stringify(gh)}
+worker_command = ["/usr/bin/true", "-p", "prompt"]
+[worker_commands]
+task = ${JSON.stringify(command)}
+escalate = ${JSON.stringify(command)}`;
+    writeFileSync(join(root, "config/config.toml"), config);
+    const cfg = Bun.TOML.parse(config);
+    const failed = await probeRunners(cfg, async () => ({ code: 1, out: "not logged in" }));
+    expect(await probeRunners(cfg, async () => { throw new Error("spawn failed"); })).toEqual(failed);
+    const task = T(3), rows = [T(1), T(2)].map(({ url }) => ({ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }));
+    const run = () => tick(root, rows, Date.now(), [], [task]);
+    writeWorkerReadiness(root, ["GitHub unavailable"], Date.now(), failed);
+    expect(run()).toEqual([]);
+    const q = readQueue(root);
+    q[T(2).url]!.attempts = MAX_ATTEMPTS - 1;
+    store.setMap(queuePath(root), q);
+    writeWorkerReadiness(root, [], Date.now(), failed);
+    expect(alerts(root, []).some((a) => a.msg.includes("codex workers paused"))).toBe(true);
+    expect(run().map((j) => j.url)).toEqual([T(1).url]);
+    expect(readQueue(root)[task.url]).toMatchObject({ state: "waiting", attempts: 0 });
+    expect(readQueue(root)[T(2).url]).toMatchObject({ state: "waiting", attempts: MAX_ATTEMPTS - 1 });
+    expect(existsSync(codex + ".called")).toBe(false);
+    async function waitForExit(url: string) {
+      const deadline = Date.now() + 3000;
+      while (readQueue(root)[url]?.exit_code == null && Date.now() < deadline)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(readQueue(root)[url]?.exit_code).toBe(0);
+    }
+    await waitForExit(T(1).url);
+    const ok = await probeRunners(cfg, async () => ({ code: 0, out: "Logged in using ChatGPT" }));
+    writeWorkerReadiness(root, [], Date.now(), ok);
+    expect(alerts(root, []).some((a) => a.msg.includes("codex workers paused"))).toBe(false);
+    expect(run().map((j) => j.url).sort()).toEqual([T(2).url, task.url]);
+    await Promise.all([waitForExit(T(2).url), waitForExit(task.url)]);
+    expect(readFileSync(codex + ".called", "utf8")).toBe("launched\nlaunched\n");
   });
 
   it("records a run once when a tick reads its exit file before the exit event", () => {
