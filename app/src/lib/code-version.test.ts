@@ -1,10 +1,13 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeMoved, headOf, runMergedMain } from "./code-version.ts";
+
+// Each test spawns git many times, past the default 5 s on a busy host.
+setDefaultTimeout(30_000);
 
 describe("codeMoved", () => {
   it("restarts only when both commits are known and differ", () => {

@@ -103,6 +103,9 @@ test("ready re-checks the live PR and never undrafts one that misses the Definit
     expect(markReady(url, (a) => (calls.push(a), a[0] === "api" ? live(over) : ""))).toBe(code);
     expect(calls.some((a) => a[0] === "pr" && a[1] === "ready")).toBe(code === 0);
   }
+  const reads: string[][] = [], writes: string[][] = [];
+  markReady(url, (a) => (reads.push(a), live({})), (a) => (writes.push(a), ""));
+  expect([reads.some((a) => a[0] === "pr"), writes]).toEqual([false, [["pr", "ready", url]]]);
 });
 
 test("conflicting PRs get their own scope so the queue can pick a cheaper model", () => {
