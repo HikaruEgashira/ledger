@@ -30,8 +30,8 @@ export function concurrency(cfg: Record<string, any> = localConfig()): number {
   return Number.isInteger(n) && n > 0 ? n : 50;
 }
 export const CONCURRENCY = concurrency();
-/** Own-PR responders share the host's GitHub access with reviewers; keep them from crowding it out. */
-export const AUTHORED_CONCURRENCY = 5;
+/** Per-kind cap: config.toml `kind_concurrency`, else no cap beyond CONCURRENCY. */
+export const AUTHORED_CONCURRENCY = Number.isInteger(localConfig().kind_concurrency) && localConfig().kind_concurrency > 0 ? localConfig().kind_concurrency : CONCURRENCY;
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
 import { BACKOFF_MS, MAX_ATTEMPTS, freshJob, reconcileJob } from "../../packages/core/src/reconcile.ts";
 import { skillRef } from "./lib/extensions.ts";
