@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -117,6 +117,26 @@ describe("intake follow-up", () => {
     const r = merge([], [I({ ball: "theirs", activity: "2026-11-24T00:00:00Z" })], "2026-11-24T00:00:00.000Z").rows[0]!;
     expect(r.follow_up_at).toBe("2026-11-26T00:00:00.000Z");
     expect(taskTargets([r], Date.parse("2026-11-26T00:00:01Z")).length).toBe(1);
+  });
+});
+
+describe("my own unanswered ask", () => {
+  const self = new Set(["me [bot]"]);
+  const ask = { author: "me [bot]", at: "2026-12-10T00:00:00Z", text: "<@U2|Rei> review please" };
+  it("is a thread of only my messages that mentions someone else", () => {
+    expect(unansweredAsk([ask], self, ["U1"])).toBe(true);
+    expect(unansweredAsk([{ ...ask, author: "U1" }], self, ["U1"])).toBe(true);
+    expect(unansweredAsk([ask, { author: "Rei", at: "", text: "done" }], self, ["U1"])).toBe(false);
+    expect(unansweredAsk([{ ...ask, text: "<@U1|me> note" }], self, ["U1"])).toBe(false);
+    expect(unansweredAsk(undefined, self, ["U1"])).toBe(false);
+  });
+  it("wakes nobody until the timer, including after my own second message", () => {
+    const at = Date.parse("2026-12-10T00:05:00Z");
+    const first = merge([], [I({ axis: "respond", ball: "theirs", activity: ask.at })], new Date(at).toISOString()).rows;
+    expect(taskTargets(first, at + 60 * 60_000)).toEqual([]);
+    const again = merge(first, [I({ axis: "respond", ball: "theirs", activity: "2026-12-10T01:00:00Z" })], new Date(at + 3_600_000).toISOString()).rows;
+    expect(taskTargets(again, at + FOLLOW_UP_MS)).toEqual([]);
+    expect(taskTargets(again, at + 3_600_000 + FOLLOW_UP_MS).length).toBe(1);
   });
 });
 

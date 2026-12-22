@@ -87,6 +87,8 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 
 ## Before a follow-up
 
+Check the time of my last message that asks first. Unless a stated deadline comes sooner, a follow-up is due 2 business days (Asia/Tokyo) after it. Earlier than that, whatever woke this run (triage, new activity, a linked PR), post nothing about it and `record <ID> --ball theirs --follow-up <the due time>`.
+
 A silent thread says nothing about the request itself. Open what I asked about first: every PR in `show`'s `pr_states` (live), every PR, stack, ticket or doc the thread links that is missing there, and the reactions on my messages.
 
 - Fulfilled (PR merged or approved, ticket done, doc signed off) or moot (PR closed): post nothing and `record <ID> --ball done --note "<what settled it>"`. When only some items are settled, carry on with the rest.
