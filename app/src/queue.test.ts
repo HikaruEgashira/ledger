@@ -3,7 +3,7 @@ import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { CONFIG_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { readRuns } from "./lib/run-budget.ts";
 import { skillRef } from "./lib/extensions.ts";
@@ -586,5 +586,43 @@ describe("cancelled checks", () => {
     const checks = normalizeChecks([{ __typename: "CheckRun", name: "plan", status: "COMPLETED", conclusion: "CANCELLED", completedAt: "2026-12-08T04:37:56Z" }]);
     expect(checks[0].state).toBe("pending");
     expect(ciKey(checks, Date.parse("2026-12-10T00:00:00Z"))).toBe("ci:pending");
+  });
+});
+
+test("a conflict stands while GitHub recomputes it on the same head", () => {
+  const row = (mergeable: string, conflict_head?: string) => ({ conflict_head, live: { mergeable, headRefOid: "h" } });
+  expect(conflicting(row("CONFLICTING"))).toBe(true);
+  expect(conflicting(row("UNKNOWN", "h"))).toBe(true);
+  expect(conflicting(row("UNKNOWN", "old"))).toBe(false);
+  expect(conflicting(row("UNKNOWN"))).toBe(false);
+  expect(conflicting(row("MERGEABLE", "h"))).toBe(false);
+});
+
+describe("a review that ends without a verdict", () => {
+  const url = T(1).url;
+  const live = (over = {}) => ({ state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: "h", baseRefOid: "b", updatedAt: "2026-12-22T00:00:00Z", checks: [], ...over });
+  const row = (over = {}) => ({ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" }, live: live(over) });
+  it("is undecided only when the evidence is all the gate misses", () => {
+    expect(undecided(row())).toBe(true);
+    expect(undecided(row({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }))).toBe(false);
+    expect(undecided(row({ checks: [{ name: "build", state: "pending" }] }))).toBe(false);
+    expect(undecided({ ...row(), status: "approved" })).toBe(false);
+    expect(undecided(undefined)).toBe(false);
+  });
+  it("resumes its session once, then settles", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-verdict-"));
+    const t = T(1);
+    store.setRows(join(root, "pull_requests"), [row()], (r) => r.url);
+    const job = { ...t, state: "running" as const, attempts: 1, enqueued_at: "", pid: 999_999, session_id: "s1" };
+    store.setMap(queuePath(root), { [url]: job });
+    recordExit(root, url, 999_999, 0);
+    const first = plan(readQueue(root), [t], 1, dead);
+    expect(first.start.map((j) => j.nudge_session)).toEqual(["s1"]);
+    expect(first.queue[url]).toMatchObject({ attempts: 1, nudged: true });
+    store.setMap(queuePath(root), { [url]: { ...first.queue[url], nudge_session: undefined, pid: 999_998 } });
+    recordExit(root, url, 999_998, 0);
+    const second = plan(readQueue(root), [t], 2, dead);
+    expect(second.start).toEqual([]);
+    expect(second.queue[url].state).toBe("done");
   });
 });

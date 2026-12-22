@@ -60,6 +60,11 @@ export interface Gate {
  * Outside the scope means: carry it out with the recommended option and name the reason in the note.
  */
 export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
+  // A usage limit lifts by itself, so neither a stronger model nor the human can answer it; the failed exit is retried.
+  if (g.kind === "auth" && /rate.?limit|レート制限/i.test(reason)) {
+    log({ event: "refused", at: new Date(now).toISOString(), ref, why: "rate limit" }, path);
+    throw new Error("API の制限は時間がたてば解ける。人に上げずにここで終了する。queue が後で再実行する。");
+  }
   handOff(ref, reason);
   const refuse = (why: string): never => {
     log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);

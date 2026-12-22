@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { behindRequest, dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
+import { beforeVerdict, behindRequest, dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
 
 describe("verdictSince", () => {
   const seen = "2026-12-18T07:41:11Z";
@@ -13,6 +13,18 @@ describe("verdictSince", () => {
   });
   it("refreshes when the previous sighting time is unknown", () => {
     expect(verdictSince({}, undefined)).toBe(true);
+  });
+});
+
+describe("beforeVerdict", () => {
+  const row = { change_request: { submitted_at: "2026-12-18T07:50:00Z" } };
+  it("drops a listing the search read before my verdict", () => {
+    expect(beforeVerdict(row, { pr_updated_at: "2026-12-18T07:41:11Z" })).toBe(true);
+    expect(beforeVerdict({ approval: { approved_at: "2026-12-18T07:50:00Z" } }, { pr_updated_at: "2026-12-18T07:41:11Z" })).toBe(true);
+  });
+  it("keeps a re-request, which moves the PR past my verdict", () => {
+    expect(beforeVerdict(row, { pr_updated_at: "2026-12-18T07:50:01Z" })).toBe(false);
+    expect(beforeVerdict({}, { pr_updated_at: "2026-12-18T07:41:11Z" })).toBe(false);
   });
 });
 

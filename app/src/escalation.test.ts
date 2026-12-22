@@ -17,6 +17,13 @@ test("outside the scope is refused and logged", () => {
   expect(readLog(p).map((e) => e.event)).toEqual(["refused", "refused"]);
 });
 
+test("a usage limit is retried, never asked; a question about a rate limit setting still passes", () => {
+  const p = tmp();
+  expect(() => gate("t1", "GitHub secondary rate limit で取得できない", { kind: "auth", planSearch: "s1" }, [search], now, p)).toThrow("再実行");
+  expect(readLog(p).map((e) => e.event)).toEqual(["refused"]);
+  expect(gate("t2", "rate limit を緩める?", { kind: "policy", planSearch: "s1" }, [search], now, p)).toBe("[方針] rate limit を緩める?");
+});
+
 test("the plan search is required and fresh", () => {
   const p = tmp();
   expect(() => gate("t1", "q", { kind: "irreversible" }, [search], now, p)).toThrow("計画");

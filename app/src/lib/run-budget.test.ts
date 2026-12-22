@@ -59,11 +59,13 @@ describe("runGate", () => {
     expect(gate({ ...job, updated: "t|ci:pending", enqueued_at: ago(121) })).toBeNull();
     expect(gate({ ...job, kind: "authored", updated: "t|ci:pending" })).toBeNull();
   });
-  it("a new human event since the last start jumps the cap, debounce, CI hold and burst cap", () => {
+  it("a new human event since the last start jumps the debounce and burst cap, never the CI hold", () => {
     const runs: RunRecord[] = [...[1, 2, 3, 4, 5, 6].map((i) => ({ ...start(60 * i), trigger: "a" })), { event: "exit", at: ago(1), url: "u", cost_usd: 99 }];
     const gate = runGate(runs, policy, NOW);
     expect(gate({ ...job, trigger: "a" })).toBe("burst_cap");
-    expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBeNull();
+    expect(gate({ ...job, trigger: "b" })).toBeNull();
+    expect(gate({ ...job, trigger: "b", updated: "t|ci:pending" })).toBe("ci_pending");
+    expect(gate({ ...job, trigger: "b", updated: "t|ci:pending", enqueued_at: ago(121) })).toBeNull();
     expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("burst_cap");
   });
   it("a nudge resume is never held", () => {
