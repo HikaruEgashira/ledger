@@ -1,4 +1,4 @@
-import { issueStage } from "./stage.js";
+import { issueFacts, issueStage } from "./stage.js";
 type Row = Record<string, any>;
 type Blocker = (issue: {
   state: string;
@@ -21,7 +21,7 @@ export function applyIssue(
   const labels = i.labels.map((name: string) => ({ name }));
   const status = i.deleted
     ? "closed"
-    : issueStage({ state: i.state, state_reason: i.state_reason, labels });
+    : issueStage(issueFacts({ state: i.state, state_reason: i.state_reason, labels }));
   const history = [...(row?.history || [])];
   if (row?.status !== status)
     history.push({ status, at: now, event: data.conclusion });
@@ -81,7 +81,7 @@ export function withStoredLabels(
   if (names.includes("factory:held") && !names.includes("factory:paused"))
     names.push("factory:paused");
   const labels = names.map((name) => ({ name }));
-  const status = issueStage({ state: "open", labels });
+  const status = issueStage(issueFacts({ state: "open", labels }));
   return {
     ...row,
     status,

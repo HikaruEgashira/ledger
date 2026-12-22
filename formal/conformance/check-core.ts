@@ -3,7 +3,7 @@
 // machines: update the model (and its proofs) or the code, never this check alone.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUMAN_HOLD_LABEL, BOT_HOLD_LABEL,
+import { issueStage, issueFacts, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUMAN_HOLD_LABEL, BOT_HOLD_LABEL,
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
@@ -16,8 +16,8 @@ const labelsOf = (mask) => model.vocab.filter((_, i) => (mask >> i) & 1);
 assert.deepEqual([...ISSUE_STAGES], model.issue_stages, "ISSUE_STAGES order");
 let table = "";
 for (let r = 0; r < (1 << model.vocab.length) * 6; r++) {
-  const stage = issueStage({ state: model.states[r % 2], state_reason: model.reasons[Math.floor(r / 2) % 3],
-    labels: labelsOf(Math.floor(r / 6)) });
+  const stage = issueStage(issueFacts({ state: model.states[r % 2], state_reason: model.reasons[Math.floor(r / 2) % 3],
+    labels: labelsOf(Math.floor(r / 6)) }));
   table += ISSUE_STAGES.indexOf(stage);
 }
 const diff = [...table].findIndex((c, i) => c !== model.stage_table[i]);
