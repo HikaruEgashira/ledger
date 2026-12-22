@@ -561,7 +561,28 @@ describe("usage limit", () => {
     expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0, next_at: new Date(5000).toISOString() });
     expect(plan(s.queue, [T(1)], 5000, dead).start.length).toBe(1);
   });
-  it("pauses on a misconfigured runner (exit 78) without spending the job's attempt", () => {
+  it("ignores another provider's usage limit in interleaved output", () => {
+    const codex = JSON.stringify({ type: "turn.failed", error: { message: "Codex usage limit reached" } });
+    expect(rateLimitUntil(codex, 0, "claude")).toBeNull();
+    expect(rateLimitUntil(line("rate limited"), 0, "codex")).toBeNull();
+    expect(rateLimitUntil(codex, 0, "codex")).toBe(RATE_LIMIT_FALLBACK_MS);
+  });
+  it("holds only the misconfigured provider on exit 78 and refunds the attempt", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-78-scoped-"));
+    const { queue } = plan({}, [T(1)], 0, dead);
+    Object.assign(queue[T(1).url], { pid: 9, provider: "claude" });
+    store.setMap(queuePath(root), queue);
+    const before = Date.now();
+    recordExit(root, T(1).url, 9, 78);
+    const until = providerPausedUntil(root, "claude");
+    expect(until).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
+    expect(providerPausedUntil(root, "codex")).toBe(0);
+    expect(pausedUntil(root)).toBe(0);
+    expect(alerts(root, []).some((a) => a.msg.includes("claude jobs paused (configuration error)"))).toBe(true);
+    const s = plan(readQueue(root), [T(1)], before + 1, dead);
+    expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0, next_at: new Date(until).toISOString() });
+  });
+  it("holds all starts on exit 78 without a known provider and refunds the attempt", () => {
     const root = mkdtempSync(join(tmpdir(), "queue-78-"));
     const r = plan({}, [T(1)], 0, dead);
     const job = r.queue[T(1).url];
