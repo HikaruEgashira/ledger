@@ -235,9 +235,9 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
   const changed: string[] = [];
   for (const i of incoming) {
     const old = by.get(i.id);
+    // Waiting on someone needs a timer, or nobody ever follows up.
+    const follow = i.ball === "theirs" ? { follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString() } : {};
     if (!old) {
-      // Waiting on someone from the start still needs a timer, or nobody ever follows up.
-      const follow = i.ball === "theirs" ? { follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString() } : {};
       by.set(i.id, { ...i, ...follow, intake_at: now, synced_at: now });
       changed.push(i.id);
     } else if (newer(i.activity, old.activity) && old.ball === "human" && !old.answer) {
@@ -246,7 +246,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
       changed.push(i.id);
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
-      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, synced_at: now });
+      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, ...follow, synced_at: now });
       changed.push(i.id);
     } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" && !old.owes ? { ball: "done" as Ball } : {}) });
   }
@@ -509,6 +509,11 @@ export function selfNamesIn(thread: { text: string }[] | undefined, self: Set<st
   const out = new Set(self);
   for (const m of thread ?? []) for (const [, id, name] of m.text.matchAll(/<@([A-Z0-9]+)\|([^>]+)>/g)) if (ids.includes(id!)) out.add(name!);
   return out;
+}
+/** A thread holding only my messages that mention someone else is my ask with no answer yet: it waits on them from the start, so no worker asks again minutes later. */
+export function unansweredAsk(thread: { author: string; text: string }[] | undefined, self: Set<string>, ids: string[]): boolean {
+  if (!thread?.length || !thread.every((m) => self.has(m.author) || ids.includes(m.author))) return false;
+  return thread.some((m) => [...m.text.matchAll(/<(?:@|!subteam\^)([A-Z0-9]+)/g)].some(([, id]) => !ids.includes(id!)));
 }
 /** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
 export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
@@ -855,7 +860,8 @@ if (import.meta.main) {
     const via = process.env.TASK_SYNC_PHASE === "keyword" ? ("keyword" as const) : undefined;
     const self = selfAuthors();
     const incoming = lines.map((l) => ({ ...validate({ ...JSON.parse(l), via: undefined }), via })).filter((i) => !excludedScope(i.id)) // all-or-nothing
-      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, i.source === "slack" ? selfNamesIn(i.thread, self, slackSelfIds()) : self) }));
+      .map((i) => ({ ...i, activity: counterpartActivity(i.activity, i.thread, i.source === "slack" ? selfNamesIn(i.thread, self, slackSelfIds()) : self) }))
+      .map((i) => (i.source === "slack" && !i.via && !i.for && unansweredAsk(i.thread, self, slackSelfIds()) ? { ...i, axis: "respond" as const, ball: "theirs" as const } : i));
     // Searches can ignore their filters (Codex's Slack search returned every channel for `<@me>`): only threads that involve me become tasks.
     const ids = slackInvolvedIds(), alerts = new Set([...sourceAlertChannels("slack"), ...sourceList("slack", "own_channels")]);
     for (const i of incoming) if (i.source === "slack" && !i.via) i.involved = slackInvolved(i.id, i.thread, ids, alerts, self);
