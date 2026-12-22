@@ -518,6 +518,16 @@ describe("connector blocked", () => {
     expect(rows[1]).toMatchObject({ ball: "mine", question: undefined, blocked_on: undefined });
     expect(releaseBlocked(rows, "slack", sources)).toEqual([]); // the release note itself never re-matches
   });
+  it("resends a task blocked again on the same activity once a day", () => {
+    const at = Date.parse("2026-12-01T00:00:00Z"), blocked = { source: "jira", since: "x" };
+    const r = { id: "a", source: "jira", ball: "mine", activity: "1", blocked_on: blocked } as TaskRow;
+    expect(releaseBlocked([r], "jira", sources, at)).toEqual(["a"]);
+    r.blocked_on = blocked;
+    expect(releaseBlocked([r], "jira", sources, at + 3_600_000)).toEqual([]);
+    expect(r.blocked_on).toEqual(blocked);
+    expect(releaseBlocked([{ ...r, activity: "2" }], "jira", sources, at + 3_600_000)).toEqual(["a"]);
+    expect(releaseBlocked([r], "jira", sources, at + 86_400_000)).toEqual(["a"]);
+  });
   it("keeps blocked tasks away from workers", () => {
     const r = { ...merge([], [I()], now).rows[0]!, ball: "mine", blocked_on: { source: "jira", since: now } } as TaskRow;
     expect(taskTargets([r], Date.parse(now))).toEqual([]);
