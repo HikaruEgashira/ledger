@@ -4,7 +4,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## port: `worker_command`
 
-`config/config.toml` の `worker_command` が runner port である。`[worker_commands]` で kind (review, authored, task, triage, security, judge, retro) ごとに上書きでき、指定のない kind は `worker_command` を使う。`escalate` を設定すると、各 job の最後の試行と、worker が人に上げようとした判断（`gate`）とレビューの `escalation` はその runner（opus などの強いモデル）に引き継がれる。レビューの `escalation` は escalate runner が approve か request-changes で決着させ、人には渡らない。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
+`config/config.toml` の `worker_command` が runner port である。`[worker_commands]` で kind (review, authored, task, triage, security, judge, retro) ごとに上書きでき、指定のない kind は `worker_command` を使う。`escalate` を設定すると、各 job の最後の試行と、worker が人に上げようとした判断（`gate`）とレビューの `escalation` はその runner（opus などの強いモデル）に引き継がれる。レビューの `escalation` は escalate runner が approve か request-changes で決着させる。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
 
 - adapter は `worker_command` から選ばれる (`runnerFor`)。現在は Claude Code (`... -p <prompt>`, 既定) と Codex CLI (`codex exec --json ... <prompt>`)。
 - adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
@@ -15,7 +15,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## 資格情報 (credential provider)
 
-資格情報は runner 側で解決する。ledger は資格情報を読まず、保存せず、更新しない。runner に資格情報を渡す方法は次のいずれかで足りる。
+資格情報は runner 側で解決する。runner に資格情報を渡す方法は次のいずれかで足りる。
 
 - runner 自身のログイン状態を使う (例: このマシンでログイン済みの `claude` CLI)。
 - `worker_command` を wrapper script にし、その中で secret manager から値を取得して環境変数として runner に渡す。

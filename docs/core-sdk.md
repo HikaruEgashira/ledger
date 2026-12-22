@@ -38,7 +38,7 @@ Planned next (each a minor release): GitHub and LLM ports.
 
 ## Divergence inventory
 
-Rule: the core keeps the union of both sides' capabilities; neither host loses a feature. Status: **core** = merged in
+Rule: the core keeps the union of both sides' capabilities. Status: **core** = merged in
 `@hikae/ledger-core` 0.1.0; **next** = designed here, lands in a later minor.
 
 | Concept | ledger impl | host impl | Unified core design | Features merged | Status |
