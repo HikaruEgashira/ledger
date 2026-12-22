@@ -12,7 +12,7 @@ import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
 import { withLedgerLock } from "./lib/util.ts";
-import { threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
+import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -515,6 +515,18 @@ export function unansweredAsk(thread: { author: string; text: string }[] | undef
   if (!thread?.length || !thread.every((m) => self.has(m.author) || ids.includes(m.author))) return false;
   return thread.some((m) => [...m.text.matchAll(/<(?:@|!subteam\^)([A-Z0-9]+)/g)].some(([, id]) => !ids.includes(id!)));
 }
+/** Whether someone else addressed me in a Slack conversation (a DM, or a mention of me or my group); undefined when it was never read. */
+export function askedOfMe(id: string, thread: { author: string; text: string }[], self: Set<string>, ids: string[]): boolean | undefined {
+  if (sourceOf(id)?.name !== "slack") return undefined;
+  if (/^[DG]/.test(id.split(":")[1] ?? "")) return true;
+  if (!thread.length) return undefined;
+  return thread.some((m) => !self.has(m.author) && !ids.includes(m.author) && ids.some((x) => m.text.includes(`<@${x}`) || m.text.includes(`<!subteam^${x}`)));
+}
+export type Asked = (id: string) => boolean | undefined;
+function storedAsked(path: string): Asked {
+  const db = store.dbFor(path), self = selfAuthors(), ids = [...slackSelfIds(), ...sourceList("slack", "mention_ids")];
+  return (id) => (ids.length ? askedOfMe(id, readMessages(db, id), self, ids) : undefined);
+}
 /** Activity capped at the newest timed message not written by me, so my own reply does not wake the task again. */
 export function counterpartActivity(activity: string, thread: { author: string; at: string }[] | undefined, self: Set<string>): string {
   if (!thread?.length || !self.size) return activity;
@@ -736,6 +748,11 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
 function closeStale(path: string): void {
   const days = theirsDoneDays();
   withLedgerLock(path, () => {
+    const { rows, released } = releaseUnasked(readTasks(path), storedAsked(path));
+    if (released.length) writeTasks(path, rows);
+    for (const id of released) console.log(`reply-released\t${id}`);
+  });
+  withLedgerLock(path, () => {
     const rows = readTasks(path), ids = new Set(staleDone(rows, Date.now(), days));
     if (!ids.size) return;
     writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, follow_up_at: undefined, note: `stale: ${days}日相手待ちのまま動きなし` } : r)));
@@ -762,10 +779,10 @@ function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
   return { links: [...new Set([...(r.links ?? []), ...add])] };
 }
 
-/** Someone asked me there, so they are owed a reply in their own thread (Group.lean `conversation`). */
-export const owesReply = (r: TaskRow): boolean => !sourceOf(r.id)?.record && !r.via && !r.for && r.source !== "host-resource";
+/** Someone asked me there, so they are owed a reply in their own thread (Group.lean `conversation`). A thread read without any ask of me owes none. */
+export const owesReply = (r: TaskRow, asked: Asked = () => undefined): boolean => asked(r.id) !== false && !sourceOf(r.id)?.record && !r.via && !r.for && r.source !== "host-resource";
 /** The primary's record covers its linked members (Group.lean `group`): a conversation waits on the outcome and owes a reply; anything else closes. */
-export function settleMembers(rows: TaskRow[], id: string, now: string): TaskRow[] {
+export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: Asked): TaskRow[] {
   const g = groups(rows).get(id);
   if (!g || g.primary !== id || !g.members.length) return rows;
   const ms = new Set(g.members);
@@ -773,14 +790,20 @@ export function settleMembers(rows: TaskRow[], id: string, now: string): TaskRow
   return rows.map((r) => {
     if (!ms.has(r.id) || r.ball === "done") return r;
     const base = { ...r, question: undefined, options: undefined };
-    return owesReply(r)
+    return owesReply(r, asked)
       ? { ...base, ball: "theirs" as Ball, owes: r.owes ?? { to: id, since: now }, follow_up_at: follow, note: `grouped into ${id}: 結果が出たらこのスレッドへ返信` }
-      : { ...base, ball: "done" as Ball, note: `grouped into ${id}` };
+      : { ...base, ball: "done" as Ball, owes: undefined, follow_up_at: undefined, note: `grouped into ${id}` };
   });
+}
+/** Reply debts recorded in threads where nobody asked me: dropped, and a member that only waited to reply closes. */
+export function releaseUnasked(rows: TaskRow[], asked: Asked): { rows: TaskRow[]; released: string[] } {
+  const released = rows.filter((r) => r.owes && asked(r.id) === false).map((r) => r.id), ids = new Set(released);
+  const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
+  return { rows: next, released };
 }
 function settleGroup(path: string, id: string): void {
   const now = new Date().toISOString();
-  withLedgerLock(path, () => writeTasks(path, settleMembers(readTasks(path), id, now)));
+  withLedgerLock(path, () => writeTasks(path, settleMembers(readTasks(path), id, now, storedAsked(path))));
 }
 /** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
 export function closeBlocker(rows: TaskRow[], id: string): string | null {

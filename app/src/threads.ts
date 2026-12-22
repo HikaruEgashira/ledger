@@ -21,6 +21,11 @@ export function upsertThread(db: Database, t: { url: string; id: string; message
   ).run(t.url, t.id, source, scope || null, JSON.stringify(t.messages), t.activity, now);
 }
 
+/** Every message known of a conversation, across the URL forms it was read under. */
+export function readMessages(db: Database, id: string): ThreadMessage[] {
+  return db.query<{ messages: string }, [string]>("SELECT messages FROM threads WHERE id = ?").all(id).flatMap((r) => JSON.parse(r.messages) as ThreadMessage[]);
+}
+
 export function readThread(db: Database, url: string): Thread | null {
   const r = db.query<Omit<Thread, "messages"> & { messages: string }, [string]>("SELECT * FROM threads WHERE url = ?").get(url);
   return r ? { ...r, messages: JSON.parse(r.messages) } : null;
