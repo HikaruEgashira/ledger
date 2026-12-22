@@ -85,7 +85,7 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 Every message I post in a conversation answers a message there that asks me something, or follows up my own ask when it is due. Name that message before posting. When there is none (people discussing, a progress update nobody asked for, a PR that merged on a topic someone once mentioned), post nothing and record the outcome in `--note`.
 
 - `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
-- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, follow "Before a follow-up" below; when the request is still open on their side, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「#12 のレビュー、その後いかがでしょうか」); never label it 催促, リマインド or 念のため, which reads as rude.
+- `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, follow "Before a follow-up" below; for pending PR reviews, check status only. For other requests still open on their side, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「アクセス申請の状況はいかがでしょうか」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Before a follow-up
 
@@ -96,7 +96,8 @@ A silent thread says nothing about the request itself. Open what I asked about f
 - Fulfilled (PR merged or approved, ticket done, doc signed off) or moot (PR closed): post nothing and `record <ID> --ball done --note "<what settled it>"`. When only some items are settled, carry on with the rest.
 - The next move is mine (changes requested, unanswered review comments, failing checks, conflicts): do that instead of asking.
 - Unreadable (`UNREADABLE`, connector down): post nothing and record it `--blocked-on` that source.
-- Still waiting on them: ask, naming only the items still open.
+- Pending PR review: check live status without a reminder. For a review-only wait, `record <ID> --ball theirs --follow-up <next check ISO> --note "<PR and review status>"`. If a thread mixes requests, omit pending reviews from the follow-up.
+- Still waiting on them for other items: ask, naming only those open items.
 
 ## Drive an owned ticket
 

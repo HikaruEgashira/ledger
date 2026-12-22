@@ -18,7 +18,7 @@ export function classify(n: { isDraft: boolean; mergeable: string; mergeStateSta
   if (n.mergeable === "CONFLICTING" || n.mergeStateStatus === "DIRTY") return "conflicting";
   if (n.mergeable === "MERGEABLE" && ["CLEAN", "HAS_HOOKS"].includes(n.mergeStateStatus)) return "mergeable";
   if (n.checks === "FAILURE" || n.checks === "ERROR") return "ci_failed";
-  // A counted approval needs no follow-up; any other non-yellow review needs a response and re-request.
+  // The legacy re_request reason means the author owes a response to a non-approval.
   const counted = rv.responded.filter((r) => r.state === "APPROVED" && r.canPush);
   if (rv.responded.some((r) => r.state !== "APPROVED")) return "re_request";
   if (!rv.pending.length && !counted.length) return "needs_reviewer";
