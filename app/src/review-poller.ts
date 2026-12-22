@@ -23,7 +23,7 @@ query($q: String!, $cursor: String) {
   }
 }
 `;
-export type Scope = { name: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; all?: boolean; owned?: boolean; stale_hours?: number; max_age_days?: number };
 export class PollerExit extends Error {}
 // Per-process GraphQL usage so each poll line shows its own cost.
 export const graphqlUsage = { cost: 0, remaining: null as number | null };
@@ -37,8 +37,9 @@ export function loadScopes(config: Record<string, any>, root = ROOT, orgName = o
     // review_required alone selects every org PR that branch rules block on a review.
     if (s.authors?.length && s.repo) throw new PollerExit(`${where}: scope ${s.name} needs exactly one of authors or repo`);
     // stale_hours alone selects every org PR nobody has touched for that long.
-    if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours)
-      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo, review_required or stale_hours`);
+    // all alone selects every open org PR, whoever authored it (bots included).
+    if (!s.authors?.length && !s.repo && !s.review_required && !s.stale_hours && !s.all)
+      throw new PollerExit(`${where}: scope ${s.name} needs authors, repo, review_required, stale_hours or all`);
     if (s.repo && !s.repo.startsWith(`${orgName}/`))
       throw new PollerExit(`${where}: scope ${s.name} repo must be under ${orgName}`);
     if (s.repos?.length && (!s.authors?.length || !s.repos.every((r) => r.startsWith(`${orgName}/`))))
@@ -125,6 +126,12 @@ export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = run
 }
 
 // intakectl performs live validation; already-listed URLs exit 0 unchanged.
+/** owned: a PR in this scope is mine to review by configuration, so it is judged relevant without a judge run. */
+const runOwn = (root: string): Own => (url, scope) =>
+  exec(["bun", join(root, "app/src/reviewctl/cli.ts"), "judge", url, "--verdict", "relevant",
+    "--reason", `owned review scope ${scope}`], { cwd: root, timeoutMs: 60_000 }).code === 0;
+export type Own = (url: string, scope: string) => boolean;
+
 const runEnqueue = (root: string): Enqueue => (url, scope) =>
   exec(["bun", join(root, "app/src/intakectl.ts"), "add", url, "--priority", "50",
     "--reason", `PR in review scope ${scope} detected by review poller`,
@@ -139,7 +146,7 @@ const ledgerUrls = (root: string): Set<string> => {
   return new Set(store.rows<{ url: string }>(p).map((r) => r.url));
 };
 
-export type PollOpts = { root?: string; dryRun?: boolean; full?: boolean; gh?: Gh; enqueue?: Enqueue; now?: Date; config?: Record<string, any>; orgName?: string };
+export type PollOpts = { root?: string; dryRun?: boolean; full?: boolean; gh?: Gh; enqueue?: Enqueue; own?: Own; now?: Date; config?: Record<string, any>; orgName?: string };
 
 export function poll(opts: PollOpts = {}): string {
   const root = opts.root ?? ROOT;
@@ -165,6 +172,10 @@ export function poll(opts: PollOpts = {}): string {
     return JSON.stringify({ open: current.size, changed: Object.fromEntries(changed.map((u) => [u, current.get(u)![1]])) }, null, 2);
   const enqueue = opts.enqueue ?? runEnqueue(root);
   const queued = changed.filter((u) => enqueue(u, current.get(u)![1]));
+  const owned = new Set(scopes.filter((s) => s.owned).map((s) => s.name));
+  const own = opts.own ?? runOwn(root);
+  // A row already judged (or reviewed) refuses the judgment; that is fine, it is ours either way.
+  for (const u of queued) if (owned.has(current.get(u)![1])) own(u, current.get(u)![1]);
   // Failed intakes stay out of state so the next poll retries them.
   const failed = new Set(changed.filter((u) => !queued.includes(u)));
   store.setMap(state, { ...previous, ...heads(failed) });
