@@ -20,7 +20,7 @@ find in a host:
   pause/unpause  a human adds / removes factory:paused
   ownerRetry     factory:retry after the attempts are spent (src/reconcile.ts MANUAL_RETRY_LIMIT)
   ownerEvidence  a local worker / the owner adds done:<sha> or done:pr-<N>
-  ownerInfo      the owner answers the question (src/ledger.ts owner answers); Triage runs again
+  ownerInfo      the owner answers the question (scripts/intake-apply-plan.ts owner_answer); Triage runs again
   ownerClose     a human closes the Issue
   reopen         a human reopens a closed Issue (a new run)
 -/
@@ -191,7 +191,7 @@ theorem terminal_absorbing {e : Event} {s s' : St} (ht : terminal s) (hs : Step 
   cases e <;> simp_all [terminal, fail]
 
 /-- Spec S2 (holds block dispatch): an agent is dispatched only when neither factory:paused / factory:held nor the
-provider refusal hold is active (src/invoke.ts providerHold, src/reconcile.ts triageHold / repositoryHolds). -/
+provider refusal hold is active (src/invoke.ts providerHold / repositoryHolds, src/reconcile.ts triageHold). -/
 theorem holds_block_dispatch {s s' : St} (hs : Step .dispatch s s') :
     s.paused = false ∧ s.providerHeld = false := by
   simp only [Step, apply] at hs
