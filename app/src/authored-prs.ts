@@ -4,13 +4,12 @@ import { isHumanActor } from "../../packages/core/src/review-request.ts";
 import { approvalGatedChecks } from "./reviewctl/core.ts";
 // Sync the authenticated user's own open PRs into the authored_prs table (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
-import { gate } from "./escalation.ts";
+import { gate, type Gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { localConfig, org } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
-import type { Queue } from "./queue.ts";
 import { FOLLOW_UP_MS } from "./lib/follow-up.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
@@ -163,8 +162,8 @@ export function toRow(n: any, now: string, suppressed: Record<string, string> = 
     pr_number: n.number,
     title: n.title,
     author: n.author?.login ?? "",
-    // GitHub asks nobody to approve a held run, so asking is the author's move; a park then waits for the answer.
-    status: reason === "waiting_ci" && awaiting.length ? "mine_changes_requested" : ball(reason),
+    // A zero diff may also mean conflict resolution lost the intended changes. The responder verifies it.
+    status: (!n.isDraft && n.changedFiles === 0) || (reason === "waiting_ci" && awaiting.length) ? "mine_changes_requested" : ball(reason),
     reason,
     pending_reviewers: rv.pending,
     responded_reviewers: rv.responded.map((r) => `${r.login}:${r.state}${r.canPush ? "" : ":no-push"}`),
@@ -310,8 +309,12 @@ export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.
 }
 export const isParked = (row: AuthoredRow, p: Record<string, Park>, now = Date.now()) => samePark(row, p[row.url]) && !parkEnded(row, p, now);
 
+// Older servers wrote this exact notice at the attempt limit without a decision to make.
+const retryNotice = (q: Dispatch) => q.options?.length === 1 && q.options[0] === "手元で対応する" &&
+  /^自動対応を\d+回試しましたが [a-z_]+ が解消しません。どうしますか？$/.test(q.reason);
+
 /** The question asked at this head is still open: a human comment or review after it is new work. */
-const asked = (row: AuthoredRow, q?: Dispatch): q is Dispatch => q?.head === row.head_sha && !(row.commented_at && row.commented_at > q.at);
+const asked = (row: AuthoredRow, q?: Dispatch): q is Dispatch => q?.head === row.head_sha && !retryNotice(q) && !(row.commented_at && row.commented_at > q.at);
 // A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
 export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && asked(row, d[row.url]);
 
@@ -320,11 +323,11 @@ export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>
   row.status !== "mine_changes_requested" || isDispatched(row, d) || isParked(row, p);
 
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
-export const activityKey = (row: AuthoredRow) => [row.reason, ...row.pending_reviewers, ...row.responded_reviewers].join(",");
+export const activityKey = (row: AuthoredRow) => [row.reason, ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers].join(",");
 
 export interface AuthoredTarget {
   url: string;
-  scope: `authored-${Reason}`;
+  scope: `authored-${Reason | "empty"}`;
   head: string;
   updated: string;
   priority: number;
@@ -338,11 +341,11 @@ export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDi
     .filter((r) => r.status === "mine_changes_requested" && (r.reason !== "draft" || draftReady(r)) && !isDispatched(r, d) && !isParked(r, p))
     .map((r) => {
       const q = d[r.url];
-      const ended = parkEnded(r, p) ?? (q?.head === r.head_sha && !asked(r, q) ? { by: "comment" as const, key: r.commented_at! } : null);
+      const ended = parkEnded(r, p) ?? (q?.head === r.head_sha && r.commented_at && r.commented_at > q.at ? { by: "comment" as const, key: r.commented_at } : null);
       const answered = dec[r.url]?.at ?? "";
       return {
         url: r.url,
-        scope: `authored-${r.reason}` as const,
+        scope: `authored-${r.changed_files === 0 ? "empty" : r.reason}` as const,
         head: r.head_sha,
         // An ended park or question is new input on an unchanged PR; without it in the key the queue sees the job it already finished.
         updated: [activityKey(r), answered, ...(ended ? [`${ended.by}:${ended.key}`] : [])].join("|"),
@@ -431,7 +434,7 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
 export function decide(path: string, url: string, head: string, choice: string, custom = false, by: "human" | "auto" = "human"): Decision {
   const d = readDispatched(path);
   const q = d[url];
-  if (!q || q.head !== head) throw new Error("question is stale (new push or not dispatched)");
+  if (!q || q.head !== head || retryNotice(q)) throw new Error("question is stale (new push or not dispatched)");
   const allowed = [...(q.options ?? []), RETRY, CLOSE, HOLD];
   choice = choice.trim();
   if (custom ? !choice || choice.length > 2000 : !allowed.includes(choice)) throw new Error(`invalid choice: ${choice.slice(0, 80)}`);
@@ -503,28 +506,14 @@ export function park(path: string, url: string, note: string, hold = false): Par
   return p[url]!;
 }
 
-function dispatch(path: string, url: string, reason: string, options: string[]): void {
+function dispatch(path: string, url: string, question: string, options: string[], scope: Gate): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
   const d = readDispatched(path);
+  const reason = gate(url, question, scope);
   d[url] = { head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
   writeMap(dispatchPath(path), d);
   console.log(`dispatched\t${url}`);
-}
-
-/** Exhausted responders never reach a human by themselves; hand each stuck head over as a new question. */
-export function escalateStuck(path: string, q: Queue): string[] {
-  const d = readDispatched(path);
-  const p = readParked(path);
-  const out: string[] = [];
-  for (const r of readAuthored(path)) {
-    const j = q[r.url];
-    if (j?.kind !== "authored" || j.state !== "exhausted" || j.head !== r.head_sha) continue;
-    if (r.status !== "mine_changes_requested" || r.reason === "draft" || asked(r, d[r.url]) || isParked(r, p)) continue;
-    dispatch(path, r.url, `自動対応を${j.attempts}回試しましたが ${r.reason} が解消しません。どうしますか？`, ["手元で対応する"]);
-    out.push(r.url);
-  }
-  return out;
 }
 
 const VIEW = `
@@ -537,15 +526,14 @@ query($owner: String!, $repo: String!, $n: Int!) {
 }`;
 const METHOD: Record<string, string> = { MERGE: "--merge", SQUASH: "--squash", REBASE: "--rebase" };
 
-export type MergeCheck = { ok: true; method: string; now: boolean; admin?: boolean } | { ok: true; close: true } | { ok: false; reason: string };
+export type MergeCheck = { ok: true; method: string; now: boolean; admin?: boolean } | { ok: false; reason: string };
 // Enable auto-merge only on the user's own open, non-draft PR at the exact head recorded in the list.
 export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultMethod: string, adminAfterHours?: number, nowMs = Date.now()): MergeCheck {
   if (!live || live.state !== "OPEN") return { ok: false, reason: `not open (${live?.state ?? "missing"})` };
   if (live.author?.login !== viewer) return { ok: false, reason: "not authored by viewer" };
   if (live.headRefOid !== row.head_sha) return { ok: false, reason: "head changed since sync" };
   if (live.isDraft) return { ok: false, reason: "draft" };
-  // An empty diff (e.g. base already absorbed the change) has nothing left to merge.
-  if (live.changedFiles === 0) return { ok: true, close: true };
+  if (live.changedFiles === 0) return { ok: false, reason: "empty diff requires verification by the responder" };
   if (adminEligible(live, adminAfterHours, nowMs)) {
     const method = METHOD[defaultMethod];
     if (method) return { ok: true, method, now: true, admin: true };
@@ -625,6 +613,7 @@ export type StackPlan = { kind: "single" } | { kind: "stack"; top: AuthoredRow; 
 export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   if (!row.base_ref || !row.default_branch) return { kind: "skip", reason: "base ref unknown (run sync)" };
   const chain = stackOf(row, all);
+  if (chain.some((r) => r.changed_files === 0)) return { kind: "skip", reason: "empty diff requires verification by the responder" };
   const top = chain[chain.length - 1]!;
   const branching = all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r));
   const kind = stackDecision({
@@ -671,7 +660,7 @@ function merge(path: string, urls: string[], yes: boolean): number {
   const after = Number(localConfig().authored_admin_merge_after_hours) || undefined;
   const targets = urls.length
     ? urls.map((u) => all.find((r) => r.url === u) ?? ({ url: u } as AuthoredRow))
-    : all.filter((r) => r.reason === "mergeable" || (r.reason !== "draft" && (r.changed_files === 0 || adminEligible(r, after) || (!r.auto_merge && failedHeads[r.url] !== r.head_sha))));
+    : all.filter((r) => r.changed_files !== 0 && r.reason !== "draft" && (r.reason === "mergeable" || adminEligible(r, after) || (!r.auto_merge && failedHeads[r.url] !== r.head_sha)));
   // Any stacked target is resolved to its top member so the stack is evaluated once.
   const queue: AuthoredRow[] = [];
   for (const r of targets) {
@@ -706,10 +695,6 @@ function merge(path: string, urls: string[], yes: boolean): number {
       continue;
     }
     if (plan.kind === "stack") {
-      if ("close" in c) {
-        console.log(`skip\t${row.url}\tstacked PR with empty diff`);
-        continue;
-      }
       const nums = plan.members.map((m) => `#${m.pr_number}`).join(",");
       if (!yes) {
         console.log(`would-merge-stack\t${row.url}\t${c.method}\t${nums}`);
@@ -723,20 +708,6 @@ function merge(path: string, urls: string[], yes: boolean): number {
         });
         if (r.code !== 0) throw new Error(`gh stack merge failed: ${r.stderr.split("\n").filter((l) => !/WRN|(?:ipg|vpng)_check|agent-guard/.test(l)).join(" ").trim()}`);
         console.log(`merged-stack\t${row.url}\t${c.method}\t${nums}`);
-      } catch (e) {
-        console.log(`fail\t${row.url}\t${(e as Error).message}`);
-        failed++;
-      }
-      continue;
-    }
-    if ("close" in c) {
-      if (!yes) {
-        console.log(`would-close\t${row.url}\tempty diff\t${row.title}`);
-        continue;
-      }
-      try {
-        gh(["pr", "close", row.url, "--comment", "base との差分が無くなったため close します"]);
-        console.log(`closed\t${row.url}\tempty diff`);
       } catch (e) {
         console.log(`fail\t${row.url}\t${(e as Error).message}`);
         failed++;
@@ -799,7 +770,7 @@ if (import.meta.main) {
     process.exit(k ? 0 : 1);
   }
   if (cmd === "dispatch") requireRecommendation(values.option ?? [], values["no-recommend"]);
-  if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], gate(positionals[1], values.reason!, { kind: values.kind, monthlyUsd: values["monthly-usd"], planSearch: values["plan-search"] }), values.option ?? []), 0));
+  if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], values.reason!, values.option ?? [], { kind: values.kind, monthlyUsd: values["monthly-usd"], planSearch: values["plan-search"] }), 0));
   if (cmd === "decision") {
     // No answer is the usual case, not a failure: a silent exit 1 made workers give up as if the command were broken.
     const a = readDecisions(values.ledger!)[positionals[1]];

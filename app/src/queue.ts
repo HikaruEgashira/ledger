@@ -43,9 +43,9 @@ export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 
-/** Clean exits are holds, not outages; exhausted holds wait for a change in the PR inputs. */
+/** RQ22: a requested review still on the queue owes a verdict even after a clean exit. */
 export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number | null; requested?: boolean; kind?: string; revivals?: number }): boolean =>
-  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && j.exit_code !== 0 && (j.revivals ?? 0) < MAX_REVIVALS;
+  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && (j.exit_code !== 0 || (!j.kind && !!j.requested)) && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;
   kind?: "authored" | "task" | "triage" | "security" | "judge";
@@ -219,12 +219,14 @@ export function plan(
     const r = reconcileJob(job, want.get(url), now, alive, (e) => console.log(JSON.stringify(e)));
     succeeded ||= r.succeeded;
     if (r.job) next[url] = r.job as Job;
+    if (r.job?.kind === "authored" && r.job.state === "exhausted" && job.state !== "exhausted")
+      console.error(JSON.stringify({ event: "AUTHORED_RETRIES_FAILED", url, head: job.head, scope: job.scope, attempts: job.attempts, at: iso }));
   }
   // A worker just succeeded, so the host (tokens, network) works again: retry jobs that exhausted during an outage.
   if (succeeded)
     for (const j of Object.values(next))
       if (revivable(j))
-        Object.assign(j, { state: "waiting", attempts: 0, next_at: undefined, revivals: (j.revivals ?? 0) + 1 });
+        Object.assign(j, { state: "waiting", attempts: 0, next_at: j.exit_code === 0 ? j.next_at : undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
     // A judged row turns from a judge job into a review job (or back): the old job's outcome says nothing about the new kind.
@@ -316,8 +318,15 @@ export function argv(root: string, job: Job): string[] {
   }
   if (job.kind === "task")
     return oneShot(command, `Read ${skillRef(TASK_SKILL)} and follow it for exactly this task (${job.scope === "watched" ? "a watched person's task" : job.scope === "drive" ? "an owned ticket to drive" : `${job.scope} axis`}): ${job.url}`, tierFor(job.scope));
-  if (job.kind === "authored")
-    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}`, tierFor(job.scope));
+  if (job.kind === "authored") {
+    const verify = job.scope === "authored-empty"
+      ? " The synced diff was empty. Apply the fully superseded PR checks under conflicting, even if mergeable. If any original change is unverified, keep the PR open and investigate the missing work."
+      : "";
+    const diagnose = job.attempts >= MAX_ATTEMPTS
+      ? " Diagnose the previous failures and recover the PR. The attempt count alone is not a human decision. Use dispatch only for a decision in the escalation scope."
+      : "";
+    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}${verify}${diagnose}`, tierFor(job.scope));
+  }
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
     ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed."

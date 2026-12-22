@@ -52,7 +52,11 @@ test("mergeCheck", () => {
   expect(mergeCheck(row, live, "other", "MERGE").ok).toBe(false);
   expect(mergeCheck(row, { ...live, state: "MERGED" }, "me", "MERGE").ok).toBe(false);
   expect(mergeCheck(row, { ...live, isDraft: true }, "me", "MERGE").ok).toBe(false);
-  expect(mergeCheck(row, { ...live, changedFiles: 0 }, "me", "MERGE")).toEqual({ ok: true, close: true });
+  const empty = toRow({ ...live, changedFiles: 0 }, "");
+  expect(mergeCheck(row, { ...live, changedFiles: 0 }, "me", "MERGE").ok).toBe(false);
+  expect(authoredTargets([empty], {})).toMatchObject([{ scope: "authored-empty" }]);
+  expect(responded(empty, {})).toBe(false);
+  expect(authoredTargets([toRow({ ...live, changedFiles: 0, isDraft: true }, "")], {})).toEqual([]);
   expect(mergeCheck(row, { ...live, changedFiles: 0, isDraft: true }, "me", "MERGE").ok).toBe(false);
   expect(mergeCheck(row, { ...live, changedFiles: 0, headRefOid: "b" }, "me", "MERGE").ok).toBe(false);
   expect(mergeCheck(row, { ...live, mergeStateStatus: "BLOCKED", autoMergeRequest: { enabledAt: "t" } }, "me", "MERGE").ok).toBe(false);
@@ -166,6 +170,7 @@ test("stackPlan merges stacked PRs only together from the top", () => {
   expect(stackPlan(a, all).kind).toBe("skip");
   expect(stackPlan(b, all).kind).toBe("skip");
   expect(stackPlan(c, all)).toEqual({ kind: "stack", top: c, members: [a, b, c] });
+  expect(stackPlan(c, [{ ...a, changed_files: 0 }, b, c]).kind).toBe("skip");
   const notReady = [a, pr(2, "a", "b", "waiting_ci"), c];
   expect(stackPlan(c, notReady)).toMatchObject({ kind: "skip", reason: expect.stringContaining("#2:waiting_ci") });
   expect(stackPlan(pr(5, "feature", "y"), [pr(5, "feature", "y")]).kind).toBe("skip");
@@ -173,17 +178,16 @@ test("stackPlan merges stacked PRs only together from the top", () => {
   expect(stackPlan({ ...a, base_ref: undefined }, [a]).kind).toBe("skip");
 });
 
-import { escalateStuck } from "./authored-prs.ts";
-test("escalateStuck hands an exhausted own PR to a human once", () => {
+test("legacy attempt-limit notices do not hold an authored PR or mask real questions", () => {
   const dir = mkdtempSync(pj(tmpdir(), "esc-"));
   const ledger = pj(dir, "authored_prs");
-  md(pj(dir, "logs"));
-  store.setRows(ledger, [arow({ url: "u", head_sha: "h", reason: "conflicting" })]);
-  const job = { url: "u", kind: "authored" as const, scope: "authored", head: "h", updated: "x", priority: 60, state: "exhausted" as const, attempts: 3, enqueued_at: "" };
-  expect(escalateStuck(ledger, { u: { ...job, state: "done" } })).toEqual([]);
-  expect(escalateStuck(ledger, { u: job })).toEqual(["u"]);
-  expect(readDispatched(ledger).u.reason).toContain("conflicting");
-  expect(escalateStuck(ledger, { u: job })).toEqual([]);
+  const row = arow({ reason: "ci_failed" });
+  const notice = { head: "h", at: "t", reason: "自動対応を3回試しましたが ci_failed が解消しません。どうしますか？", options: ["手元で対応する"] };
+  store.setMap(pj(dir, "authored_dispatched"), { u: notice, other: { ...notice, reason: "本人の認証" } });
+  const questions = readDispatched(ledger);
+  expect(isDispatched(arow({ url: "other" }), questions)).toBe(true);
+  expect(authoredTargets([row], questions)).toHaveLength(1);
+  expect(pendingDecisions([row], questions, {})).toEqual([]);
 });
 
 import { readAuthored, writeAuthored } from "./authored-prs.ts";
@@ -239,7 +243,6 @@ test("park holds the head without a question until a push or new reviewer activi
   expect(readDispatched(ledger).u).toBeUndefined();
   expect(authoredTargets([row], {}, {}, p)).toHaveLength(0);
   expect(responded(row, {}, p)).toBe(true);
-  expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual([]);
   expect(authoredTargets([{ ...row, head_sha: "h2" }], {}, {}, p)).toHaveLength(1);
   expect(authoredTargets([{ ...row, responded_reviewers: ["r"] }], {}, {}, p)).toHaveLength(1);
 });
@@ -344,9 +347,6 @@ test("checks past the first page keep GitHub's rollup from being read as green",
 });
 
 test("a human review or comment after the question reopens the PR for a worker", () => {
-  const dir = mkdtempSync(pj(tmpdir(), "reopen-"));
-  const ledger = pj(dir, "authored_prs");
-  md(pj(dir, "logs"));
   const at = "2026-01-02T00:00:00Z", later = "2026-01-03T00:00:00Z";
   const review = (over: any = {}) => ({ state: "COMMENTED", submittedAt: later, comments: { totalCount: 0 }, author: { __typename: "User", login: "alice" }, ...over });
   const live = (...reviews: any[]) => toRow({ url: "u", number: 1, title: "t", isDraft: false, headRefOid: "h", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", latestReviews: { nodes: reviews }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } }, later);
@@ -363,10 +363,6 @@ test("a human review or comment after the question reopens the PR for a worker",
   for (const r of [review({ submittedAt: "2026-01-01T00:00:00Z" }), review({ author: { __typename: "Bot", login: "ci" } }), review({ author: { __typename: "User", login: "me" } }), review({ state: "APPROVED" })])
     expect(authoredTargets([live(r)], d)).toEqual([]);
   expect(authoredTargets([live(review({ state: "APPROVED", comments: { totalCount: 1 } }))], d)).toHaveLength(1);
-  // A reopened PR whose worker gives up reaches the human as a new question.
-  store.setRows(ledger, [row]);
-  store.setMap(pj(dir, "authored_dispatched"), d);
-  expect(escalateStuck(ledger, { u: { kind: "authored", state: "exhausted", head: "h", attempts: 3 } } as any)).toEqual(["u"]);
 });
 
 test("a park outlives GitHub recomputing the conflict on the same head", () => {
