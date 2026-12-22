@@ -32,8 +32,8 @@ export function mergeRows(rows: Obj[], viewer: View = (r, n) => mergeView(r, n),
         continue;
       }
       const plan = landPlan(live, defaultMethod);
-      if (!plan.ok || "close" in plan) {
-        out.push({ url: row.url, result: "skip", reason: plan.ok ? "empty diff" : plan.reason });
+      if (!plan.ok) {
+        out.push({ url: row.url, result: "skip", reason: plan.reason });
         continue;
       }
       lander(row.url, live.headRefOid, plan.method, plan.now);

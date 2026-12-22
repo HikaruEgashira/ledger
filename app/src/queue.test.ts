@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
-import { readRuns } from "./lib/run-budget.ts";
+import { alerts } from "./logs.ts";
+import { readRuns, runGate, runPolicy } from "./lib/run-budget.ts";
 import { skillRef } from "./lib/extensions.ts";
 import { normalizeChecks } from "./reviewctl/core.ts";
 
@@ -345,14 +346,21 @@ describe("queue outage recovery", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0 } };
     expect(plan({ ...held, ...finishing(0) }, [T(1)], 1, dead).queue[T(1).url].state).toBe("exhausted");
   });
-  it("does not revive an exhausted requested hold after an unrelated worker succeeds", () => {
+  it("revives an exhausted requested review after recovery, respecting backoff, gates and revival limits", () => {
     const held: Queue = { [T(1).url]: { ...exhausted()[T(1).url], exit_code: 0, requested: true } };
-    const r = plan({ ...held, ...finishing(0) }, [{ ...T(1), requested: true }], 1, dead);
-    expect(r.queue[T(1).url].state).toBe("exhausted");
+    const t = { ...T(1), requested: true };
+    held[t.url].next_at = new Date(BACKOFF_MS).toISOString();
+    const r = plan({ ...held, ...finishing(0) }, [t], 1, dead);
+    expect(r.queue[t.url]).toMatchObject({ state: "waiting", attempts: 0, revivals: 1 });
     expect(r.start).toEqual([]);
-
-    const changed = plan(r.queue, [{ ...T(1), updated: "u2", requested: true }], 2, dead);
-    expect(changed.start.map((j) => j.url)).toEqual([T(1).url]);
+    const pending = { ...t, updated: "u1|ci:pending" };
+    const gated = { [t.url]: { ...r.queue[t.url], updated: pending.updated, enqueued_at: new Date(0).toISOString() } };
+    expect(plan(gated, [pending], BACKOFF_MS, dead, 1, 1, undefined, runGate([], runPolicy({}), BACKOFF_MS)).start).toEqual([]);
+    expect(plan(r.queue, [t], BACKOFF_MS, dead).start.map(j => j.url)).toEqual([t.url]);
+    for (const block of [{ peer_ok: true }, { revivals: MAX_REVIVALS }]) {
+      const q = { [t.url]: { ...held[t.url], ...block }, ...finishing(0) };
+      expect(plan(q, [t], BACKOFF_MS, dead).queue[t.url].state).toBe("exhausted");
+    }
   });
   it("does not revive a job that already failed while other workers succeeded", () => {
     const failed: Queue = { [T(1).url]: { ...T(1), state: "waiting", attempts: 1, enqueued_at: "", next_at: new Date(Date.now() + BACKOFF_MS).toISOString() } };
@@ -372,6 +380,17 @@ describe("queue outage recovery", () => {
 });
 
 describe("authored jobs", () => {
+  it("keeps an exhausted responder visible for diagnosis without asking a human or starting another attempt", () => {
+    const root = mkdtempSync(join(tmpdir(), "authored-alert-"));
+    const t = { ...T(1), kind: "authored" as const, scope: "authored-ci_failed" };
+    const job = { ...t, state: "running" as const, attempts: MAX_ATTEMPTS, exit_code: 1, enqueued_at: "" };
+    const { queue, start } = plan({ [t.url]: job }, [t], 1, dead);
+    expect(start).toEqual([]);
+    expect(queue[t.url].state).toBe("exhausted");
+    store.setMap(queuePath(root), queue);
+    expect(alerts(root, [])).toContainEqual(expect.objectContaining({ level: "error", links: [t.url] }));
+    expect(plan(queue, [t], 2 * BACKOFF_MS, dead).start).toEqual([]);
+  });
   it("keeps the kind and retries a failed re-check with backoff", () => {
     const t: Target = { url: "https://github.com/o/r/pull/9", kind: "authored", head: "h", updated: "ci_failed", priority: 60, scope: "authored" };
     const { queue, start } = plan({}, [t], 0, () => false);
