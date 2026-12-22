@@ -30,6 +30,8 @@ export function concurrency(cfg: Record<string, any> = localConfig()): number {
   return Number.isInteger(n) && n > 0 ? n : 50;
 }
 export const CONCURRENCY = concurrency();
+/** Relevance reason review-poller records for a PR in an owned scope. */
+export const OWNED_REASON = "owned review scope";
 /** Per-kind cap: config.toml `kind_concurrency`, else no cap beyond CONCURRENCY. */
 export const AUTHORED_CONCURRENCY = Number.isInteger(localConfig().kind_concurrency) && localConfig().kind_concurrency > 0 ? localConfig().kind_concurrency : CONCURRENCY;
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
@@ -178,7 +180,8 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
     if (kind === "verify") { out.push(base); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
-    const requested = isRequested(reqs);
+    // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
+    const requested = isRequested(reqs) || String(r.relevance?.reason ?? "").startsWith(OWNED_REASON);
     if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");

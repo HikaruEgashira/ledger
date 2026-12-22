@@ -157,6 +157,8 @@ describe("requested reviews", () => {
     expect(targets([row(false)], none)).toEqual([]);
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false, "app/dependabot")], none)[0].editable).toBe(true);
+    const owned = { ...row(false), relevance: { verdict: "relevant", reason: "owned review scope gh-intel-all" } };
+    expect(targets([owned], none)[0].requested).toBe(true);
   });
   it("keeps an unrequested clean hold done", () => {
     expect(plan(run(T(1)), [T(1)], 1, dead).queue[T(1).url].state).toBe("done");
