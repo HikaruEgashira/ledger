@@ -233,7 +233,7 @@ ledger manually.
   "type": "postmortem",
   "observed_at": "2026-07-25T03:00:00Z",
   "merge_sha": "40-hex SHA",
-  "path_or_url": "docs/adr/0123-release-recovery.md",
+  "path_or_url": "docs/postmortems/0123-release-recovery.md",
   "root_cause": "Concrete root cause",
   "actions": ["Preventive action with owner or tracking link"]
 }

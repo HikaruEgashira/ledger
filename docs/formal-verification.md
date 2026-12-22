@@ -1,13 +1,13 @@
 # タスク状態機械の形式検証
 
-ledger とリモートの host のタスク状態機械を Lean 4 で証明しています。対象は Issue の段階 (`packages/core/src/stage.ts`)、リモートの host の Issue 1 件の lifecycle (dispatch、hold、再試行、検証)、PR 行の status (`packages/core/src/pr.ts`、リモートの host `scripts/review_worker.py`) です。証明は `formal/`、実行は `formal/check.sh` です。
+ledger とリモートの host のタスク状態機械を Lean 4 で証明しています。対象は Issue の段階 (`packages/core/src/stage.ts`)、リモートの host の Issue 1 件の lifecycle (dispatch、hold、再試行、検証)、PR 行の status (`packages/core/src/pr.ts`、リモートの host `src/ledger.ts`) です。証明は `formal/`、実行は `formal/check.sh` です。
 
 ## 何を約束するか
 
 「どの Issue も必ず done になる」は無条件では偽です。オーナーが `factory:paused` を外さない、provider が永遠に拒否する、人が close する、オーナーの `done:<sha>` が毎回誤っている、のいずれでも done に届きません。そこで次の 2 つの公平性の仮定 (`formal/Formal/Liveness.lean` の `Fair`) を置き、その下で証明します。
 
 - **F0 (quiescence)**: 進捗を戻す出来事は有限回しか起きない。対象は pause、provider の拒否 (`markRefusal`)、Triage からオーナーへの質問、オーナーの `done:<sha>` の検証失敗、reopen です。
-- **F1 (responsiveness)**: 終端でない間は、いずれかの担当が必ずいつか 1 手進める。リモートの host では次の連言です。provider hold は `REFUSAL_PROBE_MS` (1 時間) 後に probe に変わる (`src/reconcile.mjs` の `refusalState`)。queued の Issue は overdue / hourly の pass と `STALE_QUEUED` の sweep が再 dispatch する。dispatch された agent は workflow の deadline 内に終わる。human_required / backlog の Issue にはオーナーがいつか答える (retry、evidence、情報、close のいずれか)。
+- **F1 (responsiveness)**: 終端でない間は、いずれかの担当が必ずいつか 1 手進める。リモートの host では次の連言です。provider hold は `REFUSAL_PROBE_MS` (1 時間) 後に probe に変わる (`src/reconcile.ts` の `refusalState`)。queued の Issue は overdue / hourly の pass と `STALE_QUEUED` の sweep が再 dispatch する。dispatch された agent は workflow の deadline 内に終わる。human_required / backlog の Issue にはオーナーがいつか答える (retry、evidence、情報、close のいずれか)。
 
 `formal/Axioms.lean` が各定理の依存を Lean 標準の `propext`、`Classical.choice`、`Quot.sound` に限ることを CI で確かめます。
 
@@ -18,14 +18,14 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | C1 | GitHub で closed のときに限り段階は completed / closed | `Formal.issueStage_terminal_iff` | `stage.ts` `issueStage` |
 | C2 | open で `done:` ラベルがあれば、hold ラベルがあっても verifying | `Formal.done_label_verifying` | 同上 (ラベルの優先順) |
 | C3 | open、`done:` 無し、`factory:paused` 有りなら human_required | `Formal.paused_human_required` | 同上 |
-| C4 | factory 自身の `factory:held` は `factory:paused` として読む | `Formal.held_reads_as_paused` | リモートの host `src/ledger.mjs` `withStoredLabels`、`docs/labels.md` |
+| C4 | factory 自身の `factory:held` は `factory:paused` として読む | `Formal.held_reads_as_paused` | リモートの host `src/ledger.ts` `issueStageOf`（保存状態は構造化フィールドで検査）、`docs/labels.md` |
 | C5 | モデルの状態を板の段階に写すと `issueStage` と一致する | `Formal.Issue.stage_abstraction` | `stage.ts` とリモートの host のラベル語彙 |
-| S1 | 終端 (done / closed) から factory の遷移は無い。出られるのは人の reopen だけ | `Formal.Issue.terminal_absorbing` | リモートの host `scripts/heal.py` `ISSUE_TERMINAL_SWEEPS` の退役、`ISSUE_ACTIONS` の `reopened` |
-| S2 | dispatch は `factory:paused` / `factory:held` と provider hold が無いときだけ | `Formal.Issue.holds_block_dispatch` | リモートの host `src/invoke.mjs` `AGENT_KINDS` と `providerHold`、`src/reconcile.mjs` `triageHold` |
+| S1 | 終端 (done / closed) から factory の遷移は無い。出られるのは人の reopen だけ | `Formal.Issue.terminal_absorbing` | リモートの host `src/ledger.ts` `ISSUE_ACTIONS` の `reopened` |
+| S2 | dispatch は `factory:paused` / `factory:held` と provider hold が無いときだけ | `Formal.Issue.holds_block_dispatch` | リモートの host `src/invoke.ts` `AGENT_KINDS` と `providerHold`、`src/reconcile.ts` `triageHold` |
 | S2b | paused の Issue を Triage は queue に入れない | `Formal.Issue.pause_blocks_admission` | リモートの host `docs/labels.md` (外すと Triage が指名される) |
 | S3 | done になるのは verifying から、`done:` の evidence があるときの検証だけ | `Formal.Issue.done_requires_evidence` | リモートの host `docs/labels.md` の `done:<sha>` / `done:pr-<N>` |
-| S4 | 再試行は有界: attempts ≤ `REPAIR_ATTEMPTS`、retirements ≤ `MAX_RETIREMENTS`、progress の免除 ≤ `MAX_PROGRESS_RETIREMENTS`、手動 retry ≤ `MANUAL_RETRY_LIMIT` | `Formal.Issue.step_inv` (`Inv`) | リモートの host `scripts/heal.py`、`scripts/intake.py` |
-| S5 | closed に入るのは明示の close (Triage の not planned、人の close) だけ | `Formal.Issue.closed_only_by_close` | リモートの host `scripts/intake.py`、`scripts/heal.py` |
+| S4 | 再試行は有界: attempts ≤ `REPAIR_ATTEMPTS`、retirements ≤ `MAX_RETIREMENTS`、progress の免除 ≤ `MAX_PROGRESS_RETIREMENTS`、手動 retry ≤ `MANUAL_RETRY_LIMIT` | `Formal.Issue.step_inv` (`Inv`) | リモートの host `scripts/reconcile-continuing-row.ts`、`scripts/intake-apply-plan.ts` |
+| S5 | closed に入るのは明示の close (Triage の not planned、人の close) だけ | `Formal.Issue.closed_only_by_close` | リモートの host `scripts/intake-apply-plan.ts`、`scripts/reconcile-continuing-row.ts` |
 | S6 | 不変条件を満たす非終端状態では、close でも撹乱でもない遷移が常に 1 つ以上ある (deadlock しない) | `Formal.Issue.progress_enabled` | — |
 | L0 | 撹乱でない遷移は rank を真に減らす | `Formal.Issue.rank_decreases` | — |
 | L1 | F0 ∧ F1 の下で、どの時点からでも終端に到達する | `Formal.Issue.eventually_terminal`、`eventually_terminal_from` | — |
@@ -39,11 +39,11 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | R5 | 人にエスカレーションした chain は dispatch されず、再発しても人のまま | `Formal.Ladder.human_not_dispatched`、`human_absorbs_recur` | 同上 (dispatch 停止、held、#decide) |
 | P1 | active と終端 (completed、closed、delivery_abandoned) の status は交わらない | `Formal.Pr.terminal_not_active` | `pr.ts` |
 | P2 | pre-merge の status はすべて active | `Formal.Pr.pre_merge_active` | `pr.ts` `PRE_MERGE` |
-| P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | リモートの host `review_worker.py` `DECISIONS` |
-| P4 | release 待ちの status は merge 後 | `Formal.Pr.release_waiting_post_merge` | `review_worker.py` `RELEASE_WAITING` |
-| P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、リモートの host `src/ledger.mjs` |
-| P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `review_worker.py` `release_action` |
-| P7 | deploy の signal が無ければ `RELEASE_TIMEOUT` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
+| P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | リモートの host `scripts/review-decision.ts` `DECISIONS` |
+| P4 | release 待ちの status は merge 後 | `Formal.Pr.release_waiting_post_merge` | `src/ledger.ts` `RELEASE_WAITING` |
+| P5 | invalidation は merge 後や終端の行を戻さない | `Formal.Pr.invalidation_keeps_post_merge` | `pr.ts` `invalidate`、リモートの host `src/ledger.ts` |
+| P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT_HOURS` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `scripts/review-sweep.ts` `RELEASE_TIMEOUT_HOURS` |
+| P7 | deploy の signal が無ければ `RELEASE_TIMEOUT_HOURS` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
 | RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` reviewArgs |
@@ -119,8 +119,8 @@ human が介入しないと done に届かない仕様は禁止です。次の�
 
 | ID | 違反 | 定理 | コード |
 |---|---|---|---|
-| AU1 | human phase では agent の event で phase が動かず、owner を待つ | `Formal.Issue.gap_human_phase_stuck`、`Formal.Issue.gap_human_closed` | host `src/ledger.mjs` owner answers、Triage の質問 |
-| AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake.py` backlog |
+| AU1 | human phase では agent の event で phase が動かず、owner を待つ | `Formal.Issue.gap_human_phase_stuck`、`Formal.Issue.gap_human_closed` | host `src/ledger.ts` owner answers、Triage の質問 |
+| AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake-apply-plan.ts` backlog |
 | AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
 
 タスク台帳の human ボールはこの仕様を満たします。human で RECHECK_MS 経つと agent が優先度・重要度を評価し、落としてよければ stale として gave up し done にします。残す判断は評価 1 回として数え、STALE_EVALS 回使い切ると次の期限で評価せずに done にします。
@@ -142,13 +142,13 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 `formal/Conformance.lean` がモデルの事実を `formal/conformance/model.json` に出力します。CI は 2 段で突き合わせます。
 
 1. 証明 ↔ golden: `formal/check.sh` が `model.json` を再生成し、commit 済みのものと違えば失敗します。
-2. golden ↔ コード: ledger では `formal/conformance/check-core.ts` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.mjs` が `src/ledger.mjs` の `issueStage` と `withStoredLabels`、`scripts/heal.py` の再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`review_worker.py` の `DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT` を同じ `model.json` (fixture) と比べ、CI ではその fixture が ledger の main のものと同じかも確かめます。
+2. golden ↔ コード: ledger では `formal/conformance/check-core.ts` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.ts` が `issueStage`、再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT_HOURS` などを `model.json` と比べます。保存済みの状態は `issueStageOf` の優先順位を別に検査します。CI では `scripts/refresh-formal-fixture.ts` が示す `@hikae/ledger-core` のリリースタグ `core-v<version>` の `formal/conformance/model.json` と fixture の一致を確かめます。
 
 ## 検証していないこと
 
 - 再発ラダー (R1–R5) は任意の有限ラダーで成り立つ定理です。`RECURRENCE_LADDER` はリモートの host の `src/modelTiers.json` の表 (haiku/high から mythos/high まで 8 段) と同じで、opus/low と mythos/low の間の段は opus/high の 1 段です。リモートの host の conformance test がこの表とコードの表を比べます。
 
-- 遷移そのもの (`apply`) はコードから手で写したモデルです。conformance が機械的に比べるのは段階の分類関数、定数、status の語彙だけで、`scripts/heal.py` や `scripts/intake.py` の分岐が `fail` と同じ順に判断することは読んで確かめたものです。
+- 遷移そのもの (`apply`) はコードから手で写したモデルです。conformance が機械的に比べるのは段階の分類関数、定数、status の語彙だけで、`scripts/reconcile-continuing-row.ts` や `scripts/intake-apply-plan.ts` の分岐が `fail` と同じ順に判断することは読んで確かめたものです。
 - 1 Issue ずつのモデルです。repository の lock、`MAX_OPEN_REPAIR_PRS`、複数 Issue の公平な順番、provider hold の共有は扱いません。F1 の「いつか dispatch される」がそれを仮定しています。
 - `factory:retry` はリモートの host では `repositoryHolds` を通らず、一度だけの許可として hold を越えて observe に届きます。モデルの `ownerRetry` は queued に戻すだけで、その後の dispatch は S2 の hold に従います。
 - `lower` は ASCII の小文字化です。JavaScript の `toLowerCase` とは ASCII の外で違いえます。

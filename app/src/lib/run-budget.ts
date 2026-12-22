@@ -38,7 +38,6 @@ export interface RunPolicy {
   burstWindowMs: number;
   /** A CI still pending may hold a review start at most this long after the key appeared. */
   pendingHoldMs: number;
-  /** Outside these hours only human events start runs; null means always on. */
 }
 
 const DAY = 24 * 60 * 60_000;
