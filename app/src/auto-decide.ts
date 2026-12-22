@@ -92,8 +92,9 @@ export function prompt(ex: Example[], pending: PendingDecision[], memory = ""): 
     "Never answer with an option that posts, replies, comments, sends, creates a PR, pushes, merges, deletes, approves, re-authenticates, or runs outside the sandbox; those always stay with the human.",
     `Never answer "${HOLD}".`,
     `A pending question that names a recommended option (推奨) is answered with that option, precedent "${RECOMMENDED}", unless it is irreversible or speaks for the user on money, people or commitments.`,
-    "Also rewrite the decision memory: short, general, reusable rules (Japanese, one line each) that capture the user's policy across past answers, merging the current memory; drop rules past answers contradict.",
-    "Reply with only a JSON object: {\"answers\": [{\"url\": string, \"choice\": string, \"precedent\": number | \"recommended\"}], \"memory\": string[]} where precedent is the index of the past answer.",
+    "Also write the decision memory: short rules (Japanese, one line each), each restating what past answers actually chose. Give each rule the indexes of the past answers that chose it.",
+    "Do not add a restriction no past answer states. In particular, never write that a kind of decision is reserved for the human, or forbidden, because it looks risky or because the question reached them. Drop such rules from the current memory.",
+    "Reply with only a JSON object: {\"answers\": [{\"url\": string, \"choice\": string, \"precedent\": number | \"recommended\"}], \"memory\": [{\"rule\": string, \"precedents\": number[]}]} where precedent is the index of the past answer.",
     "",
     "CURRENT MEMORY:",
     memory || "(empty)",
@@ -118,11 +119,22 @@ const RISKY = /サンドボックス外|sandbox|返信|投稿|送信|コメン�
 export const riskyChoice = (choice: string) => choice !== CLOSE && RISKY.test(choice.replace(/[^\s、。（()）]*?(せず|しない|しません)/g, ""));
 /** The worker marked a recommendation: in the option itself, or by quoting the option's text in the question. */
 const recommends = (p: PendingDecision, choice: string) => choice.includes("推奨") || (p.question.includes("推奨") && p.question.includes(choice.slice(0, 20)));
-export function parseReply(text: string): { answers: unknown; memory: string[] | null } {
+export interface MemoryRule {
+  rule: string;
+  precedents: number[];
+}
+/** Workers obey the memory as the human's word, so a rule survives only with the human answers it came from. */
+export function groundedRules(memory: MemoryRule[], ex: Example[]): string[] {
+  return memory
+    .filter((m) => m.precedents.length > 0 && m.precedents.every((i) => Number.isInteger(i) && ex[i]))
+    .map((m) => `${m.rule}（根拠: ${[...new Set(m.precedents)].map((i) => `「${ex[i]!.choice}」`).join("、")}）`);
+}
+export function parseReply(text: string): { answers: unknown; memory: MemoryRule[] | null } {
   const m = /\{[\s\S]*\}/.exec(text);
   try {
     const o = JSON.parse(m![0]);
-    const memory = Array.isArray(o.memory) && o.memory.every((r: unknown) => typeof r === "string" && r.trim()) ? o.memory.map((r: string) => r.trim().replace(/\s+/g, " ")) : null;
+    const valid = (r: any) => typeof r?.rule === "string" && r.rule.trim() && Array.isArray(r.precedents);
+    const memory = Array.isArray(o.memory) && o.memory.every(valid) ? o.memory.map((r: MemoryRule) => ({ rule: r.rule.trim().replace(/\s+/g, " "), precedents: r.precedents })) : null;
     return { answers: o.answers, memory };
   } catch {
     return { answers: [], memory: null };
@@ -202,7 +214,7 @@ export function run(ledger = AUTHORED_LEDGER, model = ask, close = closePr): Aut
   const pending = pendingAll(ledger);
   if (!ex.length && !pending.some((p) => p.options.some((o) => recommends(p, o)))) return [];
   const reply = parseReply(model(prompt(ex, pending, readMemory(ledger))));
-  if (reply.memory?.length) writeMemory(ledger, reply.memory);
+  if (reply.memory) writeMemory(ledger, groundedRules(reply.memory, ex));
   const answers = parseAnswers(reply.answers, pending, ex);
   const applied: AutoAnswer[] = [];
   for (const a of answers) {
