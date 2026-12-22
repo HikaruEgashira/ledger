@@ -13,7 +13,7 @@
 - 判断済みの 3 つは、PR の更新、新しい CI の失敗や pending、新しい変更依頼で `queued` に戻ります。head・base の変更と draft 化は、open のすべての行を `queued` に戻します。invalidate は証跡のダイジェストを消すので、戻った行は承認し直しが要ります。
 - `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
-- `dismissed` の行は、判定より後に自分への直接依頼が来ると `candidate` に戻り、judge をやり直します。
+- GitHub が自分を login で指名している open の PR は、agent を起動せずに `relevant` と記録します。`direct-sync` は未判定の行と `dismissed` の行を `queued` にし、judge の run は agent の起動前に指名を確かめます。チーム宛ての依頼と scope の一致は agent が判定します。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
 - `post_release_monitoring` と `recovered_monitoring` は、変更した機能を本番で直接・読み取りで確かめた結果か、30 分以上の SIEM ログの分析のどちらかで完了します。直接確かめた場合は待ち時間がありません。
 - `delivery_abandoned` は、承認済みの delivery plan がない merge、merge から 3 日経過、release workflow がない場合です。

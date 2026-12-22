@@ -28,6 +28,17 @@ const QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
 type Row = Record<string, any>;
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n[truncated: ${s.length - max} more characters]` : s);
 
+/** The exit code that tells the queue the judgment is recorded and no agent is needed. */
+export const SETTLED = 10;
+
+/** The login GitHub requests by name when that is me on an open PR: judge.md settles it as mine, so no agent has to. A team request returns null. */
+export function askedByName(data: any): string | null {
+  const me = String(data?.viewer?.login ?? "").toLowerCase(), pr = data?.repository?.pullRequest;
+  if (!me || pr?.state !== "OPEN") return null;
+  const asked = (pr.reviewRequests?.nodes ?? []).map((n: any) => n?.requestedReviewer).find((r: any) => r?.__typename === "User" && String(r.login).toLowerCase() === me);
+  return asked?.login ?? null;
+}
+
 /** The live facts as compact JSON plus CODEOWNERS, or null when GitHub returned no pull request. */
 export function liveEvidence(data: any): string | null {
   const repo = data?.repository, pr = repo?.pullRequest;
@@ -55,13 +66,13 @@ export function context(row: Row | undefined, live: string | null, instructions:
   ].join("\n");
 }
 
-function fetchLive(url: string): string | null {
+function fetchLive(url: string): any {
   const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(url);
   if (!m) return null;
   // gh exits non-zero on a partial error (e.g. an unreadable team) but still prints the data.
   const r = exec(["gh", "api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${m[1]}`, "-f", `repo=${m[2]}`, "-F", `number=${m[3]}`], { timeoutMs: 30_000 });
   try {
-    return liveEvidence(JSON.parse(r.stdout).data);
+    return JSON.parse(r.stdout).data;
   } catch {
     return null;
   }
@@ -69,8 +80,12 @@ function fetchLive(url: string): string | null {
 
 if (import.meta.main) {
   const url = process.argv[2]!;
+  const live = fetchLive(url);
+  const asked = askedByName(live);
+  // A refused judgment (e.g. a locked ledger) falls through to the agent.
+  if (asked && exec([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "judge", url, "--verdict", "relevant", "--reason", `GitHub requests ${asked} by login`], { cwd: ROOT, timeoutMs: 60_000 }).code === 0) process.exit(SETTLED);
   const ext = extensionOf(JUDGE_SKILL);
   const text = [JUDGE_SKILL, ...(ext ? [ext] : [])].map((p) => readFileSync(join(ROOT, p), "utf8")).join("\n");
   const row = store.rows<Row>(join(ROOT, "pull_requests")).find((r) => r.url === url);
-  console.log(context(row, fetchLive(url), text));
+  console.log(context(row, liveEvidence(live), text));
 }

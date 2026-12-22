@@ -1,6 +1,6 @@
 # Judge whether a PR is mine to review
 
-A ledger row in `candidate` (or `queued` without a `relevance` record) came in mechanically: a review-poller scope, a GitHub review request, or a row older than this gate. Nothing about it is reviewed, approved, merged or nudged until you judge it. This run only judges; it never writes to the PR.
+A ledger row in `candidate` (or `queued` without a `relevance` record) came in mechanically: a review-poller scope, a GitHub review request, or a row older than this gate. Nothing about it is reviewed, approved, merged or nudged until you judge it. This run only judges; it never writes to the PR. An open PR that requests me by login is recorded as `relevant` before an agent starts, so what reaches you is usually a team request or a scope match.
 
 The prompt normally ends with an Evidence section holding the row, the live PR and CODEOWNERS. With it, go straight to step 3, and the step 5 command is the only command you run. Steps 1 and 2 are for evidence that is missing, or truncated where it decides the verdict.
 

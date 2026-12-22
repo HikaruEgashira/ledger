@@ -6,7 +6,7 @@ const cfg = { timezone: "Asia/Tokyo" };
 
 describe("jobs", () => {
   it("lists the built-in syncs and applies overrides, disables and additions", () => {
-    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "team-poller", "decide-gh", "retro"]);
+    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "team-poller", "decide-gh", "code-sync", "retro"]);
     const js = jobs({ disabled_jobs: ["review-decide-gh"], jobs: { "task-sync": { every_seconds: 300 }, retro: { enabled: false }, mine: { cmd: ["bun:app/src/x.ts"], every_seconds: 120 } } });
     expect(js.find((j) => j.name === "task-sync")!.everyMs).toBe(300_000);
     expect(js.some((j) => j.name === "retro" || j.name === "decide-gh")).toBe(false);

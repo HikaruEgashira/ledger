@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codeMoved, headOf, runMergedMain } from "./code-version.ts";
+import { codeMoved, followMain, headOf, runMergedMain } from "./code-version.ts";
 
 // Each test spawns git many times, past the default 5 s on a busy host.
 setDefaultTimeout(30_000);
@@ -38,6 +38,16 @@ describe("runMergedMain", () => {
     const { origin, work } = setup();
     sh(work, "checkout", "-q", "-b", "local/x");
     expect(runMergedMain(work)).toBe("left:local/x");
+    expect(headOf(work)).toBe(headOf(origin));
+  });
+  it("follows origin/main between retros only while on main", () => {
+    const { origin, work } = setup();
+    const before = headOf(work);
+    sh(work, "checkout", "-q", "-b", "local/x");
+    expect(followMain(work)).toBe("kept:local/x");
+    expect(headOf(work)).toBe(before);
+    sh(work, "checkout", "-q", "main");
+    expect(followMain(work)).toBe("main");
     expect(headOf(work)).toBe(headOf(origin));
   });
   it("fast-forwards main", () => {
