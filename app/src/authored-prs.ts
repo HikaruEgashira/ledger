@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { approvalGated } from "../../packages/core/src/review-gate.ts";
+import { isHumanActor } from "../../packages/core/src/review-request.ts";
 import { approvalGatedChecks } from "./reviewctl/core.ts";
 // Sync the authenticated user's own open PRs into the authored_prs table (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
@@ -10,6 +11,7 @@ import { parseArgs } from "node:util";
 import { localConfig, org } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
 import type { Queue } from "./queue.ts";
+import { FOLLOW_UP_MS } from "./lib/follow-up.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
 const PR_FIELDS = `
@@ -20,7 +22,8 @@ const PR_FIELDS = `
   autoMergeRequest { enabledAt }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 30) { nodes { state authorCanPushToRepository author { __typename login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
+  comments(last: 20) { nodes { createdAt author { __typename login } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
   search(query: $q, type: ISSUE, first: 10, after: $cursor) {
@@ -61,6 +64,10 @@ export interface AuthoredRow {
   synced_at: string;
   /** Draft only: Definition of Ready items still unmet; empty means a worker may judge it complete and mark it ready. */
   dor?: string[];
+  /** Latest comment by a human other than the author; one newer than a park ends it. */
+  commented_at?: string;
+  /** Checks held by a deployment protection rule: they run only once someone approves them. */
+  awaiting_approval?: string[];
 }
 
 /** Definition of Ready for an own draft, checked from the live PR; every item must hold before it leaves draft. */
@@ -119,11 +126,28 @@ export function checksState(rollup: any, gated: string[] = approvalGatedChecks()
     } else if (c.state === "PENDING" || c.state === "EXPECTED") pending = true;
     else if (c.state !== "SUCCESS") failed = true;
   }
+  // Contexts past the first page were not read, so only GitHub's own rollup can call the PR green.
+  if (!failed && !pending && (rollup.contexts.totalCount ?? 0) > nodes.length) return rollup.state ?? null;
   return failed ? "FAILURE" : pending ? "PENDING" : "SUCCESS";
 }
 
+/** Checks a deployment protection rule holds until someone approves the run. */
+export const awaitingApproval = (rollup: any, gated: string[] = approvalGatedChecks()): string[] =>
+  (rollup?.contexts?.nodes ?? []).filter((c: any) => c?.status === "WAITING" && !approvalGated(c.name, gated)).map((c: any) => c.name);
+
+/** Machine accounts often comment as plain users (acme-bot, acmebot), so the login suffix decides too. */
+const humanCommentAt = (n: any): string | undefined =>
+  (n.comments?.nodes ?? [])
+    .filter((c: any) => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) && !/bot$/i.test(c.author.login) && c.author.login !== n.author?.login)
+    .map((c: any) => c.createdAt as string)
+    .sort()
+    .at(-1);
+
 export function toRow(n: any, now: string, suppressed: Record<string, string> = {}): AuthoredRow {
-  const checks = checksState(n.commits?.nodes?.[0]?.commit?.statusCheckRollup);
+  const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+  const checks = checksState(rollup);
+  const awaiting = awaitingApproval(rollup);
+  const commented = humanCommentAt(n);
   const rv = reviewers(n);
   const ignoreCi = suppressed[n.url] === n.headRefOid && FAILED.has(checks ?? "");
   const reason = classify({ ...n, checks: ignoreCi ? null : checks }, rv);
@@ -133,7 +157,8 @@ export function toRow(n: any, now: string, suppressed: Record<string, string> = 
     pr_number: n.number,
     title: n.title,
     author: n.author?.login ?? "",
-    status: ball(reason),
+    // GitHub asks nobody to approve a held run, so asking is the author's move; a park then waits for the answer.
+    status: reason === "waiting_ci" && awaiting.length ? "mine_changes_requested" : ball(reason),
     reason,
     pending_reviewers: rv.pending,
     responded_reviewers: rv.responded.map((r) => `${r.login}:${r.state}${r.canPush ? "" : ":no-push"}`),
@@ -150,6 +175,8 @@ export function toRow(n: any, now: string, suppressed: Record<string, string> = 
     created_at: n.createdAt,
     updated_at: n.updatedAt,
     synced_at: now,
+    ...(commented ? { commented_at: commented } : {}),
+    ...(awaiting.length ? { awaiting_approval: awaiting } : {}),
     ...(n.isDraft ? { dor: draftUnmet({ ...n, checks }, Date.parse(now)) } : {}),
   };
 }
@@ -244,12 +271,15 @@ export function readDispatched(path = AUTHORED_LEDGER): Record<string, Dispatch>
   return store.map(dispatchPath(path));
 }
 
-// Parked heads wait on others after a decision was carried out; a push or new reviewer activity unparks them.
+// Parked heads wait on others after a decision was carried out; a push, new activity or the follow-up time unparks them.
 export interface Park {
   head: string;
   activity: string;
   note: string;
   at: string;
+  /** When a worker re-checks what the park waits on; null = a human's Hold, which only a push or activity ends. */
+  follow_up_at?: string | null;
+  follow_ups?: number;
 }
 const parkPath = (ledger: string) => join(dirname(ledger), "authored_parked");
 export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
@@ -259,7 +289,19 @@ export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
     return {};
   }
 }
-export const isParked = (row: AuthoredRow, p: Record<string, Park>) => p[row.url]?.head === row.head_sha && p[row.url]?.activity === activityKey(row);
+// Parks recorded before follow-ups existed have no field: a Hold stays a Hold, the rest fall due from when they were set.
+const followUpAt = (k: Park): string | null =>
+  k.follow_up_at !== undefined ? k.follow_up_at : k.note.startsWith(HOLD) ? null : new Date(Date.parse(k.at) + FOLLOW_UP_MS).toISOString();
+const samePark = (row: AuthoredRow, k?: Park): k is Park => k?.head === row.head_sha && k.activity === activityKey(row);
+/** What ended a park on an unchanged head (a comment or the follow-up time), or null while it holds or none applies. */
+export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.now()): { by: "comment" | "due"; key: string } | null {
+  const k = p[row.url];
+  if (!samePark(row, k)) return null;
+  if (row.commented_at && row.commented_at > k.at) return { by: "comment", key: row.commented_at };
+  const due = followUpAt(k);
+  return due && Date.parse(due) <= now ? { by: "due", key: due } : null;
+}
+export const isParked = (row: AuthoredRow, p: Record<string, Park>, now = Date.now()) => samePark(row, p[row.url]) && !parkEnded(row, p, now);
 
 // A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
 export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && d[row.url]?.head === row.head_sha;
@@ -285,7 +327,19 @@ export const draftReady = (r: AuthoredRow): boolean => r.reason === "draft" && !
 export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}, p: Record<string, Park> = {}): AuthoredTarget[] {
   return rows
     .filter((r) => r.status === "mine_changes_requested" && (r.reason !== "draft" || draftReady(r)) && !isDispatched(r, d) && !isParked(r, p))
-    .map((r) => ({ url: r.url, scope: `authored-${r.reason}` as const, head: r.head_sha, updated: [activityKey(r), dec[r.url]?.at ?? ""].join("|"), priority: 60, trigger: [r.responded_reviewers.join(","), dec[r.url]?.at ?? ""].join("|") }));
+    .map((r) => {
+      const ended = parkEnded(r, p);
+      const answered = dec[r.url]?.at ?? "";
+      return {
+        url: r.url,
+        scope: `authored-${r.reason}` as const,
+        head: r.head_sha,
+        // An ended park is new input on an unchanged PR; without it in the key the queue sees the job it already finished.
+        updated: [activityKey(r), answered, ...(ended ? [`${ended.by}:${ended.key}`] : [])].join("|"),
+        priority: 60,
+        trigger: [r.responded_reviewers.join(","), answered, ...(ended?.by === "comment" ? [ended.key] : [])].join("|"),
+      };
+    });
 }
 
 // Human answers to dispatched questions; an answer at the current head re-queues the worker with it.
@@ -379,7 +433,7 @@ export function decide(path: string, url: string, head: string, choice: string, 
   delete d[url];
   writeMap(dispatchPath(path), d);
   // Hold means "wait on others at this head": park it so it leaves the decide tab and comes back on a push or review.
-  if (choice === HOLD) park(path, url, `Hold: ${q.reason}`);
+  if (choice === HOLD) park(path, url, `${HOLD}: ${q.reason}`, true);
   return a;
 }
 
@@ -413,13 +467,22 @@ function suppressCi(path: string, url: string): void {
   console.log(`ci-suppressed\t${url}\t${row.head_sha}`);
 }
 
-/** Hand the ball to others at this head without a question; clears any open question for the PR. */
-export function park(path: string, url: string, note: string): Park {
+/** Hand the ball to others at this head without a question; clears any open question for the PR. Repeating it on unchanged activity backs off. */
+export function park(path: string, url: string, note: string, hold = false): Park {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
   if (!note.trim()) throw new Error("--note is required");
   const p = readParked(path);
-  p[url] = { head: row.head_sha, activity: activityKey(row), note: note.trim().slice(0, 500), at: new Date().toISOString() };
+  const now = Date.now();
+  const n = samePark(row, p[url]) && parkEnded(row, p, now)?.by === "due" ? (p[url]!.follow_ups ?? 0) + 1 : samePark(row, p[url]) ? (p[url]!.follow_ups ?? 0) : 0;
+  p[url] = {
+    head: row.head_sha,
+    activity: activityKey(row),
+    note: note.trim().slice(0, 500),
+    at: new Date(now).toISOString(),
+    follow_up_at: hold ? null : new Date(now + FOLLOW_UP_MS * 2 ** Math.min(n, 4)).toISOString(),
+    follow_ups: n,
+  };
   writeMap(parkPath(path), p);
   const d = readDispatched(path);
   if (d[url]) {
@@ -700,8 +763,8 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "ready", "dor"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "ready", "dor"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT|dor URL|ready URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "ready", "dor"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "ready", "dor"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT|parked URL|dor URL|ready URL}");
     process.exit(2);
   }
   if (cmd === "ready") process.exit(markReady(positionals[1]!));
@@ -714,6 +777,11 @@ if (import.meta.main) {
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
   if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1]), 0));
   if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
+  if (cmd === "parked") {
+    const k = readParked(values.ledger!)[positionals[1]!];
+    if (k) console.log(`note\t${k.note}\nhead\t${k.head}\nat\t${k.at}\nfollow_up_at\t${followUpAt(k) ?? "none"}`);
+    process.exit(k ? 0 : 1);
+  }
   if (cmd === "dispatch") requireRecommendation(values.option ?? [], values["no-recommend"]);
   if (cmd === "dispatch") process.exit((dispatch(values.ledger!, positionals[1], gate(positionals[1], values.reason!, { kind: values.kind, monthlyUsd: values["monthly-usd"], planSearch: values["plan-search"] }), values.option ?? []), 0));
   if (cmd === "decision") {

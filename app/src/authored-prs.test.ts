@@ -285,3 +285,57 @@ test("checksState: approval-gated checks never fail a PR before review", () => {
   expect(checksState({ state: "ERROR" })).toBe("ERROR");
   expect(checksState(null)).toBe(null);
 });
+
+import { parkEnded } from "./authored-prs.ts";
+const DAY = 86_400_000;
+test("a park ends at its follow-up time with a new job key, and backs off when parked again", () => {
+  const ledger = pj(mkdtempSync(pj(tmpdir(), "park-due-")), "authored_prs");
+  const row = arow({ url: "u", head_sha: "h" });
+  store.setRows(ledger, [row]);
+  const wait = (k: { at: string; follow_up_at?: string | null }) => Math.round((Date.parse(k.follow_up_at!) - Date.parse(k.at)) / DAY);
+  const first = park(ledger, "u", "waits: approval");
+  expect(wait(first)).toBe(2);
+  expect(wait(park(ledger, "u", "waits: approval"))).toBe(2);
+  const due = { u: { ...first, follow_up_at: new Date(Date.now() - 1).toISOString() } };
+  store.setMap(pj(ledger, "../authored_parked"), due);
+  expect(responded(row, {}, due)).toBe(false);
+  expect(authoredTargets([row], {}, {}, due)[0]!.updated).not.toBe(authoredTargets([row], {})[0]!.updated);
+  expect(wait(park(ledger, "u", "waits: approval"))).toBe(4);
+});
+
+test("parks without a follow-up time fall due from when they were set, except a human's Hold", () => {
+  const row = arow({ url: "u", head_sha: "h" });
+  const old = { head: "h", activity: activityKey(row), at: new Date(Date.now() - 14 * DAY).toISOString() };
+  expect(parkEnded(row, { u: { ...old, note: "waits: approval" } })?.by).toBe("due");
+  expect(parkEnded(row, { u: { ...old, note: "Hold: q" } })).toBeNull();
+});
+
+test("a human comment after the park ends it and jumps the run brakes", () => {
+  const at = new Date().toISOString();
+  const row = arow({ url: "u", head_sha: "h", commented_at: new Date(Date.now() - DAY).toISOString() });
+  const p = { u: { head: "h", activity: activityKey(row), note: "Hold: q", at, follow_up_at: null } };
+  expect(authoredTargets([row], {}, {}, p)).toEqual([]);
+  const t = authoredTargets([{ ...row, commented_at: new Date(Date.now() + 1000).toISOString() }], {}, {}, p);
+  expect(t).toHaveLength(1);
+  expect(t[0]!.trigger).not.toBe(authoredTargets([row], {})[0]!.trigger);
+});
+
+const heldPr = (contexts: any, over: any = {}) => ({
+  url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED",
+  reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "a" } }] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING", contexts } } }] }, ...over,
+});
+const run = (status: string, conclusion: string | null = null) => ({ __typename: "CheckRun", name: "deploy-approval", status, conclusion });
+test("a run held for approval is the author's to ask about; one that is running is not", () => {
+  expect(toRow(heldPr({ nodes: [run("WAITING")] }), "")).toMatchObject({ reason: "waiting_ci", status: "mine_changes_requested", awaiting_approval: ["deploy-approval"] });
+  expect(toRow(heldPr({ nodes: [run("IN_PROGRESS")] }), "")).toMatchObject({ reason: "waiting_ci", status: "mine_review_requested" });
+});
+
+test("toRow keeps the latest comment by another human only", () => {
+  const c = (login: string, createdAt: string, __typename = "User") => ({ createdAt, author: { login, __typename } });
+  const nodes = [c("a", "2026-01-01T00:00:00Z"), c("me", "2026-01-02T00:00:00Z"), c("ci", "2026-01-03T00:00:00Z", "Bot"), c("acmebot", "2026-01-04T00:00:00Z")];
+  expect(toRow(heldPr({ nodes: [] }, { comments: { nodes } }), "").commented_at).toBe("2026-01-01T00:00:00Z");
+});
+
+test("checks past the first page keep GitHub's rollup from being read as green", () => {
+  expect(toRow(heldPr({ totalCount: 2, nodes: [run("COMPLETED", "SUCCESS")] }), "").checks).toBe("PENDING");
+});

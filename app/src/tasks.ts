@@ -193,7 +193,8 @@ export function validate(x: any): Incoming {
 
 /** Merge one sync result: new activity re-reads the source's ball; unchanged activity keeps the worker's state. */
 /** Default follow-up for a request intake already finds waiting on its counterpart. */
-export const FOLLOW_UP_MS = 2 * 86_400_000;
+export { FOLLOW_UP_MS } from "./lib/follow-up.ts";
+import { FOLLOW_UP_MS } from "./lib/follow-up.ts";
 /** A wait re-recorded on unchanged source activity backs off (2×, 4×… FOLLOW_UP_MS, capped at 16×) so idle timers stop waking a worker daily. */
 export function backoffFollowUp(r: Pick<TaskRow, "ball" | "activity" | "followed_activity" | "follow_ups">, fu: string, now = Date.now()): { follow_up_at: string; followed_activity: string; follow_ups: number } {
   const n = r.ball === "theirs" && r.followed_activity === r.activity ? (r.follow_ups ?? 0) + 1 : 0;
