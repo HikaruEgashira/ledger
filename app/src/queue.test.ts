@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PAUSE_MS, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
+import { readRuns } from "./lib/run-budget.ts";
+import { skillRef } from "./lib/extensions.ts";
 import { normalizeChecks } from "./reviewctl/core.ts";
 
 const T = (n: number, head = "h1", updated = "u1"): Target => ({ url: `https://github.com/example-org/r/pull/${n}`, scope: "s", head, updated, priority: 50 });
@@ -47,6 +49,21 @@ describe("cold-start queue ticks", () => {
     expect(readFileSync(exitPath(root, url), "utf8")).toBe("1\n");
     expect(tick(root, rows, 1)).toEqual([]);
     expect(readQueue(root)[url]).toMatchObject({ state: "waiting", attempts: 1, next_at: new Date(1 + BACKOFF_MS).toISOString() });
+  });
+
+  it("records a run once when a tick reads its exit file before the exit event", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-early-exit-"));
+    const url = T(1).url;
+    const job = { ...T(1), state: "running" as const, attempts: 1, enqueued_at: "", pid: 999_999, session_id: "s1", provider: "codex", kind: "task" as const, scope: "review", log_offset: 5 };
+    store.setMap(queuePath(root), { [url]: job });
+    mkdirSync(join(root, "logs/review-poller/exit"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), "past\nown\n");
+    writeFileSync(exitPath(root, url), "1\n");
+    tick(root, [], 1, [], [{ ...T(1), scope: "review" }]);
+    recordExit(root, url, 999_999, 1); // the late event
+    expect(readRuns(root, Date.now()).map((r) => [r.event, r.session_id, r.exit_code])).toEqual([["exit", "s1", 1]]);
+    expect(store.rows(join(root, "tier_outcomes"))).toHaveLength(1);
+    expect(readQueue(root)[url]).toMatchObject({ state: "waiting", exit_code: 1 });
   });
 
   it("retries a clean judge run that left the PR still awaiting a verdict", () => {
@@ -547,8 +564,8 @@ describe("launch failures", () => {
 });
 
 test("review prompt reads the skill from the repo instead of a slash command", () => {
-  expect(reviewPrompt("/review-ledger-prs Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
-  expect(reviewPrompt("Process once.")).toBe("Read skills/review-ledger-prs/SKILL.md and follow it. Process once.");
+  expect(reviewPrompt("/review-ledger-prs Process once.")).toBe(`Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and follow it. Process once.`);
+  expect(reviewPrompt("Process once.")).toBe(`Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and follow it. Process once.`);
 });
 
 describe("cancelled checks", () => {

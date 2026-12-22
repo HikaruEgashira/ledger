@@ -106,15 +106,18 @@ export function blockedSource(text: string | undefined, own: Source, sources: st
   return sources.find((s) => near.includes(s.toLowerCase())) ?? own;
 }
 /** Tasks blocked on `source` (recorded, or legacy notes that say so) go back to the worker once that source answered a sync. */
+/** A tool without a connector here (a document viewer) answers no sync, so any sync resends its tasks once a day. */
 /** A task blocked again on the same activity may lack a tool no sync can prove (a linked document's connector): one resend per day. */
 export const RESEND_MS = 86_400_000;
 export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[], now = Date.now()): string[] {
   const out: string[] = [];
   for (const r of rows) {
     if (r.ball === "done") continue;
-    if ((r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources)) !== source) continue;
+    const on = r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources);
+    const unsynced = !!r.blocked_on && !sources.includes(on!);
+    if (unsynced ? now - Date.parse(r.blocked_on!.since) < RESEND_MS : on !== source) continue;
     if (r.released && r.released.activity === r.activity && now - Date.parse(r.released.at) < RESEND_MS) continue;
-    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity } });
+    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: unsynced ? `${on} 待ちから1日経過で再送` : `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity } });
     out.push(r.id);
   }
   return out;
@@ -122,7 +125,7 @@ export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[
 const sourceNames = () => loadSources().map((s) => s.name);
 /** A record or dispatch whose note says the connector was unreachable parks the task instead of asking me. */
 function blockedPatch(r: TaskRow, text: string | undefined, explicit?: string): Partial<TaskRow> | null {
-  if (explicit && !sourceNames().includes(explicit)) throw new Error(`--blocked-on must be a known source: ${explicit}`);
+  if (explicit && !/^[a-z][a-z0-9-]*$/.test(explicit)) throw new Error(`--blocked-on must be a source or tool name like google-docs: ${explicit}`);
   const src = explicit || blockedSource(text, r.source, sourceNames());
   return src ? { ball: "mine", blocked_on: { source: src, since: new Date().toISOString() }, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: text } : null;
 }
@@ -469,6 +472,11 @@ export const excludedScope = (id: string, excluded: (source: string) => Set<stri
   for (const e of excluded(source)) if (e.endsWith("*") ? scope.startsWith(e.slice(0, -1)) : scope === e) return true;
   return false;
 };
+/** One pass over the ledger reads each source's list once: parsing config per row held serve's event loop for 30 s a tick. */
+export const scopeFilter = (read: (source: string) => Set<string> = sourceExcluded) => {
+  const seen = new Map<string, Set<string>>();
+  return (id: string): boolean => excludedScope(id, (s) => seen.get(s) ?? seen.set(s, read(s)).get(s)!);
+};
 /** Assignee placeholders a connector writes when nobody owns the item. */
 const UNASSIGNED = new Set(["", "未アサイン", "未割当", "未設定", "unassigned"]);
 /** Posters whose threads are notifications (bots, app relays), config `task_ignore_counterparts`. */
@@ -556,10 +564,10 @@ export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDa
 const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
   const cp = ignoredCounterparts(), days = staleDays();
   // Staleness is per group: a linked member moving (newer activity, or owed work) keeps its primary awake.
-  const latest = groupLatest(rows);
+  const latest = groupLatest(rows), excluded = scopeFilter();
   return rows.filter((r) => {
     if (r.source === "host-resource") return true;
-    const why = ignoreReason(r, cp, excludedScope, days, now, latest(r.id));
+    const why = ignoreReason(r, cp, excluded, days, now, latest(r.id));
     return !why || (keepStale && why === "stale");
   });
 };
@@ -875,8 +883,8 @@ if (import.meta.main) {
   }
   if (cmd === "list") {
     // The ignore reason (or "-") shows what the inbox drops and why.
-    const cp = ignoredCounterparts(), days = staleDays(), now = Date.now();
-    for (const r of readTasks(path)) console.log([r.blocked_on ? `blocked:${r.blocked_on.source}` : r.ball, r.axis, ignoreReason(r, cp, excludedScope, days, now) ?? "-", r.id, r.url, r.title].join("\t"));
+    const cp = ignoredCounterparts(), excluded = scopeFilter(), days = staleDays(), now = Date.now();
+    for (const r of readTasks(path)) console.log([r.blocked_on ? `blocked:${r.blocked_on.source}` : r.ball, r.axis, ignoreReason(r, cp, excluded, days, now) ?? "-", r.id, r.url, r.title].join("\t"));
     process.exit(0);
   }
   if (cmd === "show") {

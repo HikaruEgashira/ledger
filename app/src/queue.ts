@@ -2,7 +2,7 @@
 import * as store from "./lib/store.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
@@ -371,19 +371,22 @@ export const configFailed = (code: number | null) => code === 78;
 // The write token lost the org's SAML grant: every approve 403s until a human re-authorizes it, so reviews only burn the usage limit.
 export const WRITE_REVOKED_RE = /Resource protected by organization SAML enforcement|token's access was revoked/;
 
+/** The file from `offset` on, without loading what precedes it (worker.log runs to gigabytes). */
 function readFrom(path: string, offset: number): string {
+  if (!existsSync(path)) return "";
+  const fd = openSync(path, "r");
   try {
-    const buf = readFileSync(path);
-    return buf.subarray(Math.min(offset, buf.length)).toString("utf8");
-  } catch {
-    return "";
+    const buf = Buffer.alloc(Math.max(0, fstatSync(fd).size - offset));
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, offset)).toString("utf8");
+  } finally {
+    closeSync(fd);
   }
 }
 
 export function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
   const q = readQueue(root);
   const job = q[url];
-  if (!job || job.pid !== pid) return;
+  if (!job || job.pid !== pid || job.exit_code != null) return; // settled once, by the exit event or by a tick
   job.exit_code = code;
   const own = adoptRunSession(root, job);
   const output = own ?? readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
@@ -479,6 +482,16 @@ const readExit = (root: string) => (url: string) => {
   }
 };
 
+/** Settle runs whose exit file landed before their exit event (busy event loop, serve restart): the same bookkeeping, else the run record, usage limit and handoff are lost. */
+function recordFinished(root: string) {
+  const read = readExit(root);
+  for (const j of Object.values(readQueue(root))) {
+    if (j.state !== "running" || !j.pid || j.exit_code != null) continue;
+    const raw = read(j.url)?.trim();
+    if (raw && /^\d+$/.test(raw)) recordExit(root, j.url, j.pid, Number(raw));
+  }
+}
+
 // The respond worker's own exit is not the verdict: the job is done only when a live re-check shows the ball left the author.
 // The shell exits with the verdict itself: recordExit takes the child's exit code, so a trailing echo would turn every failure into 0.
 /** Runs "$@" with its output also in $QUEUE_RUN_LOG when set, keeping the runner's exit status. */
@@ -527,6 +540,7 @@ function logHold(url: string, reason: string | null): string | null {
 }
 
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
+  recordFinished(root);
   const q = settleExits(readQueue(root), readExit(root));
   for (const j of Object.values(q)) if (j.state === "running" && j.exit_code != null) adoptRunSession(root, j);
   const wanted = [

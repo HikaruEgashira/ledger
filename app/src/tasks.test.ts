@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, FOLLOW_UP_MS, blockedSource, releaseBlocked, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -527,6 +527,19 @@ describe("connector blocked", () => {
     expect(r.blocked_on).toEqual(blocked);
     expect(releaseBlocked([{ ...r, activity: "2" }], "jira", sources, at + 3_600_000)).toEqual(["a"]);
     expect(releaseBlocked([r], "jira", sources, at + 86_400_000)).toEqual(["a"]);
+  });
+  it("resends a task waiting on a tool without a connector after a day, on any sync", () => {
+    const since = "2026-12-01T00:00:00Z", at = Date.parse(since);
+    const r = { id: "a", source: "jira", ball: "mine", activity: "1", blocked_on: { source: "doc-viewer", since } } as TaskRow;
+    expect(releaseBlocked([r], "jira", sources, at + 3_600_000)).toEqual([]);
+    expect(releaseBlocked([r], "slack", sources, at + 86_400_000)).toEqual(["a"]);
+    expect(r).toMatchObject({ ball: "mine", blocked_on: undefined });
+  });
+  it("reads each source's excluded scopes once per pass", () => {
+    const read: string[] = [];
+    const f = scopeFilter((s) => (read.push(s), new Set(["C1"])));
+    expect(["slack:C1:1", "slack:C2:1", "jira:X-1"].map(f)).toEqual([true, false, false]);
+    expect(read).toEqual(["slack", "jira"]);
   });
   it("keeps blocked tasks away from workers", () => {
     const r = { ...merge([], [I()], now).rows[0]!, ball: "mine", blocked_on: { source: "jira", since: now } } as TaskRow;
