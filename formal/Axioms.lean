@@ -102,7 +102,7 @@ import Formal
 #print axioms Formal.Group.discharge_only_by_reply
 #print axioms Formal.Group.primary_done_needs_replies
 #print axioms Formal.Group.activity_keeps_owes
-#print axioms Formal.Group.fulfilled_only_by_github
+#print axioms Formal.Group.fulfilled_only_by_evidence
 #print axioms Formal.Group.reply_enabled
 #print axioms Formal.Group.run_discharge
 #print axioms Formal.Issue.gap_human_phase_stuck

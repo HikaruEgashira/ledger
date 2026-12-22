@@ -388,16 +388,27 @@ describe("owed replies (Group.lean)", () => {
     expect(moved.owes).toBeTruthy();
     expect(merge([m!], [I({ id: m!.id, source: "slack", url: permalink, ball: "done", activity: "1" })], at).rows[0]!.ball).toBe("theirs");
   });
-  it("GR3/GR6: only a reply in the member's thread, after GitHub shows the PRs merged, discharges it", () => {
+  it("GR3/GR6: every supplied PR must be merged even with a note", () => {
     const [, m] = settleMembers([ticket, thread], "jira:SEC-1", at);
     const pr = "https://github.com/o/r/pull/5";
     expect(() => applyReply(m!, permalink, [pr], () => false, at)).toThrow("not merged");
-    expect(() => applyReply(m!, permalink, [], () => true, at)).toThrow("--pr");
+    expect(() => applyReply(m!, permalink, [pr, pr + "1"], (u) => u === pr, at, "done")).toThrow("not merged");
+    expect(() => applyReply(m!, permalink, ["invalid"], () => true, at, "done")).toThrow("--pr");
     expect(() => applyReply(m!, "https://x.slack.com/archives/C9/p1000000003000000", [pr], () => true, at)).toThrow("thread");
     const done = applyReply(m!, permalink, [pr], () => true, at);
     expect(done).toMatchObject({ ball: "done", owes: undefined, replied: { url: permalink, at, prs: [pr] } });
     expect(closeBlocker([ticket, done], "jira:SEC-1")).toBeNull();
     expect(() => applyReply(done, permalink, [pr], () => true, at)).toThrow("owes no reply");
+  });
+  it("GR3/GR4/GR6: a documented resolution without a PR still requires a reply in the same thread", () => {
+    const [, m] = settleMembers([ticket, thread], ticket.id, at);
+    const noGitHub = () => { throw new Error("unexpected GitHub read"); };
+    for (const note of [undefined, "   "]) expect(() => applyReply(m!, permalink, [], noGitHub, at, note)).toThrow("--note");
+    const note = "Access confirmed in the role assignment log";
+    expect(() => applyReply(m!, "https://x.slack.com/archives/C9/p1000000003000000", [], noGitHub, at, note)).toThrow("thread");
+    const done = applyReply(m!, permalink, [], noGitHub, at, "  " + note + " ");
+    expect(done).toMatchObject({ ball: "done", owes: undefined, replied: { url: permalink, at, prs: [], note } });
+    expect(closeBlocker([ticket, done], ticket.id)).toBeNull();
   });
   it("GR1: a thread where nobody asked me owes no reply, and a debt recorded there is dropped", () => {
     const no = () => false, unknown = () => undefined;

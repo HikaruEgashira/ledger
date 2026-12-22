@@ -1,8 +1,7 @@
 /-
 One request living in several places: app/src/tasks.ts `groups`, `settleMembers`, `merge`, `staleDone`, `record`,
 `reply`. A primary (a system of record such as a Jira ticket) leads the group; a member is the same request in a
-conversation (a Slack thread). Two sources move a member: the conversation (new messages) and GitHub (the PR that
-answers the request lands). The worker of the primary does the work; the person who asked in the conversation is owed
+conversation (a Slack thread). A request can be resolved by merged PRs or by work that needs no PR. The worker of the primary does the work; the person who asked in the conversation is owed
 a reply there, and only a posted reply discharges that.
 -/
 namespace Formal.Group
@@ -10,13 +9,17 @@ namespace Formal.Group
 inductive Ball | triage | mine | theirs | done
   deriving DecidableEq, Repr, Inhabited
 
+/-- Evidence verified at reply time. A note qualifies only when no PR was supplied. -/
+inductive Resolution | mergedPRs | documentedWithoutPR
+  deriving DecidableEq, Repr
+
 structure Member where
   ball : Ball
   /-- A person asked me there: not a system of record, not `via: keyword`, not a watched person's (`for`). -/
   conversation : Bool
   /-- `owes`: a reply is owed in the member's own thread. -/
   owes : Bool
-  /-- GitHub: every PR named as answering the request is merged (read live at `reply`). -/
+  /-- Every supplied PR is merged, or a nonempty note records the resolution without a PR. -/
   fulfilled : Bool
   replied : Bool
   deriving DecidableEq, Repr
@@ -30,9 +33,9 @@ inductive Event (n : Nat)
   | group (i : Fin n)
   /-- Slack: a new message in the member's thread (`merge` with newer activity). -/
   | activity (i : Fin n)
-  /-- GitHub: the PR answering the member's request is merged. -/
-  | settle (i : Fin n)
-  /-- `reply`: the reply is posted in the member's thread with the merged PRs as evidence. -/
+  /-- The reply command has verified the evidence for this request. -/
+  | settle (i : Fin n) (evidence : Resolution)
+  /-- `reply`: the reply is posted in the member's thread. -/
   | reply (i : Fin n)
   /-- Any other way a member becomes done: `record --ball done`, `staleDone`, a sync reporting done. -/
   | close (i : Fin n)
@@ -48,7 +51,7 @@ def step {n : Nat} (s : State n) : Event n → Option (State n)
     else some (upd s i fun x =>
       if x.conversation then { x with ball := .theirs, owes := true } else { x with ball := .done })
   | .activity i => some (upd s i fun x => { x with ball := .triage })
-  | .settle i => some (upd s i fun x => { x with fulfilled := true })
+  | .settle i _ => some (upd s i fun x => { x with fulfilled := true })
   | .reply i =>
     if (s.m i).owes ∧ (s.m i).fulfilled then
       some (upd s i fun x => { x with owes := false, replied := true, ball := .done })
@@ -78,7 +81,7 @@ theorem step_inv {n : Nat} (s s' : State n) (e : Event n) (hi : Inv s) (h : step
     by_cases hji : j = i
     · subst hji; simp at hj ⊢; exact (hi j hj).2
     · simp [hji] at hj ⊢; exact hi j hj
-  | settle i =>
+  | settle i evidence =>
     simp [step] at h; subst h
     by_cases hji : j = i
     · subst hji; simp at hj ⊢; exact hi j hj
@@ -101,7 +104,7 @@ theorem group_owes_conversation {n : Nat} (s s' : State n) (i : Fin n) (hc : (s.
     (h : step s (.group i) = some s') : (s'.m i).owes = true ∧ (s'.m i).ball = .theirs := by
   simp only [step] at h; split at h <;> simp at h; subst h; simp [hc]
 
-/-- Spec GR3: an owed reply is discharged only by posting it, and only after GitHub shows the answer landed. -/
+/-- Spec GR3: an owed reply is discharged only by posting it, and only with evidence of resolution. -/
 theorem discharge_only_by_reply {n : Nat} (s s' : State n) (e : Event n) (i : Fin n) (ho : (s.m i).owes = true)
     (h : step s e = some s') (h' : (s'.m i).owes = false) :
     e = .reply i ∧ (s.m i).fulfilled = true ∧ (s'.m i).replied = true := by
@@ -116,7 +119,7 @@ theorem discharge_only_by_reply {n : Nat} (s s' : State n) (e : Event n) (i : Fi
     by_cases hik : i = k
     · subst hik; simp at h'; simp_all
     · simp [hik] at h'; simp_all
-  | settle k =>
+  | settle k evidence =>
     simp [step] at h; subst h
     by_cases hik : i = k
     · subst hik; simp at h'; simp_all
@@ -144,13 +147,13 @@ theorem activity_keeps_owes {n : Nat} (s s' : State n) (i : Fin n) (h : step s (
     (s'.m i).ball = .triage ∧ (s'.m i).owes = (s.m i).owes := by
   simp [step] at h; subst h; simp
 
-/-- Spec GR6: only GitHub (the answering PR landing) makes a request fulfilled. -/
-theorem fulfilled_only_by_github {n : Nat} (s s' : State n) (e : Event n) (i : Fin n)
-    (hf : (s.m i).fulfilled = false) (h : step s e = some s') (h' : (s'.m i).fulfilled = true) : e = .settle i := by
+/-- Spec GR6: fulfillment requires evidence of merged PRs or a documented resolution without a PR. -/
+theorem fulfilled_only_by_evidence {n : Nat} (s s' : State n) (e : Event n) (i : Fin n)
+    (hf : (s.m i).fulfilled = false) (h : step s e = some s') (h' : (s'.m i).fulfilled = true) : ∃ evidence, e = .settle i evidence := by
   cases e with
-  | settle k =>
+  | settle k evidence =>
     by_cases hik : i = k
-    · subst hik; rfl
+    · subst hik; exact ⟨evidence, rfl⟩
     · simp [step] at h; subst h; simp [hik] at h'; simp_all
   | group k =>
     simp only [step] at h; split at h <;> simp at h; subst h
@@ -175,7 +178,7 @@ theorem fulfilled_only_by_github {n : Nat} (s s' : State n) (e : Event n) (i : F
   | primaryDone =>
     simp only [step] at h; split at h <;> simp at h; subst h; simp_all
 
-/-- Spec GR7 (progress): once the answer landed, posting the owed reply is always possible. -/
+/-- Spec GR7 (progress): once the resolution is documented, posting the owed reply is always possible. -/
 theorem reply_enabled {n : Nat} (s : State n) (i : Fin n) (ho : (s.m i).owes = true) (hf : (s.m i).fulfilled = true) :
     (step s (.reply i)).isSome = true := by
   simp [step, ho, hf]
@@ -184,7 +187,7 @@ def run {n : Nat} : State n → List (Event n) → Option (State n)
   | s, [] => some s
   | s, e :: es => (step s e).bind (run · es)
 
-/-- Spec GR8: over any run from both sources, an owed reply that is gone was posted in the thread. -/
+/-- Spec GR8: over any run, an owed reply that is gone was posted in the thread. -/
 theorem run_discharge {n : Nat} (s s' : State n) (es : List (Event n)) (i : Fin n) (ho : (s.m i).owes = true)
     (h : run s es = some s') (h' : (s'.m i).owes = false) : Event.reply i ∈ es := by
   induction es generalizing s with

@@ -39,7 +39,7 @@ The dispatch commands refuse without `--kind` and a `--plan-search <id>` younger
 
 Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy), an irreversible action, data whose security level forbids the destination, access you do not have, or you are still unsure what is asked after reading the whole item and what it links to. Irreversible means force-push, deleting data, and messages that speak for the user to people outside the item; autonomy never extends to these.
 
-Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the dashboard's decide tab: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). Do not add close/hold/retry; the page always offers them.
+Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the ledger card or its side panel: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). The dashboard adds `Retry` and `Hold` for all questions and `Close PR` for authored PRs only.
 
 ```sh
 <ctl> dispatch <ref> --kind <kind> --plan-search <id> --reason "<question>" --option "<A>（推奨）" --option "<B>"

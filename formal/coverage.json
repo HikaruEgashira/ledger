@@ -214,7 +214,7 @@
         "discharge_only_by_reply",
         "primary_done_needs_replies",
         "activity_keeps_owes",
-        "fulfilled_only_by_github",
+        "fulfilled_only_by_evidence",
         "reply_enabled",
         "run_discharge"
       ]
