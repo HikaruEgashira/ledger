@@ -791,6 +791,18 @@ const ghMerged = (pr: string): boolean => {
   return x.exitCode === 0 && x.stdout.toString().trim() === "MERGED";
 };
 
+export type PrState = { url: string; state: string; merged_at?: string; review?: string };
+/** Live state of every PR the request names, so a follow-up is judged on the PR rather than on a silent thread. */
+export function prStates(rows: Pick<TaskRow, "prs" | "links" | "reviews">[], view: (pr: string) => PrState): PrState[] {
+  return [...new Set(rows.flatMap((r) => prUrls([...(r.prs ?? []), ...(r.links ?? []), ...(r.reviews ?? [])])))].map(view);
+}
+const ghPrState = (url: string): PrState => {
+  const x = Bun.spawnSync(["gh", "pr", "view", url, "--json", "state,mergedAt,reviewDecision"], { stdout: "pipe", stderr: "inherit" });
+  if (x.exitCode !== 0) return { url, state: "UNREADABLE" };
+  const d = JSON.parse(x.stdout.toString()) as { state: string; mergedAt?: string | null; reviewDecision?: string };
+  return { url, state: d.state, ...(d.mergedAt ? { merged_at: d.mergedAt } : {}), ...(d.reviewDecision ? { review: d.reviewDecision } : {}) };
+};
+
 if (import.meta.main) {
   const { values: v, positionals: p } = parseArgs({
     allowPositionals: true,
@@ -892,7 +904,8 @@ if (import.meta.main) {
     const r = rows.find((r) => r.id === id);
     const g = groups(rows).get(id!);
     // The group is the unit of work: show the primary and every linked member.
-    console.log(JSON.stringify(r ? { ...r, group: g && { primary: g.primary, members: [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)) } } : null, null, 1));
+    const members = g ? [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)!) : [];
+    console.log(JSON.stringify(r ? { ...r, pr_states: prStates([r, ...members], ghPrState), group: g && { primary: g.primary, members } } : null, null, 1));
     process.exit(r ? 0 : 1);
   }
   if (cmd === "record") {
