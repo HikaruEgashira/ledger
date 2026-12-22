@@ -103,7 +103,7 @@ describe("loadScopes", () => {
   });
   it.each([
     [{ scopes: [] }, "cfg: scopes is empty"],
-    [{ scopes: [{ name: "a" }] }, "cfg: scope a needs authors, repo, review_required or stale_hours"],
+    [{ scopes: [{ name: "a" }] }, "cfg: scope a needs authors, repo, review_required, stale_hours or all"],
     [{ scopes: [{ name: "a", authors: ["x"], repo: `${ORG}/r` }] }, "cfg: scope a needs exactly one of authors or repo"],
     [{ scopes: [{ name: "a", repo: "other/r" }] }, `cfg: scope a repo must be under ${ORG}`],
     [{ scopes: [{ name: "a", authors: ["x"], repos: ["other/r"] }] }, `cfg: scope a repos needs authors and ${ORG} repos`],
@@ -156,6 +156,15 @@ describe("poll", () => {
     expect(calls[1].slice(-2)).toEqual(["-f", "cursor=c1"]);
     expect(store.map(join(root, "poller_heads"))).toEqual({ [url(1)]: "h1", [url(9)]: "h9", [url(2)]: "h2" });
     expect(store.doc(join(root, "poller_last_poll"), "")).toBe("2026-11-03T00:10:00.123456+00:00");
+  });
+
+  it("owned scope judges its new PRs relevant without a judge run", () => {
+    const root = workspace();
+    const { gh } = fakeGh([{ a: [[url(1), "h1"]] }]);
+    const owned: string[] = [];
+    const cfg = { ...structuredClone(config), scopes: [{ name: "everyone", all: true, owned: true }] };
+    poll({ root, config: cfg, orgName: ORG, gh, enqueue: () => true, own: (u) => (owned.push(u), true), now: new Date("2026-11-03T00:00:00Z") });
+    expect(owned).toEqual([url(1)]);
   });
 
   it("dry-run reports changes without writing state", () => {
