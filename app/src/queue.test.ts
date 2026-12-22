@@ -103,6 +103,37 @@ escalate = ${JSON.stringify(command)}`;
     expect(readFileSync(codex + ".called", "utf8")).toBe("launched\nlaunched\n");
   });
 
+  it("holds an incompatible security escalation without failing ticks or blocking a review", async () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-security-"));
+    mkdirSync(join(root, "config"));
+    mkdirSync(join(root, "app/src"), { recursive: true });
+    writeFileSync(join(root, "app/src/review-context.ts"), "");
+    const gh = join(root, "gh"), codex = join(root, "codex");
+    writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
+    writeFileSync(codex, '#!/bin/sh\necho launched > "$0.called"\n', { mode: 0o755 });
+    const config = `gh_path = ${JSON.stringify(gh)}
+worker_command = ["/usr/bin/true", "-p", "prompt"]
+[worker_commands]
+escalate = ${JSON.stringify([codex, "exec", "prompt"])}`;
+    writeFileSync(join(root, "config/config.toml"), config);
+    const checks = await probeRunners(Bun.TOML.parse(config), async () => ({ code: 0, out: "Logged in using ChatGPT" }));
+    writeWorkerReadiness(root, [], Date.now(), checks);
+    const security = { ...T(1), kind: "security" as const, scope: "security" };
+    const job = { ...security, state: "waiting", enqueued_at: new Date().toISOString(), attempts: MAX_ATTEMPTS - 1 };
+    store.setMap(queuePath(root), { [security.url]: job });
+    const url = T(2).url;
+    const rows = [{ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }];
+    const run = () => tick(root, rows, Date.now(), [], [], [security]);
+    expect(run().map((j) => j.url)).toEqual([url]);
+    const deadline = Date.now() + 3000;
+    while (readQueue(root)[url]?.exit_code == null && Date.now() < deadline)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(readQueue(root)[url]?.exit_code).toBe(0);
+    expect(run()).toEqual([]);
+    expect(readQueue(root)[security.url]).toMatchObject({ state: "waiting", attempts: MAX_ATTEMPTS - 1 });
+    expect(existsSync(codex + ".called")).toBe(false);
+  });
+
   it("records a run once when a tick reads its exit file before the exit event", () => {
     const root = mkdtempSync(join(tmpdir(), "queue-early-exit-"));
     const url = T(1).url;

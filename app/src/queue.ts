@@ -596,6 +596,8 @@ function startBudget(root: string, running: number, now: number): number {
 function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
   const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
+  // The last attempt can use a different runner. Keep the launch-time guard in argv too.
+  if (job.kind === "security" && !securityArgs(oneShot(command, ""))) return `${runner.name}_security_deny_list`;
   if (check && !checks[JSON.stringify(check.cmd)]?.ready) return `${runner.name}_preflight`;
   const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, runner.name), {});
   return now < Date.parse(pause.until ?? "") ? pause.reason ?? "provider_rate_limit" : null;
@@ -619,8 +621,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     ...errorTargets(rows), ...targets(rows),
     ...authored.map((t) => ({ ...t, kind: "authored" as const })),
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
-    // An investigation only runs on a runner that enforces its tool deny list.
-    ...(securityArgs(oneShot(commandFor(localConfig(join(root, "config/config.toml")), "security"), "")) ? security : []).map((t) => ({ ...t, kind: "security" as const })),
+    ...security.map((t) => ({ ...t, kind: "security" as const })),
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
