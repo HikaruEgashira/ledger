@@ -92,10 +92,8 @@ Own stacked PRs (base→head chained in one repo) are approved first and merged 
 - `re_request`: a reviewer responded without an approval that counts. Handle
   every unresolved thread and review comment, then re-request review from those
   reviewers so they are pending again.
-- `needs_reviewer`: nobody is pending and no approval counts. Request review from
-  people who can approve: CODEOWNERS for the changed paths first, otherwise
-  maintainers with push access evident from the repository. If you cannot
-  determine anyone, dispatch.
+- `needs_reviewer`: nobody is pending and no approval counts. Do not request a review from anyone: the user
+  ruled it out on 2026-11-29 because the request only disturbs people. `park <URL> --note "waits: approval"`.
 
 ## Judging review comments (including CodeRabbit and other bots)
 
@@ -106,7 +104,8 @@ the default, and declining is a normal outcome.
 - Real and within intent: fix it. Push that wave before replying so the reply cites the commit SHA, then resolve.
 - Noise, wrong, or already handled: dismiss with a concrete disproof (code reference, test, or spec) and resolve.
 - Real but outside the intent: do not implement; dispatch.
-- Billing, data, auth, or security findings: dispatch, even when the fix looks small.
+- Billing, data, auth, or security findings: judge and fix them like any other. Dispatch only what the
+  Escalation scope in human-decisions.md lists.
 
 Reply through the API with a payload file, never with shell built from comment text.
 

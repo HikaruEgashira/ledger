@@ -23,7 +23,7 @@ test("parseAnswers keeps only listed, non-hold options with a precedent, once pe
   expect(parseAnswers([{ url: "u", choice: HOLD, precedent: 0 }], p, ex)).toEqual([]);
   expect(parseAnswers("nope", p, ex)).toEqual([]);
   expect(parseReply("nope")).toEqual({ answers: [], memory: null });
-  expect(parseReply('x {"answers":[],"memory":["a", 1]}').memory).toBeNull();
+  expect(parseReply('x {"answers":[],"memory":["a"]}').memory).toBeNull();
 });
 
 test("run answers by precedent, logs it as auto, and learns only from human answers", () => {
@@ -36,8 +36,9 @@ test("run answers by precedent, logs it as auto, and learns only from human answ
   const at = "2026-01-02T00:00:00Z";
   store.setMap(join(dir, "authored_dispatched"), { u: { head: "h", reason: "empty diff again", at, options: ["手元で対応する"] }, v: { head: "h", reason: "unrelated", at } });
   const closed: string[] = [];
-  const out = run(ledger, () => JSON.stringify({ answers: [{ url: "u", choice: CLOSE, precedent: 0 }], memory: ["差分が空のPRはcloseする"] }), (u) => closed.push(u));
+  const out = run(ledger, () => JSON.stringify({ answers: [{ url: "u", choice: CLOSE, precedent: 0 }], memory: [{ rule: "差分が空のPRはcloseする", precedents: [0] }, { rule: "merge は人に委ねる", precedents: [] }, { rule: "削除は人に委ねる", precedents: [9] }] }), (u) => closed.push(u));
   expect(readMemory(ledger)).toContain("- 差分が空のPRはcloseする");
+  expect(readMemory(ledger)).not.toContain("人に委ねる");
   expect(out.map((a) => a.url)).toEqual(["u"]);
   expect(closed).toEqual(["u"]);
   expect(readDispatched(ledger).u).toBeUndefined();
