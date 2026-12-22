@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { dedupeByUrl, dismissedReview, verdictSince } from "./review-requests.ts";
+import { dedupeByUrl, dismissedReview, statusOnRequest, verdictSince } from "./review-requests.ts";
 
 describe("verdictSince", () => {
   const seen = "2026-12-18T07:41:11Z";
@@ -13,6 +13,21 @@ describe("verdictSince", () => {
   });
   it("refreshes when the previous sighting time is unknown", () => {
     expect(verdictSince({}, undefined)).toBe(true);
+  });
+});
+
+describe("statusOnRequest", () => {
+  const row = (status: string, at?: string) => ({ status, relevance: { verdict: "dismissed", at } });
+  const judged = "2026-12-22T06:20:54.576632Z";
+  it("sends a PR dismissed before I was requested back to the judge", () => {
+    expect(statusOnRequest(row("dismissed", judged), "2026-12-22T07:26:45.458140Z")).toBe("candidate");
+  });
+  it("keeps a dismissal that already saw the request", () => {
+    expect(statusOnRequest(row("dismissed", judged), "2026-12-22T06:18:54.973347Z")).toBe("dismissed");
+  });
+  it("reopens my verdicts and leaves finished rows alone", () => {
+    expect(statusOnRequest(row("changes_requested", judged), judged)).toBe("queued");
+    for (const s of ["closed", "completed", "approved", "candidate"]) expect(statusOnRequest(row(s, judged), "2026-12-22T07:26:45Z")).toBe(s);
   });
 });
 

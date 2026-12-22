@@ -50,6 +50,8 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RQ19 | required の依頼で CI が失敗していれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
+| J4 | 担当外と判定した後に自分への直接依頼が来た行は candidate に戻り、判定し直す | `Formal.Pr.dismissed_rejudged` | `pr.ts` `rejudge`、`review-requests.ts` `statusOnRequest` |
+| J5 | 依頼を見たうえでの担当外判定と、他の status は変わらない | `Formal.Pr.rejudge_only_stale_dismissal` | 同上 |
 | RQ21 | 再依頼で merged / closed は戻らない | `Formal.Review.rerequest_keeps_finished` | 同上 |
 | RQ20b | 同期が依頼の消滅を観測しなくても、結論後に GitHub で依頼中なら queued に戻る | `Formal.Review.rerequest_reopens` | `review-requests.ts` REQUEST_READDED |
 | RQ23 | host が config `approval_gated_checks` で指定した承認待ちチェックは、何を指定しても CI 失敗にならず、それ以外の失敗はすべて残る | `Formal.Review.ciFailures_iff`, `approval_gated_never_fails` | `review-gate.ts` `approvalGated` / `blockingChecks` |

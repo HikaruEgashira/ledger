@@ -61,6 +61,8 @@ import Formal
 #print axioms Formal.Review.direct_kept
 #print axioms Formal.Review.approval_gated_never_fails
 #print axioms Formal.Review.ciFailures_iff
+#print axioms Formal.Pr.dismissed_rejudged
+#print axioms Formal.Pr.rejudge_only_stale_dismissal
 #print axioms Formal.Review.rerequest_reopens
 #print axioms Formal.Review.rerequest_keeps_finished
 #print axioms Formal.Review.requested_exhausted_revives
