@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { queryLogs } from "./db.ts";
+import { workerReadinessPath, type WorkerReadiness } from "./lib/token-sso.ts";
 import { parseLine } from "./lib/runner.ts";
 import { join } from "node:path";
 import * as store from "./lib/store.ts";
@@ -117,8 +118,9 @@ export function alerts(root: string, rows: readonly LedgerRowLike[], now = new D
     const p = store.doc<Record<string, any>>(join(root, `poller_rate_limit_${name}`), {});
     if (Date.parse(p.until) > Date.parse(now)) out.push({ source: "alert", level: "warn", ts: p.at ?? now, links: [], msg: `${name} jobs paused (usage limit) until ${p.until}` });
   }
-  const readinessPath = join(root, "worker_readiness");
-  const readiness = store.doc<Record<string, any> | null>(readinessPath, null);
+  const readiness = store.doc<WorkerReadiness | null>(workerReadinessPath(root), null);
+  for (const { runner, ready } of Object.values(readiness?.runners ?? {}))
+    if (!ready) out.push({ source: "alert", level: "error", ts: readiness?.checked_at ?? now, links: [], msg: `${runner} workers paused: runner preflight failed` });
   if (readiness && !readiness.ready) out.push({ source: "alert", level: "error", ts: readiness.checked_at ?? now, links: [], msg: `workers paused: ${(readiness.blockers ?? []).join("; ")}` });
   for (const r of rows)
     if (r.last_error)

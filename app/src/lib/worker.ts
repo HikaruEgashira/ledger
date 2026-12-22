@@ -20,6 +20,26 @@ export const allCommands = (cfg: Record<string, any>): string[][] => {
   for (const c of [cfg.worker_command, ...Object.values(cfg.worker_commands ?? {})] as string[][]) if (c?.length) seen.set(JSON.stringify(c), c);
   return [...seen.values()];
 };
+/** A runner can have multiple model configurations sharing one login probe. */
+export type RunnerChecks = Record<string, { runner: string; ready: boolean }>;
+export async function probeRunners(cfg: Record<string, any>, exec: (cmd: string[]) => Promise<{ code: number; out: string }>): Promise<RunnerChecks> {
+  const checks: RunnerChecks = {};
+  for (const command of allCommands(cfg)) {
+    const runner = runnerFor(command), check = runner.preflight(command);
+    if (!check) continue;
+    const key = JSON.stringify(check.cmd);
+    if (checks[key]) continue;
+    const status: RunnerChecks[string] = { runner: runner.name, ready: false };
+    checks[key] = status;
+    try {
+      const { out, code } = await exec(check.cmd);
+      status.ready = check.ok(out, code);
+    } catch {
+      // A missing executable or failed spawn holds this runner until the next probe.
+    }
+  }
+  return checks;
+}
 export const workerCommand = (kind = "retro"): string[] => commandFor(localConfig(join(ROOT, "config/config.toml")), kind);
 
 if (import.meta.main) {

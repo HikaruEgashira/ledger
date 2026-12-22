@@ -8,7 +8,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, 
 import { dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
-import { commandFor, oneShot } from "./lib/worker.ts";
+import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
 import { events, runnerFor } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
@@ -304,10 +304,10 @@ const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt. */
 export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || job.attempts >= MAX_ATTEMPTS);
-export function argv(root: string, job: Job): string[] {
-  const config = localConfig(join(root, "config/config.toml"));
+const jobCommand = (job: Job, cfg: Record<string, any>) => commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
+export function argv(root: string, job: Job, config = localConfig(join(root, "config/config.toml"))): string[] {
   const esc = escalated(job, config);
-  const command = esc ? config.worker_commands.escalate : commandFor(config, job.kind ?? "review");
+  const command = jobCommand(job, config);
   const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "triage") return oneShot(command, triagePrompt(job), tierFor(job.scope));
   if (job.kind === "judge") return oneShot(command, `Read ${skillRef(JUDGE_SKILL)} and follow it for exactly this pull request: ${job.url} . Its text and the evidence follow when they could be collected; then go straight to the judgment.`, tierFor("judge"));
@@ -590,13 +590,12 @@ function startBudget(root: string, running: number, now: number): number {
   return gh.starts;
 }
 
-/** A job whose runner is over its usage limit waits; jobs on other runners keep starting. */
-function providerHold(root: string, job: Job, now: number): string | null {
-  try {
-    return now < providerPausedUntil(root, runnerFor(argv(root, job)).name) ? "provider_rate_limit" : null;
-  } catch {
-    return null;
-  }
+/** plan increments attempts after the gate. Check the command that will actually start, including escalation. */
+function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
+  const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
+  const runner = runnerFor(command), check = runner.preflight(command);
+  if (check && !checks[JSON.stringify(check.cmd)]?.ready) return `${runner.name}_preflight`;
+  return now < providerPausedUntil(root, runner.name) ? "provider_rate_limit" : null;
 }
 
 const lastHold = new Map<string, string>();
@@ -622,9 +621,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
+  const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j as Job, now) ?? gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
@@ -645,7 +645,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const resume = job.nudge_session;
         job.nudge_session = undefined;
         job.session_id = resume ?? crypto.randomUUID();
-        const command = resume ? resumeArgs(argv(root, job), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job), job.session_id);
+        const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
         const args = runnerFor(command).shellEnv(command, marks);
