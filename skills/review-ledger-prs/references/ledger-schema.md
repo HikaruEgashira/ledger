@@ -49,8 +49,7 @@ The trusted direct-request sync adds only open <org> PRs whose live
 }
 ```
 
-The search must complete below its limit and every candidate detail and new-row
-live validation must succeed before direct-request rows are written. Team-only
+The search must complete within its limit. Each new row requires a live check of the open PR and its URL. A failed check defers that candidate (`REQUEST_DEFERRED`) to the next sync. Other validated rows are saved even though the command reports a nonzero exit. Team-only
 and CODEOWNERS-only requests are excluded. When a direct request is removed,
 sync sets `review_request.active` to `false` but retains the action-scope row.
 

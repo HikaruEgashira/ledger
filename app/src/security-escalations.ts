@@ -22,7 +22,7 @@ export const SKILL = "skills/triage-security-escalation/SKILL.md";
  * TTV is opened_at (Issue creation) → closed_at of that close; verified_at is the close time, not the settle time.
  */
 export const SETTLE_MS = 24 * 3_600_000;
-/** Lower runs first: security outranks error triage (0), reviews (50), tasks and own PRs. */
+/** The queue sorts requested work first, then lower numeric priorities first (see queue.ts). */
 export const PRIORITY = { critical: -30, high: -20, other: -10 } as const;
 export const ATTRIBUTIONS = ["strong", "weak", "none"] as const;
 export type Attribution = (typeof ATTRIBUTIONS)[number];

@@ -1,4 +1,4 @@
-# Tag push core-v<semver> publishes @hikaruegashira/ledger-core through npm trusted publishing (GitHub OIDC, provenance).
+# Tag push core-v<semver> publishes @hikae/ledger-core through npm trusted publishing (GitHub OIDC, provenance).
 name: core release
 on:
   push:

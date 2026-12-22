@@ -139,7 +139,7 @@ or security findings, or any other approval gate in the policy.
 
 ## Requested vs unrequested
 
-The queue prompt says which one applies; the ledger's `review_request.active` is the source.
+The queue prompt says which one applies. `targets` in `app/src/queue.ts` treats an active required request from GitHub, a task or another tool, or an owned review scope, as requested.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and `record` the verdict with what blocks it. A run that ends with only `review evidence is missing` left has not reviewed, and is resumed once.
 - Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on a thread that "Unresolved threads" leaves blocking. A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
@@ -234,6 +234,16 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    ```bash
    bun app/src/reviewctl/cli.ts validate
    bun app/src/review-requests.ts sync
+   ```
+
+   Check the sync output before selecting work. A failed search, a missing
+   `SYNC_COMPLETE` for either `direct_review_requests` or `ledger`, or a
+   ledger validation error stops selection. If the only errors are
+   `REQUEST_DEFERRED` events, sync exits nonzero after saving the other
+   rows. Leave those new candidates for the next sync. Revalidate the
+   saved ledger and continue with eligible rows only if validation passes.
+
+   ```bash
    bun app/src/reviewctl/cli.ts validate
    GHTKN_APP=<write_app> bun app/src/reviewctl/cli.ts auto-review --execute
    bun app/src/reviewctl/cli.ts next --summary
@@ -249,7 +259,7 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
 
    `review-requests sync` batches candidate metadata through GraphQL,
    verifies direct `User` requests, adds newly scoped rows, and refreshes
-   existing rows. If it fails, do not run `next` against incomplete state.
+   existing rows.
 
 2. For each selected PR, verify its live base and head SHAs. Work only on the
    ledger URL. Read repository content from `repositories/<owner>/<repo>`; if
@@ -451,8 +461,7 @@ Read its `error` to choose the recovery:
 - Only the user can restore it (a locked ghtkn agent, `HTTP 401` / `Bad credentials`, a logged-out `gh`, a revoked or SAML-blocked token): ask the user for that one action, e.g. `ghtkn agent unlock`.
 - Anything else (rate limit, `HTTP 50x`, timeout, connection or route error): ask nobody. The monitor resumes the rows itself once GitHub answers.
 
-The monitor emits it once per distinct outage and re-probes every minute, so silence means the outage persists. A
-`SYNC_FAILED` is emitted once per new error, so silence means no new work.
+The monitor emits `SYNC_UNAVAILABLE` once per distinct outage and `SYNC_FAILED` once per new error. The server rechecks on the adaptive schedule in `app/src/server.ts`. Recovery can be silent. Check the latest sync and live PR state before acting.
 Never expose deterministic gate or classification logic in author-facing
 review messages. For `due`, dispatch
 only rows whose monitoring window has newly elapsed or whose release, recovery,

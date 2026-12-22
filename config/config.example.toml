@@ -56,7 +56,8 @@ launchd_label_prefix = "com.example"
 # task_slack_own_channels = ["C0123TEAM"]
 # task_slack_mention_ids = ["S0123MYGROUP"]  # my user groups
 # task_jira_keywords = ["your-handle", "\"exact phrase\""]
-# Other people whose review requests also enter the inbox (tagged `for`, never acted on; dispatched to you).
+# Requests tagged `for` stay with the named person. The worker records `theirs` or `done`
+# and asks only when taking over is a real option (see skills/respond-tasks/SKILL.md).
 # [[task_people]]
 # name = "alice"
 # ids = { jira = "<accountId>", github = "alice-gh" }  # source name -> stable ID in that tool
