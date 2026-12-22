@@ -1,6 +1,6 @@
 ---
 name: respond-authored-prs
-description: Respond to one pull request authored by the authenticated user whose ball is with the author (CI failed, conflicts, a reviewer responded, or no reviewer). Use when the queue starts a worker for an authored PR URL. Finish by handing the ball back to reviewers, or dispatch to the human when the needed change would drift from the PR description.
+description: Respond to one pull request authored by the authenticated user whose ball is with the author (CI failed, conflicts, a reviewer responded, or no reviewer). Use when the queue starts a worker for an authored PR URL. Finish by handing the ball back to reviewers, move a change outside the PR description to an Issue, or dispatch to the human what only they can decide.
 ---
 
 # Respond to an authored PR
@@ -110,7 +110,8 @@ the default, and declining is a normal outcome.
 
 - Real and within intent: fix it. Push that wave before replying so the reply cites the commit SHA, then resolve.
 - Noise, wrong, or already handled: dismiss with a concrete disproof (code reference, test, or spec) and resolve.
-- Real but outside the intent: do not implement; dispatch.
+- Real but outside the intent: do not implement it in this PR. Find or create an Issue for it in the repository it
+  concerns, written so someone can act on it without this thread, then reply with its link and resolve.
 - Billing, data, auth, or security findings: judge and fix them like any other. Dispatch only what the
   Escalation scope in human-decisions.md lists.
 
@@ -122,7 +123,7 @@ apology ("おっしゃる通りです", "ご指摘ありがとうございます
 
 ## Dispatch to the human and human decisions
 
-Read [../respond-tasks/references/human-decisions.md](../respond-tasks/references/human-decisions.md) with `<ctl>` = `bun app/src/authored-prs.ts` and `<ref>` = the PR URL. Before anything else, run `bun app/src/authored-prs.ts decision <URL>`; a decision for the current head is the human's answer to carry out. A change that would drift from the PR description (scope expansion, different approach, behavior change the description does not promise) is a dispatch reason; never edit the description to make it fit. Never exit leaving the PR on your side undispatched.
+Read [../respond-tasks/references/human-decisions.md](../respond-tasks/references/human-decisions.md) with `<ctl>` = `bun app/src/authored-prs.ts` and `<ref>` = the PR URL. Before anything else, run `bun app/src/authored-prs.ts decision <URL>`; a decision for the current head is the human's answer to carry out. A change that would drift from the PR description (scope expansion, different approach, behavior change the description does not promise) stays out of this PR and goes to an Issue as under "Judging review comments"; never edit the description to make it fit. Dispatch it only when a row of the Escalation scope table applies. Never exit leaving the PR on your side undispatched.
 
 ## Never
 

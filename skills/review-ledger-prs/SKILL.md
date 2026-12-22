@@ -324,8 +324,10 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
   A confirmed change request remains current while its base and head remain
   unchanged; do not refresh or resend it merely because its evidence aged.
 
-- When the user explicitly directs you to withdraw an erroneous change request
-  after its blocking finding is disproven, use only the guarded command below.
+- When execution disproves every blocking finding of your own change request
+  (see "Correcting an erroneous agent review" in the policy), withdraw it without
+  waiting for the user. Use only the guarded command below, and state in
+  `--message` what the run showed.
   Bind the exact current base, head, and REST review ID printed by the ledger.
   Run it without `--execute` first and inspect the exact target. The executed
   command accepts only the row's current confirmed change request, requires

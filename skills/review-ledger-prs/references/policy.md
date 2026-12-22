@@ -26,9 +26,12 @@ Any unknown is a closed gate, not evidence of safety.
 
 ## Correcting an erroneous agent review
 
-Withdraw an agent-authored `CHANGES_REQUESTED` review only when the user
-explicitly directs the correction after the claimed blocker is disproven. Use
-the guarded ledger command; never use a raw dismissal. It must bind the exact
+Withdraw an agent-authored `CHANGES_REQUESTED` review when execution on its
+current head disproves every blocker it claims: a test, a repro or command
+output shows that the claimed behavior does not occur. This needs no user
+instruction. An unverified reply or a static reading is not disproof. Never
+withdraw another person's review. Use the guarded ledger command; never use a
+raw dismissal. It must bind the exact
 ledger URL, current base and head SHAs, and the REST ID of the row's current
 confirmed change request. A GitHub `DISMISSED` response and a live pull-request
 review read must both confirm that exact review.
