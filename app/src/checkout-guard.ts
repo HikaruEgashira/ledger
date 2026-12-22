@@ -11,8 +11,9 @@ const WRITES = new Set([
   "checkout", "switch", "stash", "commit", "reset", "merge", "rebase", "pull", "cherry-pick", "revert", "restore",
   "add", "rm", "mv", "am", "apply", "clean", "bisect", "tag",
 ]);
-// `branch` only writes with a flag that moves or deletes; `git branch` alone lists.
-const BRANCH_WRITE = /^-(d|D|m|M|f|c|C)$|^--(delete|move|force|copy)$/;
+// `branch` writes with a flag that moves, copies or resets one. Deleting passes: git refuses it for a branch any worktree
+// has checked out, and a worker removing its own finished branch has no worktree left to run it from.
+const BRANCH_WRITE = /^-(m|M|f|c|C)$|^--(move|force|copy)$/;
 
 /** Opt-out set by the person in the environment the session starts with. Not read from the command: a delegate denied
  * once would add it to its own command and go on (seen while verifying #1413). */
