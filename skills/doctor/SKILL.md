@@ -42,7 +42,7 @@ Check `references/causes.md` for causes seen before. When the cause is new, appe
 - `worker_failing`: fix the runner (worker_command) first, see `reason`; reviving before that only burns attempts.
 - Upstream gap (intake, targeting, verdict): fix the cause rather than forcing the item in.
 
-When a cause can recur, fix it in code with a test (commit and push to main) so the next scan does not see it again.
+For recurring failures, include a regression test with the fix and merge the branch into `main` through a pull request.
 
 ## 4. Verify
 

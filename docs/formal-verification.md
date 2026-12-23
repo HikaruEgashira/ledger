@@ -32,7 +32,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | L2 | F0 ∧ F1 の下で、いずれ終端に留まり続ける | `Formal.Issue.eventually_always_terminal` | — |
 | L3 | F0 ∧ F1 の下で、誰も close しなければ done に到達し留まる | `Formal.Issue.reaches_done_unless_closed` | — |
 | L4 | 新しい Issue (`init`) は L1–L3 の前提を満たす | `Formal.Issue.fresh_issue_reaches_done` | — |
-| R1 | 同じ fingerprint の再発は、chain の中でラダーを真に上がるだけで下がらない | `Formal.Ladder.recur_monotone` | リモートの host の model routing (実装中) |
+| R1 | 同じ fingerprint の再発は、chain の中でラダーを真に上がるだけで下がらない | `Formal.Ladder.recur_monotone` | リモートの host の `scripts/model_tier.ts` の `routeFor` と `src/recurrence.ts` の `recurrenceRoute` |
 | R2 | ラダー上の段から、どの遷移でもラダーの外に出ない | `Formal.Ladder.step_bounded` | 同上 |
 | R3 | 最下段から始めた chain は、直らない再発 `len` 回で人へのエスカレーションに着く。chain は done か人のどちらかで終わる | `Formal.Ladder.run_recurs`、`chain_terminates` | 同上 |
 | R4 | 最下段への reset は検証済みの done の後だけ | `Formal.Ladder.reset_only_after_done` | 同上 |
@@ -49,7 +49,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | URL1 | 本人が指定した組織内の open・非 draft・未登録の PR のみ、直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
 | RQ18 | CI 未完了だけなら承認も修正要求もせず、依頼を追跡する | `Formal.Review.pending_only_waits` | `SKILL.md` Requested vs unrequested、`lib/run-budget.ts` の `runGate` |
-| RQ19 | required の依頼で 他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
+| RQ19 | required の依頼で他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
 | RQ24 | 未登録の依頼がなく、対象が 1 件以上あり、全 PR に確認済みの結論か終了状態があるときだけ依頼を返す | `Formal.Review.task_settled_iff` | `task-reviews.ts` の `reviewVerdict`、`tasks.ts` の `settleReviews` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
