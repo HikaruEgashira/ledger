@@ -75,9 +75,12 @@ signing or authentication fails, stop and dispatch; never bypass it, and never c
   is not on your side, so `check <URL>` and exit; a failure after it starts a new run, which no longer reruns it.
   When the failure is not caused by this PR and a rerun cannot clear it (red on the base too, missing
   infra credentials, or it failed again after that one rerun), do not
-  retry it: run `bun app/src/authored-prs.ts suppress-ci <URL>`, then `check <URL>`;
-  only if it is still `still-mine`, `park <URL> --note "推奨を採用: <why it is not this PR's failure>"`. Retrying an
-  unrelated failure only ends in a "自動対応をN回試しました" question.
+  retry it. Run `bun app/src/authored-prs.ts check <URL>` and match the diagnosed check
+  to its `ci-failure` name and execution ID. Record only that execution with
+  `bun app/src/authored-prs.ts suppress-ci <URL> --check-id "<id>" --reason "<evidence>"`.
+  Run `check <URL>` again. Investigate every other failure, including new runs on the same head.
+  Park only when all remaining work waits on someone else. At the attempt limit the queue
+  records `AUTHORED_RETRIES_FAILED` for diagnosis. Old retry notices are ignored.
 - `ci_failed` on a terraform plan that reads an output or resource of another PR (`Unsupported attribute`, missing remote state output, missing resource): the cause is that PR's apply, not this one. Find that PR (stack base or the PR the description depends on). When it is not applied yet (merged without a successful apply run, or still open), `park <URL> --note "waits: <PR> apply"` and add the PR URL to the owning task's checklist as a prerequisite; never edit this PR to work around it and never `suppress-ci`. Once the apply succeeded, re-run the failed plan check (`gh run rerun`) and handle the result as usual.
 - After this PR merges, the follow-up belongs to its owning task (the ticket in the PR body or a linked task): `bun app/src/tasks.ts link <task> <URL>` so the task's worker takes the next step.
 - A run held for approval (`waiting_ci` on your side, or `ci_failed` whose root is a `CANCELLED` or timed-out approval job): nobody is told about a held run, and a cancelled one can no longer be approved, so waiting on it never ends.

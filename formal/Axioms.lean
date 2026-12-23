@@ -92,6 +92,7 @@ import Formal
 #print axioms Formal.Authored.draft_authors_turn
 #print axioms Formal.Authored.mergeable_iff
 #print axioms Formal.Authored.unanswered_review_authors_turn
+#print axioms Formal.Authored.new_failure_visible
 #print axioms Formal.Authored.needs_reviewer
 #print axioms Formal.Authored.draft_member_holds_stack
 #print axioms Formal.Authored.stackOf_sound

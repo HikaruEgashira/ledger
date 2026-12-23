@@ -105,7 +105,8 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | A1 | draft の自分の PR は常に draft と分類され、作者の番になる | `Formal.Authored.draft_authors_turn` | `authored.ts` `classify`、`ball` |
 | A2 | merge 可能なのは、draft でなく、conflict がなく、GitHub が branch protection（CODEOWNERS・必要承認数を含む）を満たすと判定したときに限る（同値） | `Formal.Authored.mergeable_iff` | 同上 |
 | A3 | GitHub が通していない間、承認でないレビューへの応答は他の待ちより先に作者の番になる | `Formal.Authored.unanswered_review_authors_turn` | 同上 |
-| A4 | 誰も依頼されておらず数えられる承認もなければ、レビュアーを探すのは作者の番 | `Formal.Authored.needs_reviewer` | 同上 |
+| CI1 | 新形式の抑制は head・検査名・実行識別子がすべて一致する失敗だけに適用する | `Formal.Authored.new_failure_visible` | `authored-prs.ts` `checkSummary`、`suppressCi` |
+| A4 | 優先する阻害要因がなく、レビュー依頼も有効な承認もなければ `needs_reviewer` に分類する | `Formal.Authored.needs_reviewer` | 同上 |
 | A5 | draft のメンバーがいる stack は扱わない | `Formal.Authored.draft_member_holds_stack` | `authored.ts` `classify`、`review-gate.ts` `stackDecision` |
 | K1 | GitHub の base/head がどんな状態（循環・分岐・付け替え）でも、stack の鎖は元の PR を含み、重複がなく、各メンバーが前のメンバーの上に積まれている | `Formal.Authored.stackOf_sound` | `review-gate.ts` `stackOf` |
 | E1 | 承認するのは、新しい証拠が承認し、ready で merge 可能（計算済み）、必須ゲートが失敗も pending もなく、変更要求・blocking 指摘・未解決スレッドがないときに限る（同値） | `Formal.Action.approve_iff` | `review-action.ts` `reviewAction`、`reviewctl/core.ts` `evaluate` |
