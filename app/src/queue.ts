@@ -5,10 +5,10 @@ import { JUDGE_SKILL, SETTLED } from "./judge-context.ts";
 import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
-import { escapeRe, localConfig, org } from "./lib/org.ts";
+import { escapeRe, localConfig, org, writeApp } from "./lib/org.ts";
 import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
 import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
@@ -627,6 +627,19 @@ function logHold(url: string, reason: string | null): string | null {
   return reason;
 }
 
+/** What a job that pushes needs in its shell: the login's SSH agent for signing, and the write app where every GitHub write is the user's own. */
+export function accessEnv(job: Pick<Job, "kind" | "editable">, cfg: Record<string, any>, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (job.kind === "authored" || job.kind === "task" || job.editable) {
+    // Sandboxes match the real path (/var is a symlink on macOS); only the directory is resolved, since Bun's realpath cannot open a socket.
+    const sock = env.SSH_AUTH_SOCK;
+    if (sock && existsSync(sock)) out.SSH_AUTH_SOCK = join(realpathSync(dirname(sock)), basename(sock));
+  }
+  const app = writeApp(cfg);
+  if (job.kind === "authored" && app) out.GHTKN_APP = app;
+  return out;
+}
+
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
   recordFinished(root);
   const q = settleExits(readQueue(root), readExit(root));
@@ -666,12 +679,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
-        const args = runnerFor(command).shellEnv(command, marks);
+        const access = accessEnv(job, cfg);
+        const args = runnerFor(command).shellEnv(command, { ...marks, ...access });
         const env: NodeJS.ProcessEnv = {
           ...(job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           ...marks,
+          ...access,
           QUEUE_EXIT_FILE: exit,
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
