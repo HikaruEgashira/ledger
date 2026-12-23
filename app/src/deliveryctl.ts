@@ -1087,75 +1087,89 @@ const requireWorkspace = (args: Args, message: string) => {
   if (args.execute && resolveReal(args.ledger) !== resolveReal(defaultLedger)) fail(message);
 };
 
-/** One issue per affected release, including when several PRs share a rollout.
- * A subsequent successful recovery ends that incident even on the same revision. */
-export function recoveryHandoff(row: Obj, workspace?: string) {
-  const p = plan(row, workspace);
-  const [merge] = mergeInfo(row);
-  const receipts = loadValidReceipts(row, p, workspace, true);
+const PRODUCTION_ACTION = "production-action";
+
+// The same incident can span several PRs. The request stays local to the ledger.
+// A later release or recovery changes its identity without deleting dispatch history.
+function productionContext(row: Obj, receipts: Obj[]) {
+  const cancelled = waiting(row.status) &&
+    /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery?.investigation);
   const release = latest(receipts.filter(r => r.type === "release"));
   const adverse = latest(receipts.filter(ADVERSE));
   const restored = latest(receipts.filter(r => r.type === "recovery" && r.status === "succeeded"));
-  const cancelled = waiting(row.status) && p.release.mode === "github-actions" &&
-    /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery.investigation);
-  if (p.release.mode === "not_applicable" || (!cancelled &&
-      (row.status !== "recovering" || deriveDeliveryStatus(receipts) !== "recovering" || !adverse ||
-       (restored && receiptTime(restored) > receiptTime(adverse)) ||
-       (release && receiptTime(release) > receiptTime(adverse)))))
-    return fail("no current recovery handoff");
-  const id = cancelled ? cancelled[2] : release?.release_id;
-  const attempt = cancelled ? Number(cancelled[3]) : release?.release_attempt;
+  if (!cancelled && (row.status !== "recovering" || !adverse ||
+      (restored && receiptTime(restored) > receiptTime(adverse)) ||
+      (release && receiptTime(release) > receiptTime(adverse)))) return null;
+  return {
+    release_id: cancelled ? cancelled[2] : release?.release_id,
+    attempt: cancelled ? Number(cancelled[3]) : release?.release_attempt,
+    event: cancelled ? cancelled[0] : receiptSummary(adverse!),
+    recovered_at: restored?.observed_at ?? null,
+  };
+}
+
+export function productionDispatch(row: Obj, workspace = root) {
+  const p = plan(row, workspace);
+  const [merge] = mergeInfo(row);
+  const receipts = loadValidReceipts(row, p, workspace, true);
+  const context = productionContext(row, receipts);
+  if (!context || p.release.mode === "not_applicable" ||
+      (waiting(row.status) ? p.release.mode !== "github-actions" : deriveDeliveryStatus(receipts) !== "recovering"))
+    return fail("no current production action");
   const key = sha256(stableStringify([row.repository.toLowerCase(), p.release.identifier, p.release.environment,
-    id ?? merge, attempt ?? null, restored?.completed_at ?? null]));
-  const marker = "<!-- ledger-recovery-" + key + " -->";
-  const event = cancelled ? cancelled[0] : receiptSummary(adverse!);
-  const details = {
-    environment: p.release.environment, workflow: p.release.identifier, release_id: id, attempt,
-    release_commit: cancelled ? undefined : release?.commit_sha, event,
+    context.release_id ?? merge, context.attempt ?? null]));
+  const release = latest(receipts.filter(r => r.type === "release"));
+  const detail = {
+    ...context, merge, environment: p.release.environment, workflow: p.release.identifier,
+    release_commit: waiting(row.status) ? undefined : release?.commit_sha,
     latest: receipts.length ? receiptSummary(receipts.at(-1)!) : undefined,
     recovery: {
       preferred_strategy: p.recovery.preferred_strategy, procedure: p.recovery.procedure,
       verification: p.recovery.verification, human_boundaries: p.recovery.human_boundaries ?? [],
     },
   };
-  const body = [
-    marker, "Recovery handoff for " + row.url + " (merge " + merge + ").",
-    "The owner or an interactive agent should verify current production state before acting. " +
-      "Background workers must not roll back, redeploy, rerun workflows or change production.",
-    "Last verified state and approved recovery plan", "~~~json\n" + JSON.stringify(details, null, 2) + "\n~~~",
-  ].join("\n\n");
-  return { key, marker, body, title: "Recovery needed for " + (id ? "release " + id + (attempt ? "/" + attempt : "") : merge) };
+  return { reason_code: PRODUCTION_ACTION, channel: "ledger", group: key, detail,
+    dispatch_sha256: sha256(stableStringify([PRODUCTION_ACTION, key, row.url, detail])) };
 }
 
-export function commandHandoff(args: Args): void {
-  requireWorkspace(args, "executed recovery handoff requires the workspace ledger");
-  const row = findRow(readLedger(args.ledger), args.url);
-  const { key, marker, body, title } = recoveryHandoff(row);
-  if (!args.execute) return printJson({ action: "recovery_handoff", execute: false, title, body });
-  const issues = join(dirname(args.ledger), "delivery_issues");
-  // Serialize only this incident. Never hold the PR ledger lock during GitHub I/O.
-  withLedgerLock(issues + "-" + key, () => {
-    const saved = store.map<string>(issues)[key];
-    if (saved) return printJson({ action: "already_handed_off", issue: saved });
-    // Direct listing includes closed issues and avoids search-index lag after a lost write response.
-    const since = new Date(Date.parse(row.delivery.merge.merged_at) - 1000).toISOString();
-    const list = runGh(["api", "--paginate", "repos/" + row.repository + "/issues?state=all&per_page=100&since=" + since,
-      "--jq", '.[] | select(.pull_request == null and ((.body // "") | startswith("' + marker + '"))) | .html_url']);
-    if (list === "timeout" || list.returncode) return fail("cannot check existing recovery issues");
-    let issue = list.stdout.trim().split(/\s+/)[0];
-    const existing = !!issue;
-    if (!issue) {
-      const current = findRow(readLedger(args.ledger), args.url);
-      if (recoveryHandoff(current, root).body !== body) return fail("delivery changed before recovery handoff");
-      const result = ghWrite(["issue", "create", "--repo", row.repository, "--title", title, "--body-file", "-"], body);
-      if (result.returncode) return fail(result.stderr.trim() || "recovery issue creation failed");
-      issue = result.stdout.trim();
-    }
-    const prefix = "https://github.com/" + row.repository + "/issues/";
-    if (!issue.toLowerCase().startsWith(prefix.toLowerCase()) || !/^[1-9]\d*$/.test(issue.slice(prefix.length))) return fail("invalid recovery issue URL");
-    store.updateMap<string>(issues, m => ({ ...m, [key]: issue }));
-    printJson({ action: existing ? "already_handed_off" : "recovery_handed_off", issue });
-  });
+export interface ProductionAction {
+  kind: "production_action";
+  reason: "本番の操作が要る";
+  members: string[];
+  details: { url: string; detail: ReturnType<typeof productionDispatch>["detail"] }[];
+}
+
+/** Dashboard and doctor share this projection. Old rows have no local dispatch. */
+export function productionActions(rows: Obj[]): ProductionAction[] {
+  const groups = new Map<string, ProductionAction>();
+  for (const row of rows) {
+    const d = row.delivery;
+    const record = d?.dispatches?.findLast((e: Obj) => e.reason_code === PRODUCTION_ACTION && e.channel === "ledger" && e.delivered);
+    if (!record) continue;
+    const context = productionContext(row, d.receipts ?? []);
+    if (!context || context.release_id !== record.detail.release_id || context.attempt !== record.detail.attempt ||
+        context.recovered_at !== record.detail.recovered_at || d.merge?.commit_sha !== record.detail.merge) continue;
+    const group = groups.get(record.group) ?? { kind: "production_action", reason: "本番の操作が要る", members: [], details: [] };
+    group.members.push(row.url);
+    const newest = latest(d.receipts ?? []);
+    group.details.push({ url: row.url, detail: { ...record.detail, ...context,
+      latest: newest ? receiptSummary(newest) : record.detail.latest } });
+    groups.set(record.group, group);
+  }
+  return [...groups.values()];
+}
+
+function dispatchProduction(args: Args): void {
+  if (args.reviewer || args.detail) fail("production actions use the approved procedure and no GitHub reviewer");
+  const before = findRow(readLedger(args.ledger), args.url);
+  const record = productionDispatch(before);
+  if (!args.execute) return printJson({ action: "production_action", execute: false, ...record });
+  if (before.delivery.dispatches?.some((d: Obj) => d.dispatch_sha256 === record.dispatch_sha256 && d.delivered))
+    return printJson({ action: "already_dispatched", url: args.url });
+  if (!updateDelivery(args.ledger, before, row => {
+    (row.delivery.dispatches ??= []).push({ ...record, delivered: true, delivered_at: timestamp() });
+  })) fail("delivery changed before dispatch");
+  printJson({ action: "production_action", url: args.url, dispatch_sha256: record.dispatch_sha256 });
 }
 
 export function commandReconcileDispatch(args: Args): void {
@@ -1188,11 +1202,12 @@ export function commandReconcileDispatch(args: Args): void {
 }
 
 export function commandDispatch(args: Args): void {
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(args.reviewer)) fail("invalid GitHub reviewer login");
+  requireWorkspace(args, "executed post-merge dispatch requires the workspace ledger");
+  if (args.reason_code === PRODUCTION_ACTION) return dispatchProduction(args);
+  if (!args.reviewer || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(args.reviewer)) fail("invalid GitHub reviewer login");
   if (!RECOVERY_HUMAN_REASON_CODES.has(args.reason_code)) fail("invalid post-merge human reason code");
   const detail = nonempty(args.detail, "dispatch detail");
   if (Buffer.byteLength(detail) > 8192) fail("dispatch detail is too large");
-  requireWorkspace(args, "executed post-merge dispatch requires the workspace ledger");
 
   const url = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
@@ -1296,13 +1311,12 @@ export const PROGRAM: Program<Args> = {
     replan: { positionals: [{ name: "url" }, { name: "correction" }], run: commandReplan },
     record: { positionals: [{ name: "url" }, { name: "receipt" }], run: commandRecord },
     complete: { positionals: [{ name: "url" }], run: commandComplete },
-    handoff: { positionals: [{ name: "url" }], options: { execute: { kind: "flag" } }, run: commandHandoff },
     dispatch: {
       positionals: [{ name: "url" }],
       options: {
-        reviewer: { kind: "string", required: true },
-        "reason-code": { kind: "string", required: true, choices: [...RECOVERY_HUMAN_REASON_CODES].sort() },
-        detail: { kind: "string", required: true },
+        reviewer: { kind: "string" },
+        "reason-code": { kind: "string", required: true, choices: [...RECOVERY_HUMAN_REASON_CODES, PRODUCTION_ACTION].sort() },
+        detail: { kind: "string" },
         execute: { kind: "flag" },
       },
       run: commandDispatch,

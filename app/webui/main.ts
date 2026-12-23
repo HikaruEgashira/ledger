@@ -1,5 +1,5 @@
 import { dashboardPanels } from "./plugins.ts";
-import type {Card} from "./dashboard.ts";
+import {productionSummary, type Card} from "./dashboard.ts";
 import {mountDashboardNavigation, graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
 import { plan, reports } from "./timeline.ts";
 import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
@@ -63,7 +63,7 @@ const avatar = (login: string) => {
   return i;
 };
 const column = (r: Card) =>
-  pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress"
+  r.production_action || pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress"
   // A queued row with a waiting job is what the worker picks up next; plain queued may be a draft or unjudged row with no job.
   : r.status === "queued" && r.queue?.state === "waiting" ? "in_queue" : r.status;
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
@@ -171,7 +171,9 @@ function renderSide() {
   const thread = th ? [el("h3", null, `スレッド · 取得 ${fmtJst(th.fetched_at).slice(5, 16)}`), thList] : threads.has(r.url) && r.pr_number == null ? [el("h3", null, "スレッド"), el("div", "side-sub", "未取得")] : [];
   const p0 = pending.find((x) => x.url === r.url);
   const decide = p0 ? [decideCard(p0)] : [];
-  root.replaceChildren(head, ...decide, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
+  const production = r.production_action ? [el("h3", null, r.production_action.reason),
+    el("div", "side-summary", productionSummary(r.production_action))] : [];
+  root.replaceChildren(head, ...decide, ...production, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
@@ -225,7 +227,8 @@ function renderBoard(rows: Card[]) {
           card.append(meta, el("div", "title", r.title ?? ""));
           const tags = el("div", "tags");
           const qt = queueTag(r);
-          if (qt) tags.append(qt);
+          if (r.production_action) tags.append(el("span", "tag err", r.production_action.reason + " · " + r.production_action.members.length + " PR"));
+          else if (qt) tags.append(qt);
           if (r.action) tags.append(el("span", "tag", r.action));
           if (r.last_error) {
             const t = el("span", "tag err", "!");
@@ -402,7 +405,7 @@ function render() {
   if (state.view !== "dash") { stopPanels?.(); stopPanels = undefined; }
   document.body.classList.toggle("dash", state.view === "dash");
   document.body.classList.toggle("ledger", state.view === "ledger");
-  const open = pending.filter((p) => !p.held).length;
+  const open = pending.filter((p) => !p.held).length + last.filter(r => r.production_action).length;
   const dbadge = document.getElementById("decidecount")!;
   dbadge.hidden = open === 0;
   dbadge.textContent = String(open);

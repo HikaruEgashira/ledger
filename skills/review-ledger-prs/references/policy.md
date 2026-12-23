@@ -103,8 +103,10 @@ the source.
 The owner or an interactive agent performs routine rollback, redeployment,
 feature-flag containment and hotfix delivery. The background delivery worker
 observes the release, verifies recovery and hands production actions to them
-through the target repository's [recovery Issue](delivery-lifecycle.md#recovery).
-It never changes production or reruns workflows. Human dispatch during
+through a [local dispatch](delivery-lifecycle.md#recovery) shown on the board and in doctor.
+Only file an Issue for a code change hikaevi can implement with a specific target
+and acceptance criteria. Keep operator-only requests in the ledger.
+The background worker never changes production or reruns workflows. Human dispatch during
 recovery is limited to irreversible data-loss acceptance, legal/privacy or
 customer notification, human-only production authentication, and unresolved
 business tradeoffs.

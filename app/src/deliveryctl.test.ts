@@ -1,3 +1,6 @@
+import { productionActions } from "./deliveryctl.ts";
+import { productionSummary } from "../webui/dashboard.ts";
+import { owedLedger } from "../../skills/doctor/doctor.ts";
 import { updateMap } from "./lib/store.ts";
 import * as util from "./lib/util.ts";
 import { summarize } from "./operational-snapshot.ts";
@@ -621,7 +624,7 @@ it("uses the normal start budget, a single delivery slot and slow unchanged retr
 });
 
 describe("background recovery handoff", () => {
-  const issue = "https://github.com/example-org/x/issues/3";
+  const dispatch = (url: string, ...extra: string[]) => run("dispatch", url, "--reason-code", "production-action", ...extra);
   const second = URL.replace("/1", "/2");
   function failedRelease() {
     seed("github-actions", A);
@@ -636,59 +639,52 @@ describe("background recovery handoff", () => {
     }
   }
 
-  function github(...modes: ("create" | "lost" | "unavailable" | "closed")[]) {
-    const requests: string[] = [];
-    const exec = util.exec;
-    spyOn(util, "exec").mockImplementation((cmd, opts) => {
-      if (cmd[0] !== process.env.REVIEWCTL_GH || cmd[1] === "run") return exec(cmd, opts);
-      requests.push(cmd.slice(1).join(" "));
-      const list = cmd[1] === "api", mode = modes[0];
-      if (!list) requests.push(String(opts?.input));
-      if (modes.length > 1 && (!list || mode === "unavailable")) modes.shift();
-      return { timedOut: false, code: (list ? mode === "unavailable" : mode === "lost") ? 1 : 0,
-        stdout: list && mode !== "closed" ? "" : issue, stderr: "" };
-    });
-    return requests;
-  }
-
-  it("shares a single issue across old rows, retries and a restart without completing recovery", () => {
+  it("groups local dispatches across old rows, retries and a new process without GitHub writes", () => {
     failedRelease();
-    const before = readLedger(ledger);
-    const calls = github("create");
-    expect(run("handoff", URL)).toBe(0);
-    expect(lastJson().body).toContain("revert");
-    expect(calls).toEqual([]);
-    for (const url of [URL, URL, second]) {
-      expect(run("handoff", url, "--execute")).toBe(0);
-      expect(lastJson().issue).toBe(issue);
-    }
-    // The fake gh executable in a new process only supports release lookups, never Issue writes.
+    expect(productionActions(readLedger(ledger))).toEqual([]);
+    const spy = spyOn(util, "exec");
+    expect(dispatch(URL)).toBe(0);
+    expect(lastJson().detail.recovery.procedure).toEqual(["revert"]);
+    expect(readLedger(ledger)[0].delivery.dispatches).toBeUndefined();
+    for (const url of [URL, URL, second]) expect(dispatch(url, "--execute")).toBe(0);
+    expect(spy).not.toHaveBeenCalled();
+    const rows = readLedger(ledger);
+    expect(rows.map(r => r.delivery.dispatches.length)).toEqual([1, 1]);
+    const actions = productionActions(rows);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ reason: "本番の操作が要る", members: [URL, second] });
+    const summary = productionSummary(actions[0]!);
+    for (const text of [URL, second, B, "7/1", "failed", "rollback", "revert", "check", "irreversible-data-loss"])
+      expect(summary).toContain(text);
+    const doctor = owedLedger(rows);
+    expect(doctor.size).toBe(1);
+    expect(doctor.get(URL)?.production_action).toEqual(actions[0]);
     const resumed = execFileSync(process.execPath, ["-e",
-      'import { main, setRoot } from "./deliveryctl.ts"; setRoot(process.argv[1]); process.exitCode = main(process.argv.slice(2));',
-      root, "--ledger", ledger, "handoff", second, "--execute"],
-      { cwd: import.meta.dir, env: { ...process.env, REVIEW_ORG: "example-org" }, encoding: "utf8" });
-    expect(JSON.parse(resumed)).toEqual({ action: "already_handed_off", issue });
-    expect(calls).toHaveLength(3);
-    expect(calls[0]).toContain("--paginate repos/example-org/x/issues?state=all");
-    expect(calls[1]).toContain("issue create --repo example-org/x");
-    for (const text of ["ledger-recovery-", URL, B, "failed", "rollback", "revert", "check", "irreversible-data-loss"])
-      expect(calls[2]).toContain(text);
-    expect(readLedger(ledger)).toEqual(before);
-    expect(deliveryArgs(["claude", "-p", "x"], URL, [URL, second])?.join(" ")).toContain("handoff <PR_URL> --execute");
+      'import { productionActions } from "./deliveryctl.ts"; import { readLedger } from "./ledger.ts"; console.log(JSON.stringify(productionActions(readLedger(process.argv[1]))))',
+      ledger], { cwd: import.meta.dir, env: { ...process.env, REVIEW_ORG: "example-org" }, encoding: "utf8" });
+    expect(JSON.parse(resumed)).toEqual(actions);
+    const prompt = deliveryArgs(["claude", "-p", "x"], URL, [URL, second])?.join(" ");
+    expect(prompt).toContain("dispatch <PR_URL> --reason-code production-action --execute");
+    expect(prompt).toContain("Never file an Issue for an operator action");
   });
 
-  it("reconciles an ambiguous write against closed issues and never writes on a failed lookup", () => {
+  it("leaves human-only dispatches separate and drops members as their successors succeed", () => {
     failedRelease();
-    const calls = github("unavailable", "lost", "closed");
-    expect(run("handoff", URL, "--execute")).toBe(1);
-    expect(out.at(-1)).toContain("cannot check existing");
-    expect(calls).toHaveLength(1);
-    expect(run("handoff", URL, "--execute")).toBe(1);
-    expect(calls[2]).toContain("issue create");
-    expect(run("handoff", second, "--execute")).toBe(0);
-    expect(lastJson()).toEqual({ action: "already_handed_off", issue });
-    expect(calls).toHaveLength(5);
-    expect(calls[4]).toContain(calls[3]!.split("\n")[0]!);
+    const rows = readLedger(ledger);
+    const human = { reason_code: "irreversible-data-loss", delivered: true, dispatch_sha256: "old" };
+    rows[0].delivery.dispatches = [human];
+    writeLedger(ledger, rows);
+    expect(productionActions(readLedger(ledger))).toEqual([]);
+    expect(dispatch(URL, "--reviewer", "alice", "--execute")).toBe(1);
+    for (const url of [URL, second]) expect(dispatch(url, "--execute")).toBe(0);
+    const active = readLedger(ledger);
+    expect(active[0].delivery.dispatches[0]).toEqual(human);
+    for (const row of active) {
+      row.status = "post_release_monitoring";
+      row.delivery.receipts.push({ type: "release", status: "succeeded", observed_at: ago(10), release_id: "8", release_attempt: 1 });
+      expect(productionActions(active).flatMap(a => a.members)).toEqual(row === active[0] ? [second] : []);
+    }
+    expect(owedLedger(active).size).toBe(0);
   });
 
   it("requires current evidence and rejects stale or unbound recovery plans", () => {
@@ -697,9 +693,8 @@ describe("background recovery handoff", () => {
     rows[0].status = "recovered_monitoring";
     rows[1].approval.delivery_plan.recovery.procedure = ["changed"];
     writeLedger(ledger, rows);
-    const calls = github("create");
-    for (const url of [URL, second]) expect(run("handoff", url, "--execute")).toBe(1);
-    expect(calls).toEqual([]);
+    for (const url of [URL, second]) expect(dispatch(url, "--execute")).toBe(1);
+    expect(productionActions(readLedger(ledger))).toEqual([]);
   });
 
   it("hands off an incident without a release and stops on recorded recovery", () => {
@@ -707,29 +702,30 @@ describe("background recovery handoff", () => {
     const incident = { type: "incident", impact: "degradation", severity: "SEV2", suspected_release: true,
       merge_sha: A, signals: ["errors"], containment_actions: ["paused"] };
     expect(run("record", URL, receipt("impact.json", { ...incident, observed_at: ago(90) }))).toBe(0);
-    const calls = github("create");
-    expect(run("handoff", URL, "--execute")).toBe(0);
-    expect(calls[2]).toContain("SEV2");
+    expect(dispatch(URL, "--execute")).toBe(0);
+    expect(productionSummary(productionActions(readLedger(ledger))[0]!)).toContain("SEV2");
     expect(run("record", URL, receipt("recovered.json", { type: "recovery", status: "succeeded", merge_sha: A,
       strategy: "rollback", started_at: ago(80), completed_at: ago(70), observed_at: ago(65),
       actions: ["rollback"], evidence: ["revision"], verification: ["healthy"] }))).toBe(0);
-    expect(run("handoff", URL, "--execute")).toBe(1);
+    expect(dispatch(URL, "--execute")).toBe(1);
+    expect(productionActions(readLedger(ledger))).toEqual([]);
     expect(run("record", URL, receipt("new.json", { ...incident, observed_at: ago(30) }))).toBe(0);
-    expect(run("handoff", URL, "--execute")).toBe(0);
-    expect(calls.filter(c => c.startsWith("issue create"))).toHaveLength(2);
+    expect(dispatch(URL, "--execute")).toBe(0);
+    expect(readLedger(ledger)[0].delivery.dispatches).toHaveLength(2);
+    expect(productionActions(readLedger(ledger))).toHaveLength(1);
   });
 
   it("distinguishes successive cancelled attempts from an ordinary pending release", () => {
     seed("github-actions", A);
-    expect(run("handoff", URL)).toBe(1);
-    const calls = github("create");
+    expect(dispatch(URL)).toBe(1);
     for (const attempt of [1, 1, 2]) {
       const rows = readLedger(ledger);
       rows[0].delivery.investigation = "no successor after cancelled run 77/" + attempt;
       writeLedger(ledger, rows);
-      expect(run("handoff", URL, "--execute")).toBe(0);
+      expect(dispatch(URL, "--execute")).toBe(0);
     }
-    expect(calls.filter(c => c.startsWith("issue create"))).toHaveLength(2);
+    expect(readLedger(ledger)[0].delivery.dispatches).toHaveLength(2);
+    expect(productionActions(readLedger(ledger))).toHaveLength(1);
   });
 });
 
@@ -745,8 +741,8 @@ it("reconciles a subsequent green workflow before dispatch, keeping the previous
   expect(run("due", "--auto")).toBe(0);
   const [r] = readLedger(ledger);
   expect(r.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "failed", "started", "succeeded"]);
-  expect(run("handoff", URL, "--execute")).toBe(1);
-  expect(out.at(-1)).toContain("no current recovery handoff");
+  expect(run("dispatch", URL, "--reason-code", "production-action", "--execute")).toBe(1);
+  expect(out.at(-1)).toContain("no current production action");
   expect(r.delivery.recovery_candidate).toMatchObject({ release_id: "8", release_attempt: 1, sha256: r.delivery.receipts[3].sha256 });
   expect(deliveryTargets([r])).toHaveLength(1);
   expect(run("complete", URL)).toBe(2);

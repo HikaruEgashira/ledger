@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { observationHold } from "../../app/src/deliveryctl.ts";
+import { observationHold, productionActions, type ProductionAction } from "../../app/src/deliveryctl.ts";
 import { directRequestsEnabled } from "../../app/src/review-requests.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
@@ -31,7 +31,7 @@ const emit = (fact: unknown) => console.log(JSON.stringify(fact));
 function serviceState(label: string) {
   return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
 }
-interface Item { intake_disabled?: boolean; observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
+interface Item { production_action?: ProductionAction; intake_disabled?: boolean; observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
 export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> {
   const items = new Map<string, Item>(), gs = groups(rows), by = new Map(rows.map(r => [r.id, r]));
   for (const { url: id } of taskTargets(rows, now)) {
@@ -52,13 +52,21 @@ export function owedReview(r: Record<string, any>): boolean {
     (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft;
 }
 
-function owed() {
+export function owedLedger(rows: Record<string, any>[]) {
   const items = new Map<string,Item>();
-  const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
-  for (const [url,r] of ledger) {
-    if (owedReview(r))
-      items.set(url,{ source:"ledger", observation_hold:observationHold(r), status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
-  }
+  const actions = productionActions(rows);
+  const members = new Set(actions.flatMap(a => a.members));
+  for (const action of actions)
+    items.set(action.members[0], { source:"ledger", status:action.reason, since:null, production_action:action });
+  for (const r of rows) if (!members.has(r.url) && owedReview(r))
+    items.set(r.url,{ source:"ledger", observation_hold:observationHold(r), status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
+  return items;
+}
+
+function owed() {
+  const rows = readLedger(join(root,"pull_requests"));
+  const items = owedLedger(rows);
+  const ledger = new Map(rows.map(r => [r.url,r]));
   const intake_disabled = !directRequestsEnabled();
   const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");
   if (search.status !== 0 || !search.stdout.trim())
@@ -99,6 +107,10 @@ function scan(hours: number) {
   const paused = pausedUntil(root) > now;
   for (const [key,item] of owed()) {
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
+    if (item.production_action) {
+      facts.push(item.production_action);
+      continue;
+    }
     if (item.intake_disabled) {
       facts.push({ kind:"intake_disabled", item:key, status:item.status, reason:"direct_requests=false" });
       continue;
