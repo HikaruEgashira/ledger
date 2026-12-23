@@ -33,7 +33,9 @@ bun app/src/escalation.ts search <words>          # prints: search<TAB><id>, the
 bun app/src/escalation.ts resolved <id> <ref> --by <plan url>   # a plan already decides it: follow it, link it in the note
 ```
 
-The dispatch commands refuse without `--kind` and a `--plan-search <id>` younger than 2 hours, and refuse `cost` at or under 100 USD/month. landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/escalation.ts stats` prints the weekly count and the share settled by plans.
+Supply a valid `--kind`, a `--plan-search <id>` at most 2 hours old and, for `cost`, a monthly estimate. If a check fails for missing, invalid or stale information, correct the input or repeat the search and retry dispatch. Do not act until the required decision arrives. Follow stop instructions on rate limits and hand-offs. A refusal for verified cost at or under 100 USD/month settles only the cost question. Irreversible actions still require human approval.
+
+landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/escalation.ts stats` prints the weekly count and the share settled by plans.
 
 ## Dispatch
 
