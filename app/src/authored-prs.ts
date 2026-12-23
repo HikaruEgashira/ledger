@@ -22,7 +22,7 @@ const PR_FIELDS = `
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 30) { nodes { state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
   search(query: $q, type: ISSUE, first: 10, after: $cursor) {
@@ -58,6 +58,7 @@ export interface AuthoredRow {
   merge_state: string;
   review_decision: string | null;
   checks: string | null;
+  ci_failures?: CiFailure[];
   created_at: string;
   updated_at: string;
   synced_at: string;
@@ -80,9 +81,13 @@ export function reviewers(n: any): Reviewers {
   return { pending, responded };
 }
 
-// Heads whose failing checks the human accepted as unfixable from the PR; a new push re-arms ci_failed.
+interface CiFailure { name: string; id: string }
+// Old records cannot distinguish a human acceptance from an automatic one.
+// Honor those records only on their original head. New records always name a run.
+type CiSuppression = string | { head: string; failures: (CiFailure & { reason: string })[] };
+type Suppressions = Record<string, CiSuppression>;
 const ciSuppressPath = (ledger: string) => join(dirname(ledger), "authored_ci_suppressed");
-export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string> {
+export function readCiSuppressed(path = AUTHORED_LEDGER): Suppressions {
   try {
     return store.map(ciSuppressPath(path));
   } catch {
@@ -92,24 +97,39 @@ export function readCiSuppressed(path = AUTHORED_LEDGER): Record<string, string>
 const FAILED = new Set(["FAILURE", "ERROR"]);
 // Approval-gated checks stay red until a reviewer approves, so they never count against the author before review.
 
-/** Rollup state recomputed without approval-gated checks; falls back to GitHub's rollup when contexts are absent. */
-export function checksState(rollup: any, gated: string[] = approvalGatedChecks()): string | null {
+/** Keep the original rollup for merge safety. Only the author-work classification
+ * discounts diagnosed failures. Unidentified and off-page failures stay visible. */
+function checkSummary(rollup: any, gated: string[], ignored: CiFailure[] = []) {
   const nodes: any[] | undefined = rollup?.contexts?.nodes;
-  if (!rollup) return null;
-  if (!nodes) return rollup.state ?? null;
+  const failures: CiFailure[] = [];
+  if (!nodes) return { state: rollup?.state ?? null, failures };
   let failed = false;
   let pending = false;
   for (const c of nodes) {
     if (!c || approvalGated(c.name ?? c.context, gated)) continue;
-    if (c.__typename === "CheckRun" || "conclusion" in c) {
-      if (c.status !== "COMPLETED") pending = true;
-      else if (!["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)) failed = true;
-    } else if (c.state === "PENDING" || c.state === "EXPECTED") pending = true;
-    else if (c.state !== "SUCCESS") failed = true;
+    const run = c.__typename === "CheckRun" || "conclusion" in c;
+    if (run ? c.status !== "COMPLETED" : ["PENDING", "EXPECTED"].includes(c.state)) {
+      pending = true;
+      continue;
+    }
+    if (run ? ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion) : c.state === "SUCCESS") continue;
+    const name = run ? c.name : c.context;
+    const at = run ? c.completedAt : c.createdAt;
+    if (name && c.id && at) {
+      const id = c.id + "@" + at;
+      if (ignored.some((f) => f.name === name && f.id === id)) continue;
+      failures.push({ name, id });
+    }
+    failed = true;
   }
-  // Contexts past the first page were not read, so only GitHub's own rollup can call the PR green.
-  if (!failed && !pending && (rollup.contexts.totalCount ?? 0) > nodes.length) return rollup.state ?? null;
-  return failed ? "FAILURE" : pending ? "PENDING" : "SUCCESS";
+  const partial = (rollup.contexts.totalCount ?? 0) > nodes.length;
+  const state = failed || (partial && FAILED.has(rollup.state)) ? "FAILURE"
+    : pending ? "PENDING" : partial ? rollup.state ?? null : "SUCCESS";
+  return { state, failures };
+}
+
+export function checksState(rollup: any, gated: string[] = approvalGatedChecks()): string | null {
+  return checkSummary(rollup, gated).state;
 }
 
 /** Checks a deployment protection rule holds until someone approves the run. */
@@ -130,14 +150,19 @@ export function keepConflict(n: any, prev?: AuthoredRow): any {
   return n.mergeable === "UNKNOWN" && prev?.mergeable === "CONFLICTING" && prev.head_sha === n.headRefOid ? { ...n, mergeable: "CONFLICTING" } : n;
 }
 
-export function toRow(n: any, now: string, suppressed: Record<string, string> = {}): AuthoredRow {
+export function toRow(n: any, now: string, suppressed: Suppressions = {}): AuthoredRow {
   const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
-  const checks = checksState(rollup);
-  const awaiting = awaitingApproval(rollup);
+  const gated = approvalGatedChecks();
+  const summary = checkSummary(rollup, gated);
+  const checks = summary.state;
+  const accepted = suppressed[n.url];
+  const ignored = typeof accepted === "object" && accepted?.head === n.headRefOid ? accepted.failures : [];
+  const effective = ignored.length ? checkSummary(rollup, gated, ignored) : summary;
+  const awaiting = awaitingApproval(rollup, gated);
   const commented = humanCommentAt(n);
   const rv = reviewers(n);
-  const ignoreCi = suppressed[n.url] === n.headRefOid && FAILED.has(checks ?? "");
-  const reason = classify({ ...n, checks: ignoreCi ? null : checks }, rv);
+  const legacy = typeof accepted === "string" && accepted === n.headRefOid && FAILED.has(checks ?? "");
+  const reason = classify({ ...n, checks: legacy ? null : effective.state }, rv);
   return {
     url: n.url,
     repository: n.repository.nameWithOwner,
@@ -159,6 +184,7 @@ export function toRow(n: any, now: string, suppressed: Record<string, string> = 
     merge_state: n.mergeStateStatus,
     review_decision: n.reviewDecision ?? null,
     checks,
+    ...(!legacy && effective.failures.length ? { ci_failures: effective.failures } : {}),
     created_at: n.createdAt,
     updated_at: n.updatedAt,
     synced_at: now,
@@ -279,7 +305,8 @@ export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
 // Parks recorded before follow-ups existed have no field: a Hold stays a Hold, the rest fall due from when they were set.
 const followUpAt = (k: Park): string | null =>
   k.follow_up_at !== undefined ? k.follow_up_at : k.note.startsWith(HOLD) ? null : new Date(Date.parse(k.at) + FOLLOW_UP_MS).toISOString();
-const samePark = (row: AuthoredRow, k?: Park): k is Park => k?.head === row.head_sha && k.activity === activityKey(row);
+const samePark = (row: AuthoredRow, k?: Park): k is Park =>
+  k?.head === row.head_sha && k.activity === activityKey(row, followUpAt(k) !== null);
 /** What ended a park on an unchanged head (a comment or the follow-up time), or null while it holds or none applies. */
 export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.now()): { by: "comment" | "due"; key: string } | null {
   const k = p[row.url];
@@ -304,7 +331,10 @@ export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>
   row.status !== "mine_changes_requested" || isDispatched(row, d) || isParked(row, p);
 
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
-export const activityKey = (row: AuthoredRow) => [row.reason, ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers].join(",");
+export const activityKey = (row: AuthoredRow, includeFailures = true) => [
+  row.reason, ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
+  ...(includeFailures && row.reason === "ci_failed" ? (row.ci_failures ?? []).map((f) => f.id).sort() : []),
+].join(",");
 
 export interface AuthoredTarget {
   url: string;
@@ -448,18 +478,25 @@ export function check(path: string, url: string, strict = true, run = gh): numbe
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.isDraft || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
+  for (const f of row.ci_failures ?? []) console.log("ci-failure\t" + JSON.stringify(f));
   console.log(`${ok ? "done" : "still-mine"}\t${url}\t${row.status}\t${row.reason}`);
   return ok ? 0 : strict ? 1 : START_AUTHORED;
 }
 
-function suppressCi(path: string, url: string): void {
+export function suppressCi(path: string, url: string, id: string, reason: string): void {
+  if (!id || !reason.trim()) throw new Error("suppress-ci requires --check-id and --reason");
   const row = readAuthored(path).find((r) => r.url === url);
-  if (!row) throw new Error(`not in authored list: ${url}`);
-  if (!FAILED.has(row.checks ?? "")) throw new Error(`checks are not failing: ${row.checks}`);
-  const s = readCiSuppressed(path);
-  s[url] = row.head_sha;
-  writeMap(ciSuppressPath(path), s);
-  console.log(`ci-suppressed\t${url}\t${row.head_sha}`);
+  if (!row || row.reason === "draft" || !FAILED.has(row.checks ?? "")) throw new Error("no current failing PR: " + url);
+  const failure = row.ci_failures?.find((f) => f.id === id);
+  if (!failure) throw new Error("unknown or stale failing check; refresh with check <URL>");
+  store.updateMap<CiSuppression>(ciSuppressPath(path), (records) => {
+    const prev = records[url];
+    if (prev === row.head_sha) return records;
+    const others = typeof prev === "object" && prev.head === row.head_sha ? prev.failures.filter((f) => f.id !== id) : [];
+    records[url] = { head: row.head_sha, failures: [...others, { ...failure, reason: reason.trim() }] };
+    return records;
+  });
+  console.log(`ci-suppressed\t${url}\t${row.head_sha}\t${id}`);
 }
 
 /** Hand the ball to others at this head without a question; clears any open question for the PR. Repeating it on unchanged activity backs off. */
@@ -472,7 +509,7 @@ export function park(path: string, url: string, note: string, hold = false): Par
   const n = samePark(row, p[url]) && parkEnded(row, p, now)?.by === "due" ? (p[url]!.follow_ups ?? 0) + 1 : samePark(row, p[url]) ? (p[url]!.follow_ups ?? 0) : 0;
   p[url] = {
     head: row.head_sha,
-    activity: activityKey(row),
+    activity: activityKey(row, !hold),
     note: note.trim().slice(0, 500),
     at: new Date(now).toISOString(),
     follow_up_at: hold ? null : new Date(now + FOLLOW_UP_MS * 2 ** Math.min(n, 4)).toISOString(),
@@ -707,6 +744,7 @@ if (import.meta.main) {
       all: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       reason: { type: "string" },
+      "check-id": { type: "string" },
       option: { type: "string", multiple: true },
       note: { type: "string" },
       "no-recommend": { type: "string" },
@@ -717,12 +755,12 @@ if (import.meta.main) {
   });
   const cmd = positionals[0] ?? "list";
   if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL|park URL --note TEXT|parked URL}");
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL --check-id ID --reason TEXT|park URL --note TEXT|parked URL}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
-  if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1]), 0));
+  if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1], values["check-id"] ?? "", values.reason ?? ""), 0));
   if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
   if (cmd === "parked") {
     const k = readParked(values.ledger!)[positionals[1]!];

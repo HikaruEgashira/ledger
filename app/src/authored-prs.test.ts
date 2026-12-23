@@ -216,14 +216,70 @@ test("a dispatch never parks a conflicting PR", () => {
   expect(isDispatched({ ...row, reason: "ci_failed" }, d)).toBe(true);
 });
 
-test("toRow: suppressed head ignores failing checks, a new head re-arms", () => {
+test("legacy SHA acceptances apply only to their original head", () => {
   const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } };
   expect(toRow(live, "").reason).toBe("ci_failed");
   expect(toRow(live, "", { u: "a" }).reason).not.toBe("ci_failed");
   expect(toRow({ ...live, headRefOid: "b" }, "", { u: "a" }).reason).toBe("ci_failed");
 });
 
-import { activityKey, park, readParked } from "./authored-prs.ts";
+import { activityKey, park, readParked, readCiSuppressed, suppressCi } from "./authored-prs.ts";
+
+const infra = { __typename: "CheckRun", id: "run1", name: "infra", status: "COMPLETED", conclusion: "FAILURE", completedAt: "t1" };
+const unit = { __typename: "StatusContext", id: "status2", context: "unit", state: "ERROR", createdAt: "t2" };
+const failedPr = (nodes: object[], totalCount = nodes.length) => ({
+  ...base, url: "u", headRefOid: "h", repository: { nameWithOwner: "o/r" }, reviewDecision: "APPROVED",
+  latestReviews: { nodes: [{ author: { login: "peer" }, state: "APPROVED", authorCanPushToRepository: true }] },
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes, totalCount } } } }] },
+});
+
+test("suppress-ci binds only diagnosed failures to the check, execution and head", () => {
+  const ledger = pj(mkdtempSync(pj(tmpdir(), "ci-suppress-")), "authored_prs");
+  const row = toRow(failedPr([infra, unit]), "");
+  store.setRows(ledger, [row]);
+  expect(() => suppressCi(ledger, "u", "other", "not current")).toThrow("stale");
+  expect(() => suppressCi(ledger, "u", "run1@t1", " ")).toThrow("--reason");
+  suppressCi(ledger, "u", "run1@t1", "runner outage");
+  const accepted = readCiSuppressed(ledger);
+  expect(accepted.u).toEqual({ head: "h", failures: [{ id: "run1@t1", name: "infra", reason: "runner outage" }] });
+  const only = toRow(failedPr([infra]), "", accepted);
+  expect(only.reason).toBe("blocked");
+  expect(only.checks).toBe("FAILURE");
+  expect(authoredTargets([only], {})).toHaveLength(0);
+  for (const live of [
+    failedPr([infra, unit]), failedPr([{ ...infra, id: "run2" }]), failedPr([{ ...infra, name: "lint" }]),
+    failedPr([{ ...infra, completedAt: "later" }]), failedPr([{ ...infra, id: undefined }]),
+    { ...failedPr([infra]), headRefOid: "other" }, failedPr([infra], 101),
+  ]) {
+    const fresh = toRow(live, "", accepted);
+    expect(fresh.reason).toBe("ci_failed");
+    expect(authoredTargets([fresh], {})).toHaveLength(1);
+  }
+  suppressCi(ledger, "u", "status2@t2", "also fails on base");
+  expect(toRow(failedPr([infra, unit]), "", readCiSuppressed(ledger)).reason).toBe("blocked");
+  expect(toRow(failedPr([infra, { ...unit, state: "PENDING" }]), "", accepted).reason).toBe("waiting_ci");
+});
+
+test("a new failure changes the job key and ends an automatic park, preserving a human hold", () => {
+  const ledger = pj(mkdtempSync(pj(tmpdir(), "ci-park-")), "authored_prs");
+  const first = toRow(failedPr([infra]), "");
+  const next = toRow(failedPr([infra, unit]), "");
+  expect(activityKey(next)).toBe(activityKey(toRow(failedPr([unit, infra]), "")));
+  expect(authoredTargets([first], {})[0]?.updated).not.toBe(authoredTargets([next], {})[0]?.updated);
+  store.setRows(ledger, [first]);
+  park(ledger, "u", "waits: infra");
+  expect(authoredTargets([next], {}, {}, readParked(ledger))).toHaveLength(1);
+  park(ledger, "u", "Hold: owner decision", true);
+  expect(authoredTargets([next], {}, {}, readParked(ledger))).toHaveLength(0);
+});
+
+test("legacy CI records do not trigger a mass restart", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => {
+    const url = "pr" + i;
+    return toRow({ ...failedPr([infra]), url }, "", { [url]: "h" });
+  });
+  expect(authoredTargets(rows, {})).toEqual([]);
+});
 test("park holds the head without a question until a push or new reviewer activity", () => {
   const dir = mkdtempSync(pj(tmpdir(), "park-"));
   const ledger = pj(dir, "authored_prs");

@@ -19,6 +19,7 @@
 ![自分が作者の PR](images/authored-state-machine.svg)
 
 - 同期のたびに `packages/core/src/authored.ts` の `classify` が reason を決め、`ball` が 3 つの status のどれかに写します。差分ゼロの非 draft PR は `toRow` が自分の番に戻します。担当は元の変更がすべて取り込まれたことを確認できるまで PR を開いたままにします。
+- `suppress-ci` は原因を確認した失敗の head・検査名・実行 ID と理由を保存します。同じ head の別の失敗や再実行は再分類し、マージ判定には抑制前の結果を使います。旧形式は本人の判断と自動抑制を区別できないため、元の head に限り維持します。
 - 自分の番は `mine_changes_requested`、相手の番は `mine_review_requested` と `mine_ready_to_merge` です。
 - 待ちは park と人の判断待ちをまとめたものです。どちらも head に結び付いていて、push や reviewer の反応、HOLD 以外の回答で job に戻ります。
 
@@ -34,5 +35,5 @@
 - **人の判断待ち**: agent が決められない問いを人に出した状態です。自分が作者の PR では `dispatch`、タスクでは ball が `human` です。回答は画面か GitHub の通知 Issue で受け、HOLD 以外の回答で job に戻り、HOLD は park になります。PR では push すると外れます。conflict の PR は人の判断待ちにしません。
 - 自分が作者の PR で試行を使い切ると、queue は `AUTHORED_RETRIES_FAILED` を記録します。`exhausted` の job はアラートと doctor の診断対象です。人への質問は `dispatch` で `gate` を通します。
 - **escalate runner**: config `worker_commands.escalate` に置く強いモデルの runner です。job の最後の試行と、worker が引き継いだ問いを受けます。レビューの `escalation` はここで approve か request-changes に決着させます。
-- **activityKey**: reason・差分ゼロの印・pending の reviewer・反応済みの reviewer をつないだ値です。新しい push や reviewer の反応を、新しい仕事として見分けるのに使います。
+- **activityKey**: reason・差分ゼロの印・pending の reviewer・反応済みの reviewer・未抑制の CI 失敗の実行 ID をつないだ値です。人の HOLD では実行 ID を除きます。新しい push や reviewer の反応を、新しい仕事として見分けるのに使います。
 - **job**: queue が worker を起動する単位で、`waiting`・`running`・`done`・`exhausted` を取ります。失敗は 10 分の backoff で再試行し、3 回で `exhausted` になります。別の job が成功すると、復旧条件と再開上限を満たす job が `waiting` に戻ります。正常終了しても判定が残らなかった依頼レビューは再開対象です。実装は `packages/core/src/reconcile.ts` と `app/src/queue.ts` です。

@@ -5,6 +5,12 @@
   },
   "ledger": [
     {
+      "code": "app/src/authored-prs.ts",
+      "symbols": ["checkSummary", "suppressCi"],
+      "lean": "Formal/Authored.lean",
+      "theorems": ["new_failure_visible"]
+    },
+    {
       "code": "app/src/deliveryctl.ts",
       "symbols": ["timeoutReason"],
       "lean": "Formal/Pr.lean",

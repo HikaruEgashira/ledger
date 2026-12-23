@@ -70,8 +70,26 @@ theorem unanswered_review_authors_turn (n : PrFacts) (hd : n.draft = false) (hm 
     hm ((mergeable_iff n).mpr ⟨hd, h.1, h.2⟩)
   simp [classify, hd, hc, this, hci, hr]
 
-/-- Spec A4: the ball is with reviewers only when someone is requested or a counted approval waits on CI or merge
-rules; with nobody requested and no counted approval it is the author's turn to find a reviewer. -/
+/-- Suppression records written by the CLI bind the head, check and execution.
+Legacy SHA-only decisions remain on their original head. -/
+structure Failure where
+  head : String
+  name : String
+  execution : String
+  deriving DecidableEq
+
+def suppressed (recorded : List Failure) (current : Failure) : Bool :=
+  decide (current ∈ recorded)
+
+theorem new_failure_visible (recorded : List Failure) (current : Failure)
+    (h : ∀ f ∈ recorded, f.head ≠ current.head ∨ f.name ≠ current.name ∨ f.execution ≠ current.execution) :
+    suppressed recorded current = false := by
+  simp only [suppressed, decide_eq_false_iff_not]
+  intro mem
+  simpa using h current mem
+
+/-- Spec A4: with no outstanding request or counted approval and no earlier blocker,
+the classification is needsReviewer. This classification does not send a review request. -/
 theorem needs_reviewer (n : PrFacts) (hd : n.draft = false) (hm : ¬(n.mergeable = .mergeable ∧ (n.state = .clean ∨ n.state = .hasHooks)))
     (hc : ¬(n.mergeable = .conflicting ∨ n.state = .dirty)) (hci : ¬(n.checks = .failure ∨ n.checks = .error))
     (hr : n.responded.any (fun r => !r.approved) = false) (hp : n.pending = 0)
