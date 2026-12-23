@@ -20,6 +20,8 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 
 A waiting job without a retry time ages from its enqueue time or last finish. Active holds and occupied worker slots defer the diagnosis. Running jobs, recent retries and jobs finished since the item last changed count as moving. For a shared delivery job, `stalled` lists all members once. Reviving any member resets the shared job unless it is still running. Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for three cadences past its last start) and `worker_failing` (the runner failed several times in a row).
 
+A `task_source_missing` fact is an open task whose source has no connector, so no task sync updates it. With `closes_with_issue: true` the `issue-sync` job still closes it once its GitHub Issue closes. Otherwise add a connector (`skills/sources/<name>/SOURCE.md` or the `extensions/` equivalent), or close the task with `tasks.ts record ID --ball done --note <evidence>` after reading its URL.
+
 A `production_action` fact groups the PRs awaiting the same production operation. The ledger shows the approved procedure and evidence. A successful successor or verified recovery clears the request. This needs no queue revival or operator-only GitHub Issue.
 
 A `delivery_read_access` fact identifies a missing observation reader. Keep the row unresolved and visible. Reviving the queue cannot supply the evidence.

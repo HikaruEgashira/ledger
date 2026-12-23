@@ -7,7 +7,7 @@ const cfg = { timezone: "Asia/Tokyo" };
 
 describe("jobs", () => {
   it("lists the built-in syncs and applies overrides, disables and additions", () => {
-    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "team-poller", "decide-gh", "code-sync", "tiers"]);
+    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "issue-sync", "team-poller", "decide-gh", "code-sync", "tiers"]);
     const js = jobs({ disabled_jobs: ["review-decide-gh"], jobs: { "task-sync": { every_seconds: 300 }, tiers: { enabled: false }, mine: { cmd: ["bun:app/src/x.ts"], every_seconds: 120 } } });
     expect(js.find((j) => j.name === "task-sync")!.everyMs).toBe(300_000);
     expect(js.some((j) => j.name === "tiers" || j.name === "decide-gh")).toBe(false);
@@ -15,6 +15,11 @@ describe("jobs", () => {
   });
   it("fits ordinary conversation detection and quiet time within five minutes", () => {
     expect(jobs({}).find(j => j.name === "task-sync")!.everyMs! + QUIET_MS).toBeLessThanOrEqual(5 * 60_000);
+  });
+  it("keeps following Issue closes where the agent task sync is disabled", () => {
+    const names = jobs({ disabled_jobs: ["review-task-sync"] }).map((j) => j.name);
+    expect(names).not.toContain("task-sync");
+    expect(names).toContain("issue-sync");
   });
   it("drops an addition with no schedule", () => {
     expect(jobs({ jobs: { bare: { cmd: ["x"] } } }).some((j) => j.name === "bare")).toBe(false);

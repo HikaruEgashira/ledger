@@ -13,7 +13,7 @@ import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
 import { backlogHeld } from "../../app/src/delivery-work.ts";
 import { readRuns, runGate, runPolicy } from "../../app/src/lib/run-budget.ts";
 import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHold, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
-import { activityMs, groups, readTasks, taskTargets, type TaskRow } from "../../app/src/tasks.ts";
+import { activityMs, groups, issuePath, readTasks, taskTargets, unsourcedTasks, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
 const root = resolve(import.meta.dir, "../..");
@@ -96,6 +96,8 @@ function scan(hours: number) {
     if (!["running","not running"].includes(state)) facts.push({ kind:"service", label, state });
   }
   for (const j of stalledJobs(root, localConfig(), now)) facts.push({ kind:"job_stalled", job:j.name, last_start:j.last });
+  for (const r of unsourcedTasks(readTasks()))
+    facts.push({ kind:"task_source_missing", item:r.id, source:r.source, status:r.ball, last_sync:r.synced_at, closes_with_issue:issuePath(r.url) !== null });
   const health = doc<Record<string, any>>(join(root,"worker_health"), {});
   if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
   const queue = readQueue(root);
