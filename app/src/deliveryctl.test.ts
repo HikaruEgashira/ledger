@@ -87,7 +87,7 @@ beforeEach(() => {
   const gh = join(root, "gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\ncase "$1 $2" in\n"run view") cat "${root}/run.json";;\n"run list") cat "${root}/runs.json";;\n"pr comment") echo "${URL}#issuecomment-1";;\n*) exit 1;;\nesac\n`,
+    `#!/bin/sh\ncase "$1 $2" in\n"run view") if test -f "${root}/run-$3-$5.json"; then cat "${root}/run-$3-$5.json"; else cat "${root}/run.json"; fi;;\n"run list") cat "${root}/runs.json";;\n"pr comment") echo "${URL}#issuecomment-1";;\n*) exit 1;;\nesac\n`,
   );
   chmodSync(gh, 0o755);
   process.env.REVIEWCTL_GH = gh;
@@ -394,6 +394,55 @@ exit 1
     writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, conclusion: "success", databaseId: 7, headSha: release, status: "completed", url: "u/attempts/1", workflowName: "deploy" }));
     expect(run("due", "--auto")).toBe(0);
     expect(readLedger(ledger)[0].status).toBe("post_release_monitoring");
+  });
+
+  for (const conclusion of ["cancelled", "skipped"]) for (const started of [false, true]) {
+    it("follows a replacement release after " + conclusion + ", prior start: " + started, () => {
+      const merge = git("rev-parse", "HEAD~1"), headSha = git("rev-parse", "HEAD");
+      seed("github-actions", merge);
+      const first = { attempt: 1, databaseId: 7, headSha, createdAt: ago(12), url: "u", workflowName: "deploy" };
+      const list = (...runs: Record<string, any>[]) => {
+        writeFileSync(join(root, "runs.json"), JSON.stringify(runs));
+        for (const r of runs) writeFileSync(join(root, "run-" + r.databaseId + "-" + r.attempt + ".json"),
+          JSON.stringify({ ...r, url: r.url + "/attempts/" + r.attempt }));
+      };
+      if (started) {
+        list({ ...first, status: "in_progress" });
+        expect(run("due", "--auto")).toBe(0);
+        expect(readLedger(ledger)[0].status).toBe("release_in_progress");
+      }
+      const cancelled = { ...first, status: "completed", conclusion, updatedAt: ago(10) };
+      list(cancelled);
+      expect(run("due", "--auto")).toBe(0);
+      expect(readLedger(ledger)[0].status).toBe(started ? "release_in_progress" : "merged_waiting_release");
+      const replacement = { ...first, databaseId: 8, createdAt: ago(9), status: "completed", conclusion: "success", updatedAt: ago(8) };
+      list(replacement, cancelled);
+      expect(run("due", "--auto")).toBe(0);
+      const actual = readLedger(ledger)[0];
+      expect(actual.status).toBe("post_release_monitoring");
+      expect(actual.delivery.receipts.map((r: any) => r.release_id + ":" + r.status)).toEqual([
+        ...(started ? ["7:started"] : []), "8:started", "8:succeeded",
+      ]);
+    });
+  }
+
+  it("follows a rerun of the same workflow ID only after verifying the old attempt was cancelled", () => {
+    const merge = git("rev-parse", "HEAD~1"), headSha = git("rev-parse", "HEAD");
+    seed("github-actions", merge);
+    const first = { attempt: 1, databaseId: 7, headSha, createdAt: ago(12), url: "u", workflowName: "deploy", status: "in_progress" };
+    writeFileSync(join(root, "runs.json"), JSON.stringify([first]));
+    writeFileSync(join(root, "run-7-1.json"), JSON.stringify({ ...first, url: "u/attempts/1" }));
+    expect(run("due", "--auto")).toBe(0);
+    const retry = { ...first, attempt: 2, status: "completed", conclusion: "success", startedAt: ago(6), updatedAt: ago(5) };
+    writeFileSync(join(root, "runs.json"), JSON.stringify([retry]));
+    writeFileSync(join(root, "run-7-2.json"), JSON.stringify({ ...retry, url: "u/attempts/2" }));
+    expect(run("due", "--auto")).toBe(0);
+    expect(readLedger(ledger)[0].status).toBe("release_in_progress");
+    writeFileSync(join(root, "run-7-1.json"), JSON.stringify({ ...first, status: "completed", conclusion: "cancelled", url: "u/attempts/1" }));
+    expect(run("due", "--auto")).toBe(0);
+    const actual = readLedger(ledger)[0];
+    expect(actual.status).toBe("post_release_monitoring");
+    expect(actual.delivery.receipts.map((r: any) => r.release_attempt)).toEqual([1, 2, 2]);
   });
 
   it("removes only partial packs left by the current fetch attempt", () => {

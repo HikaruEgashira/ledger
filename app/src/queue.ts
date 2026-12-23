@@ -20,7 +20,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
 import { errorTargets, TRIAGE_PREFIX, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { approvalGatedChecks, evaluate, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
+import { approvalGatedChecks, evaluate, hasConfirmedApproval, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
@@ -166,14 +166,18 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // A recommendation or CI wait can precede the actual write for a requested review.
     const reqs = reviewRequests(r);
     const userAt = reqs.find((q) => q.source === "user" && q.active && q.strength === "required")?.at;
+    // A local approval with invalidated evidence still needs a fresh read, even on the same head.
+    const recheck = r.live?.state === "OPEN" && r.approval?.verification === "post-approval-threads-and-live-state" &&
+      !!r.approval.head_sha && r.approval.head_sha === r.live.headRefOid && !hasConfirmedApproval(r, r.live);
     const resume = (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
       (r.status === "ready_to_approve" || r.status === "changes_requested" || (userAt && (r.status === "waiting_ci" || r.status === "reviewing")) ||
        (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
-    const facts = targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves);
+    const facts = targetFacts(resume || (recheck && r.status === "ready_to_approve") ? { ...r, status: "queued" } : r, excluded, selves);
     if (isRequested(reqs) && !settledReview(r)) facts.evidence = false;
+    if (recheck) { facts.admitted = true; facts.evidence = false; }
     const kind = targetKind(facts);
     if (!kind) continue;
-    if (kind === "review" && !isRequested(reqs) && selfApprovedHead(r, selves)) continue;
+    if (kind === "review" && !isRequested(reqs) && !recheck && selfApprovedHead(r, selves)) continue;
     const scope = scopeOf(reqs);
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;
@@ -191,7 +195,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // Nobody asked and a required check already failed: approval is blocked the same way until the author pushes or CI is rerun.
     if (!requested && !editable && /\|ci:.*failure:/.test(updated)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
-    const trigger = asks.length ? JSON.stringify(asks) : undefined;
+    const trigger = recheck ? JSON.stringify(["recheck", asks, r.live.baseRefOid, updated, r.live.lastDiscussionAt, r.live.reviewDecision, r.approval.verified_at]) : asks.length ? JSON.stringify(asks) : undefined;
     out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
   }
   return out;
@@ -449,6 +453,15 @@ function readFrom(path: string, offset: number): string {
   }
 }
 
+/** Tool transcripts may contain this source file, including the error patterns themselves. */
+export function authDiagnostic(output: string, session?: string): string {
+  const parsed = events(output);
+  const own = parsed.filter(e => !session || e.session === session);
+  if (parsed.length) return [own.findLast(e => e.result)?.result?.text, own.findLast(e => e.message?.trim())?.message].join("\n");
+  const line = output.trim();
+  return !session && /^(?:gh:|GraphQL:|error:|ghtkn(?: agent is locked|:))[^\r\n]*$/i.test(line) ? line : "";
+}
+
 export function recordExit(root: string, url: string, pid: number | undefined, code: number | null) {
   const q = readQueue(root);
   const job = q[url];
@@ -457,7 +470,8 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
   const own = adoptRunSession(root, job);
   const output = own ?? readFrom(join(root, "logs/review-poller/worker.log"), job.log_offset ?? 0);
   const session = own === null ? job.session_id : undefined; // a tee'd run's output is its own: no session filter
-  if (WORKER_AUTH_UNAVAILABLE_RE.test(output) || WRITE_REVOKED_RE.test(output)) {
+  const diagnostic = authDiagnostic(output, session);
+  if (WORKER_AUTH_UNAVAILABLE_RE.test(diagnostic) || WRITE_REVOKED_RE.test(diagnostic)) {
     job.error = "worker_auth_unavailable";
     blockWorkerReadiness(root, "ghtkn authentication unavailable");
   }
@@ -466,7 +480,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     Object.assign(job, { escalate: true, exit_code: 1, attempts: Math.max(0, job.attempts - 1) });
     console.log(JSON.stringify({ event: "AI_ESCALATED", url, at: new Date().toISOString() }));
   }
-  if (WRITE_REVOKED_RE.test(output)) {
+  if (WRITE_REVOKED_RE.test(diagnostic)) {
     // Pause only: the job itself settles as usual, so the paused review reruns once the token is re-authorized.
     const until = Date.now() + CONFIG_PAUSE_MS;
     if (until > pausedUntil(root)) {

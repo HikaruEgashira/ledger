@@ -272,7 +272,9 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   return payload as Obj;
 }
 
-function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean): void {
+const supersededRun = (run: Obj) => run.status === "completed" && ["cancelled", "skipped"].includes(run.conclusion);
+
+function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean, recording: boolean): void {
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have release receipts");
   const status = r.status;
   if (!["started", "succeeded", "failed"].includes(status)) fail("release status must be started, succeeded, or failed");
@@ -301,6 +303,7 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
     if (run.url !== releaseUrl) fail("release URL does not match the GitHub Actions run");
     if (status === "succeeded" && (run.status !== "completed" || run.conclusion !== "success"))
       fail("GitHub Actions run is not completed successfully");
+    if (recording && status === "failed" && supersededRun(run)) fail("cancelled or skipped run is not a failed release");
     if (status === "failed" && (run.status !== "completed" || run.conclusion == null || run.conclusion === "success"))
       fail("GitHub Actions run does not confirm a failed release");
   }
@@ -421,13 +424,13 @@ function validatePostmortem(r: Obj): void {
   stringList(r.actions, "postmortem actions");
 }
 
-function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false): [string, Micros] {
+function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false, recording = false): [string, Micros] {
   const [mergeSha, mergedAt] = mergeInfo(row);
   const [type, observed] = validateCommon(receipt, row.url, mergeSha, mergedAt);
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have delivery receipts");
   const r = receipt as Obj;
   ({
-    release: () => validateRelease(r, p, row, mergeSha, offline),
+    release: () => validateRelease(r, p, row, mergeSha, offline, recording),
     observation: () => validateObservation(r, p, observed, mergedAt),
     incident: () => validateIncident(r),
     recovery: () => validateRecovery(r, p, observed, mergedAt),
@@ -504,7 +507,7 @@ function githubReleaseRuns(repository: string, workflow: string, cache: ReleaseR
 function listGithubReleaseRuns(repository: string, workflow: string): Obj[] {
   const runs = ghJson(
     ["run", "list", "--repo", repository, "--workflow", workflow, "--limit", "50", "--json",
-      "attempt,conclusion,createdAt,databaseId,headSha,status,updatedAt,url"],
+      "attempt,conclusion,createdAt,databaseId,headSha,startedAt,status,updatedAt,url"],
     "GitHub Actions run listing",
     (r) => "GitHub Actions run listing failed: " + r.stderr.trim(),
   );
@@ -570,7 +573,7 @@ function writeAndRecord(ledger: string, row: Obj, receipt: Obj): void {
   const dir = join(root, "delivery-artifacts");
   mkdirSync(dir, { recursive: true });
   const name = row.url.replace(/^https:\/\/github\.com\//, "").replaceAll("/", "--");
-  const path = join(dir, `${name}--release-${receipt.status}-${receipt.release_id}.json`);
+  const path = join(dir, `${name}--release-${receipt.status}-${receipt.release_id}-${receipt.release_attempt}.json`);
   writeFileSync(path, JSON.stringify(receipt, null, 2) + "\n");
   commandRecord({ ledger, url: row.url, receipt: path } as Args);
 }
@@ -579,12 +582,22 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   const [mergeSha, mergedAt] = mergeInfo(row);
   const entries: Obj[] = (row.delivery || {}).receipts || [];
   const started = entries.filter((e) => e.type === "release" && e.status === "started");
-  if (entries.length > started.length || started.length > 1) return false;
-  const runs = githubReleaseRuns(row.repository, p.release.identifier, runCache)
-    .filter((r) => time(r.createdAt) >= mergedAt)
-    .filter((r) => !started.length || String(r.databaseId) === started[0].release_id)
-    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
-  if (!runs.length) return started.length > 0;
+  if (entries.length > started.length) return false;
+  const prior = latest(started);
+  const listed = githubReleaseRuns(row.repository, p.release.identifier, runCache);
+  const matches = (r: Obj) => !!prior && String(r.databaseId) === prior.release_id && r.attempt === prior.release_attempt;
+  // A rerun keeps the original createdAt. Its own start binds the new receipt to the new attempt.
+  const start = (r: Obj) => r.attempt > 1 && r.startedAt ? r.startedAt : r.createdAt;
+  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && !supersededRun(r));
+  if (prior) {
+    const pinned = listed.find(matches) ?? githubRun(row, prior.release_id, prior.release_attempt);
+    if (!matches(pinned)) fail("cannot verify the previously started release attempt");
+    runs = supersededRun(pinned)
+      ? runs.filter(r => time(start(r)) > receiptTime(prior))
+      : runs.filter(matches);
+  }
+  runs.sort((a, b) => time(start(a)) - time(start(b)));
+  if (!runs.length) return !!prior;
   fetchCommits(row, [mergeSha, ...runs.map((r) => String(r.headSha))], fetched);
   for (const run of runs) {
     try {
@@ -593,7 +606,7 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
       if (e instanceof ReviewCtlError) continue;
       throw e;
     }
-    if (!started.length) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", run.createdAt));
+    if (!matches(run)) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
     if (run.status !== "completed") return true;
     const final = run.conclusion === "success" ? "succeeded" : "failed";
     writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, final, run.updatedAt));
@@ -759,7 +772,7 @@ export function commandRecord(args: Args): void {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
     const p = plan(row);
-    const [type, observed] = validateReceipt(receipt, row, p);
+    const [type, observed] = validateReceipt(receipt, row, p, false, true);
     const existing = loadValidReceipts(row, p);
     const digest = sha256(payload);
     const delivery = (row.delivery ??= {});

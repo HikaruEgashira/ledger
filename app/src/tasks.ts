@@ -355,18 +355,18 @@ const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answe
   (unread(r) ? !(now - activityMs(r.activity) < QUIET_MS) : !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r)));
 export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && rounds(r) < STALE_EVALS;
 /** A fresh linked conversation or outstanding reply still needs the primary. */
-function idlePrimaries(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
+function idleQuestions(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
   const gs = groups(rows), byId = new Map(rows.map((r) => [r.id, r]));
-  return rows.filter((r) => due(r) && isPrimary(gs, r.id) &&
-    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.ball === "mine" || outstanding(byId.get(m)!))).map((r) => r.id);
+  return rows.filter((r) => due(r) && (!isPrimary(gs, r.id) ||
+    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.ball === "mine" || outstanding(byId.get(m)!)))).map((r) => r.id);
 }
 export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
-  idlePrimaries(rows, (r) => waitingHuman(r, now) && rounds(r) >= STALE_EVALS && !awaitingReviews(r) && !r.owes);
+  idleQuestions(rows, (r) => waitingHuman(r, now) && rounds(r) >= STALE_EVALS);
 /** Only an unchanged question already read by a worker can advance without another one. */
 export const quietRecheck = (r: TaskRow, now = Date.now()) => recheckDue(r, now) && rounds(r) > 0;
 /** Due rechecks of unchanged sources, recorded without a worker (members with fresh activity still wake the primary). */
 export const quietRechecks = (rows: TaskRow[], now = Date.now()) =>
-  idlePrimaries(rows, (r) => quietRecheck(r, now));
+  idleQuestions(rows, (r) => quietRecheck(r, now));
 /** One round after an explicit evaluation or during a later unchanged interval. */
 export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
   ...r,
@@ -383,8 +383,9 @@ export function dispatchQuestion(r: TaskRow, question: string, options: string[]
     rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
 }
 
-const memberDue = (r: TaskRow, now: number) => !r.blocked_on && (answeredQuestion(r) || recheckDue(r, now) ||
-  (!awaitingReviews(r) && (r.ball === "mine" || !!(r.owes && r.follow_up_at && Date.parse(r.follow_up_at) <= now))));
+const needsRead = (r: TaskRow, now: number) => recheckDue(r, now) && !quietRecheck(r, now);
+const memberDue = (r: TaskRow, now: number) => !r.blocked_on && (answeredQuestion(r) || needsRead(r, now) ||
+  (!awaitingReviews(r) && (r.ball === "mine" || !!(r.ball === "theirs" && r.owes && r.follow_up_at && Date.parse(r.follow_up_at) <= now))));
 
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
@@ -399,6 +400,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const answered = [r, ...members].find(m => !m.blocked_on && answeredQuestion(m))?.answer;
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply once resolved).
     const owed = members.some((m) => memberDue(m, now));
+    const reads = members.filter(m => needsRead(m, now)).map(m => [m.id, m.rechecked_at, m.question]);
     const fresh = [r, ...members].filter((m) => m.ball === "triage" && !m.blocked_on);
     const recheck = recheckDue(r, now) && !(quietRecheck(r, now) && !fresh.length && !owed);
     if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
@@ -415,7 +417,7 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
       head: activity,
-      updated: [r.ball, due ? r.follow_up_at : "", answered?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : ""].join("|"),
+      updated: [r.ball, due ? r.follow_up_at : "", answered?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : reads.length ? JSON.stringify(reads) : ""].join("|"),
       priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
       trigger: [activity, answered?.at ?? ""].join("|"),
     });
@@ -840,7 +842,7 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
   return code;
 }
 
-function closeStale(path: string): void {
+export function closeStale(path: string): void {
   const days = theirsDoneDays();
   withLedgerLock(path, () => {
     const { rows, released } = releaseUnasked(readTasks(path), storedAsked(path));
@@ -856,7 +858,15 @@ function closeStale(path: string): void {
   withLedgerLock(path, () => {
     const rows = readTasks(path), ids = new Set(staleGaveUp(rows));
     if (!ids.size) return;
-    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: 担当の評価後も新着・回答なし（再確認計${STALE_EVALS}回）` } : r)));
+    const at = new Date().toISOString();
+    writeTasks(path, rows.map((r) => {
+      if (!ids.has(r.id)) return r;
+      // Expiring the question does not discharge a review or a reply.
+      const watching = awaitingReviews(r);
+      return { ...r, ball: watching || r.owes ? "theirs" : "done", question: undefined, options: undefined,
+        review_pending: watching, follow_up_at: r.owes && !watching ? at : undefined,
+        note: `stale: 担当の評価後も新着・回答なし（再確認計${STALE_EVALS}回）` };
+    }));
     for (const id of ids) console.log(`stale-gave-up\t${id}`);
   });
   withLedgerLock(path, () => {
@@ -905,7 +915,8 @@ function checkResult(rows: TaskRow[], id: string, now: number) {
   const members = new Set(g?.primary === id ? g.members : []);
   const pending = rows.some((m) => members.has(m.id) && !m.blocked_on &&
     (m.ball === "triage" || memberDue(m, now)));
-  const ok = settled(r) && !(r?.ball === "done" && closeBlocker(rows, id)) && !pending && !(r && recheckDue(r, now) && !quietRecheck(r, now)) &&
+  // A scheduled wait can end this run even when it still blocks a new done record.
+  const ok = settled(r) && !pending && !(r && needsRead(r, now)) &&
     !(r?.ball === "theirs" && !r.blocked_on && Date.parse(r.follow_up_at ?? "") <= now);
   return { ok, ball: r?.ball ?? "missing" };
 }
@@ -918,9 +929,16 @@ function evaluateGroup(path: string, id: string, seen?: string) {
     if (i < 0) return checkResult(rows, id, now);
     requireSeen(rows, id, seen);
     const r = rows[i]!;
-    if (recheckDue(r, now)) rows[i] = restartRecheck(r, at);
+    const g = groups(rows).get(id);
+    const read = new Set([id, ...(g?.primary === id && !r.blocked_on ? g.members : [])]);
+    let advanced = false;
+    for (const [j, m] of rows.entries()) {
+      if (!read.has(m.id) || !recheckDue(m, now)) continue;
+      rows[j] = restartRecheck(m, at);
+      advanced = true;
+    }
     const next = settled(rows[i]) && !r.blocked_on ? settleMembers(rows, id, at, storedAsked(path)) : rows;
-    if (rows[i] !== r || next.some((m, j) => m !== rows[j])) writeTasks(path, next);
+    if (advanced || next.some((m, j) => m !== rows[j])) writeTasks(path, next);
     return checkResult(next, id, now);
   });
 }

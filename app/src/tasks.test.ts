@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { closeStale, groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -763,6 +763,7 @@ it("a request's PR states cover every PR its group names, once each", () => {
   expect(states.map((s) => s.state)).toEqual(["MERGED", "OPEN"]);
 });
 
+import { plan } from "./queue.ts";
 import { owedTasks } from "../../skills/doctor/doctor.ts";
 
 describe("group completion across worker and sync transitions", () => {
@@ -820,6 +821,47 @@ describe("group completion across worker and sync transitions", () => {
       expect(readTasks(path)[1].answer).toBeUndefined();
       expect(readTasks(path)[1].owes?.to).toBe(primary.id);
     });
+  });
+  for (const ball of ["done", "theirs"] as const) it("checks each due linked question once through a " + ball + " primary", () => {
+    withTasks([{ ...primary, ball }, { ...member, rechecked_at: now }], path => {
+      const targets = () => taskTargets(readTasks(path)).map(t => t.url);
+      const dispatch = plan({}, taskTargets(readTasks(path)), Date.now(), () => false);
+      expect(dispatch.start.map(j => j.url)).toEqual([primary.id]);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(1);
+      const seen = groupVersion(readTasks(path), primary.id);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(0);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(0);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(1);
+      dispatch.queue[primary.id]!.exit_code = 0;
+      const next = plan(dispatch.queue, taskTargets(readTasks(path)), Date.now(), () => false);
+      expect(next.start).toEqual([]);
+      expect(next.queue[primary.id]).toBeUndefined();
+      expect(targets()).toEqual([]);
+      for (let count = 1; count <= STALE_EVALS; count++) {
+        const rows = readTasks(path);
+        expect(rows[1]).toMatchObject({ question: "q", rechecks: count, evaluated_activity: at });
+        expect(closeBlocker(rows, primary.id)).toContain(member.id);
+        rows[1]!.rechecked_at = now;
+        writeTasks(path, rows);
+        expect(targets()).toEqual([]);
+        closeStale(path);
+      }
+      expect(readTasks(path)[1]!.ball).toBe("done");
+      expect(closeBlocker(readTasks(path), primary.id)).toBeNull();
+      expect(targets()).toEqual([]);
+    });
+  });
+  it("expires only the question when the member still owes a reply or review", () => {
+    for (const debt of [{ owes: { to: primary.id, since: at } }, { review_pending: true }]) {
+      withTasks([primary, { ...restartRecheck(member, now), rechecks: STALE_EVALS, ...debt }], path => {
+        closeStale(path);
+        const rows = readTasks(path);
+        expect(rows[1]).toMatchObject({ ...debt, ball: "theirs" });
+        expect(rows[1]!.question).toBeUndefined();
+        expect(closeBlocker(rows, primary.id)).toContain(member.id);
+        expect(taskTargets(rows).length).toBe("owes" in debt ? 1 : 0);
+      });
+    }
   });
   it("linking a conversation assigns the debt and revives the ticket before the next record", () => {
     withTasks([primary, { ...member, links: [], ball: "mine", question: undefined, options: undefined }], path => {

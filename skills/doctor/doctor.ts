@@ -41,11 +41,17 @@ export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> 
   return items;
 }
 
+export function owedReview(r: Record<string, any>): boolean {
+  if (r.status === "recovering") return true;
+  return ["queued", "error", "approval_pending_verification"].includes(r.status) &&
+    (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft;
+}
+
 function owed() {
   const items = new Map<string,Item>();
   const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
   for (const [url,r] of ledger) {
-    if (["queued","error","recovering","approval_pending_verification"].includes(r.status) && (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft)
+    if (owedReview(r))
       items.set(url,{ source:"ledger", status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
   }
   const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");

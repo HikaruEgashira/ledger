@@ -15,6 +15,7 @@ import { handOff } from "../escalation.ts";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
+  hasConfirmedApproval,
   decisionFor,
   requireCurrentEvidence,
   selfApprovedHead,
@@ -172,6 +173,19 @@ export function commandSync(args: Args): void {
   printJson({ event: "SYNC_COMPLETE", records: rows.length });
 }
 
+// A worker may finish after sync invalidated the approval. Replaying its old bytes must not
+// restore the verified digest, even temporarily while evaluate reads the new record.
+function requireFreshApprovalRead(row: Obj, artifact: Obj, digest: string): void {
+  const a = row.approval, live = row.live;
+  if (a?.verification !== "post-approval-threads-and-live-state" ||
+      a.head_sha !== live.headRefOid || a.base_sha !== live.baseRefOid || hasConfirmedApproval(row, live)) return;
+  if (digest === a.verified_evidence_sha256 || (artifact.verdict === "approve" &&
+      (artifact.review_threads.pr_updated_at !== live.updatedAt ||
+        parseTime(artifact.review_threads.verified_at) < parseTime(live.updatedAt) ||
+        parseTime(artifact.reviewed_at) < parseTime(live.updatedAt))))
+    throw new ReviewCtlError("approval evidence was invalidated; reread current PR activity and threads");
+}
+
 export function commandRecord(args: Args): void {
   const [workPath, workRel, payload, artifact] = readArtifactFile(args.artifact);
   validateArtifact(artifact, args.url);
@@ -208,13 +222,13 @@ export function commandRecord(args: Args): void {
       throw new ReviewCtlError("the approved delivery plan cannot be changed");
     }
     const digest = sha256(payload);
+    requireFreshApprovalRead(row, artifact, digest);
     const verified = approval.verified_evidence_sha256;
     if (
       refsMatch &&
       approval.verification === "post-approval-threads-and-live-state" &&
       !isBlank(verified) &&
-      row.evidence_path !== null &&
-      row.evidence_path !== undefined &&
+      row.evidence_sha256 === verified &&
       digest !== verified
     ) {
       writeLedger(args.ledger, rows);
@@ -948,20 +962,21 @@ export function commandRecover(args: Args): void {
       return null;
     }
     applyLive(row, live);
+    if (approvalLive) requireFreshApprovalRead(row, artifact, digest);
     row.last_error = null;
     const [path, rel] = freezeArtifact(workPath, workRel, payload);
     row.evidence_path = rel;
     row.evidence_sha256 = digest;
     if (!("recoveries" in approval)) approval.recoveries = [];
     approval.recoveries.push(previous);
-    if (approvalLive) Object.assign(approval, { verified_evidence_sha256: digest, request_generation: row.request_generation ?? 0 });
-    else {
+    if (!approvalLive) {
       approval.verification = "write-rejected";
       delete approval.verified_evidence_sha256;
     }
     row.approval = approval;
     let [action, reasons]: [string, string[]] = evaluate(row);
     if (approvalLive && action === "approve") {
+      Object.assign(approval, { verified_evidence_sha256: digest, request_generation: row.request_generation ?? 0 });
       action = "approved";
       row.status = "approved";
       chmodSync(path, 0o444);

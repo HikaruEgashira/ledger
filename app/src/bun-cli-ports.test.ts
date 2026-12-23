@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { report } from "../../scripts/flow-efficiency.ts";
-import { resetJobs, stalled } from "../../skills/doctor/doctor.ts";
+import { owedReview, resetJobs, stalled } from "../../skills/doctor/doctor.ts";
 import type { Job } from "./queue.ts";
 
 test("flow report clips touch time to the lead window and picks the earliest completion", () => {
@@ -23,4 +23,12 @@ test("doctor leaves recent jobs alone and clears retry blockers on revival", () 
   expect(stalled(undefined, null, now, 1000)).toBe(true);
   resetJobs({ pr: job }, ["pr"]);
   expect({ ...job } as Record<string,unknown>).toEqual({ state: "waiting", attempts: 0, session_id: "abc", finished_at: new Date(now).toISOString() });
+});
+
+test("doctor tracks post-merge recovery even with an old draft flag", () => {
+  const live = { state: "MERGED", isDraft: true };
+  expect(owedReview({ status: "recovering", live })).toBe(true);
+  for (const status of ["queued", "error", "approval_pending_verification", "completed"])
+    expect(owedReview({ status, live })).toBe(false);
+  expect(owedReview({ status: "queued" })).toBe(true);
 });
