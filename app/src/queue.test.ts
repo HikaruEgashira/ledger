@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, test } from "bun:test";
 import { createServer } from "node:net";
 import * as store from "./lib/store.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authDiagnostic, accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
@@ -315,6 +315,15 @@ describe("takenByOther", () => {
   it("keeps PRs that still need my approval", () => {
     expect(takenByOther(r("app/dependabot", [rv("peer", "APPROVED")], "APPROVED"), me)).toBe(false);
     expect(takenByOther(r("dev", [rv("peer", "APPROVED")]), me)).toBe(false);
+  });
+  it.each(["COMMENTED", "APPROVED", "CHANGES_REQUESTED"])("keeps owned work after a peer %s without bypassing scope, drafts or evidence", state => {
+    const row = { url: T(1).url, status: "queued", relevance: { verdict: "relevant", reason: "owned review scope s" },
+      intake: { source: "review-poller", scope: "s" }, live: { ...r("dev", [rv("peer", state)], "APPROVED").live, headRefOid: "h" } };
+    expect(takenByOther(row, me)).toBe(false);
+    expect(targets([row], none, me)[0]).toMatchObject({ requested: true });
+    expect(targets([row], () => true, me)).toEqual([]);
+    expect(targets([{ ...row, live: { ...row.live, isDraft: true } }], none, me)).toEqual([]);
+    expect(targets([{ ...row, approval: { head_sha: "h" }, evidence_sha256: "valid" }], none, me)).toEqual([]);
   });
   it("drops unrequested queued rows only", () => {
     const row = (o: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });
@@ -790,12 +799,17 @@ describe("a review that ends without a verdict", () => {
 
 describe("accessEnv", () => {
   const dir = mkdtempSync(join(tmpdir(), "access-env-"));
-  mkdirSync(join(dir, "real"));
-  symlinkSync(join(dir, "real"), join(dir, "link"));
-  // A real socket: Bun's realpath fails on one, which a plain file would hide.
-  const server = createServer().listen(join(dir, "real/a.sock"));
-  afterAll(() => { server.close(); });
-  const ssh = { SSH_AUTH_SOCK: join(realpathSync(join(dir, "real")), "a.sock") }, env = { SSH_AUTH_SOCK: join(dir, "link/a.sock") };
+  // Bun's realpath fails on a socket. On macOS we can test the path of an
+  // existing socket without connecting to it or needing permission to listen.
+  const system = process.platform === "darwin" && statSync("/var/run/syslog", { throwIfNoEntry: false })?.isSocket();
+  const real = system ? "/var/run" : join(dir, "real"), name = system ? "syslog" : "a.sock";
+  if (!system) {
+    mkdirSync(real);
+    const server = createServer().listen(join(real, name));
+    afterAll(() => { server.close(); });
+  }
+  symlinkSync(real, join(dir, "link"));
+  const ssh = { SSH_AUTH_SOCK: join(realpathSync(real), name) }, env = { SSH_AUTH_SOCK: join(dir, "link", name) };
   it("gives the user's own PRs the current agent socket and the write app", () => {
     expect(accessEnv({ kind: "authored" }, { org: "acme" }, env)).toEqual({ ...ssh, GHTKN_APP: "acme/write" });
     expect(accessEnv({ kind: "authored" }, { org: "acme", ghtkn_write_app: "acme/bot" }, env)).toEqual({ ...ssh, GHTKN_APP: "acme/bot" });

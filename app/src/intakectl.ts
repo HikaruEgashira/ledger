@@ -25,6 +25,7 @@ import {
 import { DIRECT, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
 import { reopenOnRequest } from "./task-reviews.ts";
 import { PRE_MERGE, rejudge } from "../../packages/core/src/pr.ts";
+import { localConfig } from "./lib/org.ts";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -119,6 +120,18 @@ export function requestAgain(row: Obj, reason: string, now: Micros, requestedAt:
   return true;
 }
 
+/** An owned search hit is a hint. Only a live OPEN view can invalidate the closed generation. */
+export function reopenOwned(row: Obj, scope: string, now: Micros, view = ghView): boolean {
+  if (row.status !== "closed" || row.live?.state !== "CLOSED") return false;
+  const live = view(row.url);
+  validateLive(row, live);
+  if (live.state !== "OPEN") return false;
+  applyLive(row, live, { now });
+  row.intake = { ...row.intake, source: POLLER_SOURCE, scope, observed_at: timestamp(now),
+    base_sha: live.baseRefOid, head_sha: live.headRefOid, pr_updated_at: live.updatedAt };
+  return true;
+}
+
 function commandAdd(args: Args): void {
   if (args.source === "user" ? args.scope !== null : args.source !== POLLER_SOURCE || !args.scope?.trim())
     throw new ReviewCtlError("use --source user for an explicit user request or --source review-poller with --scope");
@@ -132,6 +145,7 @@ function commandAdd(args: Args): void {
   const requestedAt = args.requested_at === null ? null : parseTime(args.requested_at);
   if (requestedAt !== null && (args.source !== "user" || requestedAt > now))
     throw new ReviewCtlError("--requested-at requires a user request at or before now");
+  const owned = args.source === POLLER_SOURCE && localConfig().scopes?.some((s: Obj) => s.name === args.scope && s.owned);
   const results = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const existing = new Map(rows.map((r) => [r.url, r]));
@@ -145,6 +159,9 @@ function commandAdd(args: Args): void {
         if (args.source === "user" && requestAgain(row, reason, now, requestedAt)) {
           changed = true;
           out.push({ action: args.execute ? action : `would_${action}`, url });
+        } else if (owned && reopenOwned(row, args.scope!, now)) {
+          changed = true;
+          out.push({ action: args.execute ? "reopened" : "would_reopen", url });
         } else out.push({ action: "already_listed", url });
         continue;
       }

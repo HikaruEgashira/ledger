@@ -112,7 +112,7 @@ export function fetchScope(q: string, since: string | null, gh: Gh = runGh, orgN
 // Globs (`*` only) filtered after search: GitHub caps a search query at 256 chars, so long -repo: lists do not fit.
 export { repoExcluder } from "../../packages/core/src/review-target.ts";
 import { repoExcluder } from "../../packages/core/src/review-target.ts";
-import { OWNED_REASON } from "./queue.ts";
+import { OWNED_REASON } from "../../packages/core/src/review-request.ts";
 
 /** {url: [head, scope]} for open org PRs (drafts included); earlier scopes win. */
 export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = runGh, orgName = org()): Map<string, [string, string]> {
@@ -126,7 +126,6 @@ export function fetchOpenPrs(scopes: Scope[], since: string | null, gh: Gh = run
   return found;
 }
 
-// intakectl performs live validation; already-listed URLs exit 0 unchanged.
 /** owned: a PR in this scope is mine to review by configuration, so it is judged relevant without a judge run. */
 const runOwn = (root: string): Own => (url, scope) =>
   exec(["bun", join(root, "app/src/reviewctl/cli.ts"), "judge", url, "--verdict", "relevant",
@@ -142,10 +141,9 @@ const isoUtc = (d: Date) => d.toISOString().replace("Z", "+00:00");
 const sinceStamp = (cursor: string) =>
   new Date(Date.parse(cursor.trim().replace(/(\.\d{3})\d+/, "$1")) - OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-const ledgerUrls = (root: string): Set<string> => {
-  const p = join(root, "pull_requests");
-  return new Set(store.rows<{ url: string }>(p).map((r) => r.url));
-};
+type Listed = { url: string; status: string; relevance?: { verdict?: string } };
+const needsJudgment = (row?: Listed) => !row || row.status === "candidate" ||
+  (row.status === "queued" && row.relevance?.verdict !== "relevant");
 
 export type PollOpts = { root?: string; dryRun?: boolean; full?: boolean; gh?: Gh; enqueue?: Enqueue; own?: Own; now?: Date; config?: Record<string, any>; orgName?: string };
 
@@ -166,17 +164,30 @@ export function poll(opts: PollOpts = {}): string {
   const current = fetchOpenPrs(scopes, since, opts.gh, orgName);
   const heads = (skip = new Set<string>()) =>
     Object.fromEntries([...current].filter(([u]) => !skip.has(u)).map(([u, [h]]) => [u, h]));
-  const listed = full ? ledgerUrls(root) : new Set<string>();
-  // intakectl is a no-op for listed URLs, so full sweeps only enqueue unlisted ones.
-  const changed = [...current].filter(([u, [h]]) => (full ? !listed.has(u) : previous[u] !== h)).map(([u]) => u);
+  const owned = new Set(scopes.filter((s) => s.owned).map((s) => s.name));
+  const listed = new Map(store.rows<Listed>(join(root, "pull_requests")).map(r => [r.url, r]));
+  // Reopening changes updatedAt, not necessarily the head. A crash between intake and
+  // judgment also leaves a listed row that needs work even during a full sweep.
+  const changed = [...current].filter(([u, [h, scope]]) => {
+    const row = listed.get(u);
+    if (owned.has(scope) && row && (row.status === "closed" || needsJudgment(row))) return true;
+    return full ? !row : previous[u] !== h;
+  }).map(([u]) => u);
   if (opts.dryRun)
     return JSON.stringify({ open: current.size, changed: Object.fromEntries(changed.map((u) => [u, current.get(u)![1]])) }, null, 2);
   const enqueue = opts.enqueue ?? runEnqueue(root);
-  const queued = changed.filter((u) => enqueue(u, current.get(u)![1]));
-  const owned = new Set(scopes.filter((s) => s.owned).map((s) => s.name));
   const own = opts.own ?? runOwn(root);
-  // A row already judged (or reviewed) refuses the judgment; that is fine, it is ours either way.
-  for (const u of queued) if (owned.has(current.get(u)![1])) own(u, current.get(u)![1]);
+  const queued = changed.filter(u => {
+    const scope = current.get(u)![1];
+    const row = listed.get(u);
+    if (!enqueue(u, scope)) return false;
+    if (!owned.has(scope)) return true;
+    // Reopening can restore a prior judgment or a settled approval.
+    const currentRow = row?.status === "closed"
+      ? store.rows<Listed>(join(root, "pull_requests")).find(r => r.url === u) : row;
+    if (currentRow?.status === "closed") return false;
+    return !needsJudgment(currentRow) || own(u, scope);
+  });
   // Failed intakes stay out of state so the next poll retries them.
   const failed = new Set(changed.filter((u) => !queued.includes(u)));
   store.setMap(state, { ...previous, ...heads(failed) });

@@ -35,6 +35,7 @@ import Formal
 #print axioms Formal.Ladder.run_recurs
 #print axioms Formal.Ladder.chain_terminates
 #print axioms Formal.Ladder.reset_only_after_done
+#print axioms Formal.Review.owned_admitted
 #print axioms Formal.Review.required_admitted
 #print axioms Formal.Review.required_needs_verdict
 #print axioms Formal.Review.pending_only_waits

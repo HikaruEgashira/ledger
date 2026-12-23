@@ -24,7 +24,7 @@ import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, hasConfirmedApproval, matchingChangeRequest, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
-import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
+import { admitted, DIRECT, holdSettles, isRequested, ownedReview, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
 import { blockWorkerReadiness, readWorkerReadiness, WORKER_AUTH_UNAVAILABLE_RE } from "./lib/token-sso.ts";
 
 /** Workers running at once: config.toml `concurrency` (a positive integer), else 50. */
@@ -33,8 +33,7 @@ export function concurrency(cfg: Record<string, any> = localConfig()): number {
   return Number.isInteger(n) && n > 0 ? n : 50;
 }
 export const CONCURRENCY = concurrency();
-/** Relevance reason review-poller records for a PR in an owned scope. */
-export const OWNED_REASON = "owned review scope";
+export { OWNED_REASON } from "../../packages/core/src/review-request.ts";
 /** Per-kind cap: config.toml `kind_concurrency`, else no cap beyond CONCURRENCY. */
 export const AUTHORED_CONCURRENCY = Number.isInteger(localConfig().kind_concurrency) && localConfig().kind_concurrency > 0 ? localConfig().kind_concurrency : CONCURRENCY;
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
@@ -142,7 +141,7 @@ export const scopeExcluder = (scopes: ScopeConfig[] = localConfig().scopes ?? []
 export const EDITABLE_AUTHORS = new Set(["app/dependabot", "dependabot[bot]", "app/renovate", "renovate[bot]"]);
 
 /** Another human already reviewing an unrequested PR owns it, unless GitHub still wants one more approval (bot PRs, CODEOWNERS). */
-export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitted([], peers(row.live ?? {}, selves));
+export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitted([], peers(row.live ?? {}, selves), ownedReview(row));
 
 const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
 
@@ -188,7 +187,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (kind === "verify") { out.push({ ...base, ...(isRequested(reqs) ? { requested: true, trigger: JSON.stringify(reqs) } : {}) }); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
-    const requested = isRequested(reqs) || String(r.relevance?.reason ?? "").startsWith(OWNED_REASON);
+    const requested = isRequested(reqs) || ownedReview(r);
     if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(userAt ? { trigger: userAt } : {}), ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");

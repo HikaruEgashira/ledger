@@ -34,6 +34,7 @@
 - `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
 - GitHub が自分を login で指名している open の PR は、agent を起動せずに `relevant` と記録します。`direct-sync` は未判定の行と `dismissed` の行を `queued` にし、judge の run は agent の起動前に指名を確かめます。poller は `owned = true` の scope で受け付けた候補を自動で `relevant` と記録します。その他の scope の一致やチーム宛ての依頼は agent が判定します。
+- owned の巡回は同じ head でも `closed` の行を再取得し、OPEN を確認すると `applyLive` の `REOPENED` で古い証拠を無効にします。ほかの人のレビューがあっても owned の行は対象に残ります。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
 - `post_release_monitoring` と `recovered_monitoring` は、変更した機能を本番で直接・読み取りで確かめた結果か、30 分以上の SIEM ログの分析のどちらかで完了します。直接確かめた場合は待ち時間がありません。
 - workflow が見つからない場合も照合を続けます。未訂正で証跡がないときだけ、担当者は根拠に基づき `replan` で計画を 1 回訂正できます。

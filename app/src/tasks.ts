@@ -343,7 +343,7 @@ function requireSeen(rows: TaskRow[], id: string, seen?: string): void {
 const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.primary === id;
 
 /** Quiet time after the newest counterpart message before a woken task is worked. */
-export const QUIET_MS = 10 * 60_000;
+export const QUIET_MS = 60_000;
 /** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
 export const RECHECK_MS = 2 * 86_400_000;
 const recheckMs = (r: TaskRow) => RECHECK_MS * 2 ** Math.min(r.recheck_streak ?? 0, 3);

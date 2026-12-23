@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canonicalUrls, intakeRecord, requestAgain, main, validateReason } from "./intakectl.ts";
+import { canonicalUrls, intakeRecord, reopenOwned, requestAgain, main, validateReason } from "./intakectl.ts";
 import { nowMicros, timestamp } from "./lib/util.ts";
 import { ALL_STATUSES } from "../../packages/core/src/pr.ts";
 import { plan, targets } from "./queue.ts";
@@ -23,6 +23,18 @@ test("a user URL records a required direct request and goes through judgment", (
   const polled = intakeRecord(URL, 50, "poll", live, nowMicros(), "review-poller", "team");
   expect(polled.review_requests).toBeUndefined();
   expect(polled.intake.scope).toBe("team");
+});
+
+test("an owned reopen invalidates stale evidence without creating a direct request", () => {
+  const row = intakeRecord(URL, 50, "poll", live, nowMicros(), "review-poller", "team");
+  const closed = { ...live, state: "CLOSED" };
+  Object.assign(row, { live: closed, status: "closed", evidence_sha256: "obsolete", relevance: { verdict: "relevant", reason: "owned review scope team" } });
+  expect(reopenOwned(row, "team", nowMicros(), () => closed)).toBe(false);
+  expect(reopenOwned(row, "team", nowMicros(), () => live)).toBe(true);
+  expect(row).toMatchObject({ status: "queued", live, evidence_sha256: null });
+  expect(row.review_requests).toBeUndefined();
+  expect(targets([row], () => false, new Set())[0]).toMatchObject({ url: URL, scope: "team", requested: true });
+  expect(reopenOwned(row, "team", nowMicros(), () => live)).toBe(false);
 });
 
 test("exact user intake holds drafts and rejects closed or mismatched PRs", () => {

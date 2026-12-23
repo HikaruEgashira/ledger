@@ -1,4 +1,4 @@
-// Monitor ticks every minute and used to run one full `gh pr view` per open row. Most rows have not changed since
+// Monitor follows the adaptive polling interval. Most rows have not changed since
 // the last tick, so one batched GraphQL probe reads a cheap fingerprint for every cached row, and the full view
 // runs only for rows whose fingerprint moved (or that have no cached view yet). syncRows still sees a full live
 // payload for every row, so its behavior is unchanged.
@@ -6,7 +6,13 @@ import * as store from "../lib/store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Obj } from "../lib/util.ts";
-import { parsePrUrl, runGh } from "./core.ts";
+import { parsePrUrl, POST_MERGE_STATUSES, runGh } from "./core.ts";
+
+/** A merged PR cannot reopen. Delivery follows releases independently, using the
+ * recorded merge commit. Keep probing incomplete or inconsistent merge records. */
+export const needsMonitor = (row: Obj): boolean =>
+  !(POST_MERGE_STATUSES.has(row.status) && row.live?.state === "MERGED" &&
+    row.delivery?.merge?.commit_sha && row.delivery.merge.commit_sha === row.live.mergeCommit?.oid);
 
 /** A cached view is refetched after this long even when its fingerprint holds (safety net for fields it misses). */
 export const MAX_AGE_MS = 15 * 60_000;

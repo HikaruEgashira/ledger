@@ -27,7 +27,7 @@ export function builtins(cfg: Record<string, any>): Job[] {
     { name: "request-sync", cmd: ["bun:app/src/review-requests.ts", "sync-ledger"], everyMs: 10 * MIN, log: "review-request-sync" },
     { name: "direct-sync", cmd: ["bun:app/src/review-requests.ts", "sync-direct"], everyMs: MIN, log: "review-direct-sync" },
     { name: "mention-sync", cmd: ["bun:app/src/tasks.ts", "sync", "--phase", "mention"], everyMs: MIN, log: "review-mention-sync" },
-    { name: "task-sync", cmd: ["bun:app/src/tasks.ts", "sync"], everyMs: 10 * MIN, log: "review-task-sync" },
+    { name: "task-sync", cmd: ["bun:app/src/tasks.ts", "sync"], everyMs: 4 * MIN, log: "review-task-sync" },
     { name: "team-poller", cmd: ["bun:app/src/review-poller.ts"], everyMs: MIN, log: "review-team-poller" },
     { name: "decide-gh", cmd: ["bun:app/src/decide-gh.ts", "sync"], everyMs: MIN, log: "review-decide-gh" },
     { name: "code-sync", cmd: ["bun:app/src/lib/code-version.ts", "follow"], everyMs: 10 * MIN, log: "review-code-sync" },
