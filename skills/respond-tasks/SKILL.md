@@ -19,7 +19,7 @@ The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md
 bun app/src/tasks.ts show <ID>
 ```
 
-After reading the items in `show`, pass its top-level `version` as `--seen <version>` on every `record`, `dispatch`, `review`, `reply` and explicit `check` below. The version covers the primary and its members. If they change or you link a new thread, run `show` again and read the new activity before recording an outcome. Reuse any reply already posted. The queue's `check --verify-only` only reads the result and cannot cover a member or restart a timer.
+After reading the items in `show`, pass its top-level `version` as `--seen <version>` on every `record`, `dispatch`, `review`, `reply` and explicit `check` below. The version covers the work state of the primary and its members. After each write, run `show` again before the next command and use the new version. If they change or you link a new thread, run `show` again and read the new activity before recording an outcome. Reuse any reply already posted. The queue's `check --verify-only` only reads the result and cannot cover a member or restart a timer.
 
 ## Progress todos
 
@@ -36,7 +36,7 @@ Record every item and PR this request is tied to (found in the conversation, the
 bun app/src/tasks.ts link <ID> <url> [<url>...]   # prints the resulting primary and members
 ```
 
-Linking can make another task the primary (a system of record such as a ticket leads a conversation). If the printed primary is not your ID, finish by `record <ID> --ball theirs --follow-up <ISO> --note "grouped into <primary>"`; the primary's worker takes over and owes the reply here.
+Linking can make another task the primary (a system of record such as a ticket leads a conversation). If another task becomes primary, read the new group and record the member with `record <ID> --seen <new version> --ball theirs --follow-up <ISO> --note "grouped into <primary>"`. The primary takes over the reply obligation. Read each linked question and answer on its own member. Act on the answer and record the outcome against that member before closing the primary. Recheck an unresolved member with `check <member ID> --seen <current version>`.
 
 Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. For each member with `owes`, verify the outcome. If PRs answer the request, wait for all of them to merge and include their links. If no PR was needed, record what you verified in `--note`. Follow the connector’s instructions to reply in that thread with the request and the outcome. Reuse the permalink if the answer is already there.
 
@@ -52,16 +52,17 @@ bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --n
 The job is done only when the ball left you. Record it before exiting:
 
 ```sh
-bun app/src/tasks.ts record <ID> --ball theirs --follow-up <ISO8601> --note "<what you did>"
-bun app/src/tasks.ts record <ID> --ball done --note "<why closed>"
-bun app/src/tasks.ts check <ID> --seen <version>   # exit 0 = done
+bun app/src/tasks.ts record <ID> --seen <version> --ball theirs --follow-up <ISO8601> --note "<what you did>"
+# Or, once all obligations are settled, record --ball done instead.
+bun app/src/tasks.ts show <ID>
+bun app/src/tasks.ts check <ID> --seen <new version>   # exit 0 = done
 ```
 
 `theirs` always needs `--follow-up` (timer): default 2 business days in Asia/Tokyo, sooner if a deadline was stated. When it fires, the queue runs you again.
 
 Verify against the real artifact before you record: read the posted reply or the PR back from the tool, and run `check`. Your own report of what you did is not evidence.
 
-Before anything leaves for the source (reply, comment, draft), label each claim measured (you ran or read it), inferred, guess, or unverified. The labels exist to sort, not to publish: only measured claims go out. Inferred, guessed and unverified points never appear in the source, not even marked as such (no 未確認 / 推測 / 確認できていません section); keep them in `--note`, or dispatch them to the human when the answer depends on them. If nothing measured answers the request, post nothing and dispatch.
+Before anything leaves for the source (reply, comment, draft), label each claim measured (you ran or read it), inferred, guess, or unverified. The labels exist to sort, not to publish: only measured claims go out. Inferred, guessed and unverified points never appear in the source, not even marked as such (no 未確認 / 推測 / 確認できていません section); keep them in `--note`, or dispatch them to the human when the answer depends on them. If nothing measured answers the request, post nothing. Investigate further, retry the source or record a dated follow-up. Dispatch only a decision that needs the user, with the applicable `--kind` from the human decision guide.
 
 ## Memory
 
@@ -142,7 +143,7 @@ bun app/src/reviewctl/cli.ts list | rg '<PR URL>'      # review ledger (PRs I re
 bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 ```
 
-A tracked PR is handled there. If the PR is the entire request, record the handoff as `done`. For an owned ticket, continue the checklist and verify delivery as above.
+First determine whether the message asks me to review. Hand that request to `review --asked` even if a poller already registered the PR. Registration alone leaves the result and original thread outstanding. For an owned ticket, continue the checklist and verify delivery as above.
 
 The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Being in the thread, the channel, or a team the PR requested is not an ask; when in doubt it is not mine. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>... --asked "<the message that asks me, quoted>"`; if you cannot quote one, it is not mine. Then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. Keep the task at `theirs` while any hand-off, CI check or verdict remains outstanding. The ledger retries transient errors and sends other errors to triage. Only after every PR has a verified verdict or has merged or closed, when the note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged / closed) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
 

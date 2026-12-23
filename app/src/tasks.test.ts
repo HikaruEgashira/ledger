@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -434,7 +434,7 @@ describe("owed replies (Group.lean)", () => {
     const rows = settleMembers([ticket, thread], "jira:SEC-1", at);
     expect(closeBlocker(rows, "slack:C1:1.1")).toContain("owes a reply");
     expect(closeBlocker(rows, "jira:SEC-1")).toContain("slack:C1:1.1");
-    expect(staleDone(rows.map((r) => ({ ...r, activity: "2026-01-01T00:00:00Z" })), Date.parse(at), 1)).toEqual(["jira:SEC-1"]);
+    expect(staleDone(rows.map((r) => ({ ...r, activity: "2026-01-01T00:00:00Z" })), Date.parse(at), 1)).toEqual([]);
   });
   it("GR5: new Slack activity reopens triage and keeps the owed reply; a sync reporting done does not close it", () => {
     const [, m] = settleMembers([ticket, thread], "jira:SEC-1", at);
@@ -761,4 +761,77 @@ it("a request's PR states cover every PR its group names, once each", () => {
   });
   expect(seen).toEqual([pr(1), pr(2)]);
   expect(states.map((s) => s.state)).toEqual(["MERGED", "OPEN"]);
+});
+
+import { owedTasks } from "../../skills/doctor/doctor.ts";
+
+describe("group completion across worker and sync transitions", () => {
+  const at = "2026-12-01T01:00:00Z", later = "2026-12-03T01:00:00Z";
+  const primary: TaskRow = { id: "jira:SEC-1", source: "jira", axis: "review", counterpart: "dev", url: "https://x.atlassian.net/browse/SEC-1",
+    activity: at, ball: "done", intake_at: at, synced_at: later, title: "ticket" };
+  const member: TaskRow = { ...primary, id: "slack:C1:1.1", source: "slack", url: "https://x.slack.com/archives/C1/p1000000002000000?thread_ts=1.1&cid=C1",
+    ball: "human", question: "q", options: ["A"], links: [primary.url], rechecked_at: at };
+  const answered: TaskRow = { ...member, answer: { choice: "A", at, by: "human" } };
+  const run = (path: string, ...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), ...args, "--ledger", path]);
+  const withTasks = (rows: TaskRow[], check: (path: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "task-guard-"));
+    try {
+      const path = join(dir, "tasks");
+      writeTasks(path, structuredClone(rows));
+      check(path);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  it("versions work changes across the group, independent of bookkeeping and object key order", () => {
+    const version = (patch: Partial<TaskRow>) => groupVersion([primary, { ...member, ...patch }], primary.id);
+    expect(version({ synced_at: at, progress_at: later })).toBe(version({}));
+    for (const change of [{ ball: "mine" as const }, { review_asks: ["pr"] }, { reviews: ["pr"] }, { review_pending: true },
+      { blocked_on: { source: "jira", since: at } }, { follow_up_at: at }, { owes: { to: primary.id, since: at } }, { answer: answered.answer }])
+      expect(version(change)).not.toBe(version({}));
+  });
+  it("rejects closing an old-format review wait even with a fresh version and after changing ball", () => {
+    const waiting: TaskRow = { ...primary, ball: "theirs", reviews: ["pr"], review_asked_by: "ask" };
+    withTasks([waiting], path => {
+      const seen = () => groupVersion(readTasks(path), primary.id);
+      const old = seen();
+      const record = (ball: string, version: string) => run(path, "record", primary.id, "--ball", ball, "--seen", version);
+      expect(record("done", old).exitCode).toBe(1);
+      expect(record("mine", old).exitCode).toBe(0);
+      expect(readTasks(path)[0].review_pending).toBe(true);
+      expect(record("done", seen()).exitCode).toBe(1);
+      expect(record("mine", old).exitCode).toBe(1);
+    });
+  });
+  it("a linked question stays visible and its answer wakes a done primary until explicitly consumed", () => {
+    expect(pendingTasks([primary, member], Date.parse(at)).map(r => r.id)).toEqual([member.id]);
+    for (const m of [member, answered]) {
+      expect(closeBlocker([primary, m], primary.id)).toContain(m.id);
+      expect(settleMembers([primary, m], primary.id, later)[1]).toEqual(m);
+      expect(merge([m], [{ ...m, ball: "done", activity: later }], later).rows[0].answer).toEqual(m.answer);
+    }
+    expect(taskTargets([primary, answered], Date.parse(at))[0]).toMatchObject({ url: primary.id, decision: { at, by: "human" } });
+    expect([...owedTasks([primary, answered], Date.parse(later))]).toEqual([[primary.id, { source: "task", status: "done", since: new Date(at).toISOString() }]]);
+    withTasks([primary, answered], path => {
+      const seen = groupVersion(readTasks(path), primary.id);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(1);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(1);
+      expect(run(path, "record", primary.id, "--ball", "done", "--seen", seen).exitCode).toBe(1);
+      expect(readTasks(path)[1]).toMatchObject(answered);
+      expect(run(path, "record", member.id, "--ball", "theirs", "--follow-up", later, "--seen", seen).exitCode).toBe(0);
+      expect(readTasks(path)[1].answer).toBeUndefined();
+      expect(readTasks(path)[1].owes?.to).toBe(primary.id);
+    });
+  });
+  it("linking a conversation assigns the debt and revives the ticket before the next record", () => {
+    withTasks([primary, { ...member, links: [], ball: "mine", question: undefined, options: undefined }], path => {
+      expect(run(path, "link", member.id, primary.url).exitCode).toBe(0);
+      const rows = readTasks(path);
+      expect(rows[1].owes?.to).toBe(primary.id);
+      expect(rows[0].ball).toBe("mine");
+      expect(run(path, "record", member.id, "--seen", groupVersion(rows, member.id), "--ball", "theirs", "--follow-up", later).exitCode).toBe(0);
+      const next = readTasks(path);
+      expect(taskTargets(next).map(t => t.url)).toEqual([primary.id]);
+      expect(closeBlocker(next, primary.id)).toContain(member.id);
+      expect(merge(next, [{ ...primary, activity: later }], later).rows[0].ball).toBe("mine");
+    });
+  });
 });
