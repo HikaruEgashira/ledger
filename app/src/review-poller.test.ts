@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import * as store from "./lib/store.ts";
+import { refreshOwnedScope } from "./intakectl.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
@@ -193,6 +194,27 @@ describe("poll", () => {
     expect(run(false).queued).toEqual([]);
     expect(run(true)).toMatchObject({ full, queued: [url(1)] });
     expect(run(true).queued).toEqual([]);
+  });
+
+  it("refreshes an old poller scope at the same head without replacing the judgment or a direct request", () => {
+    const root = workspace(), path = join(root, "pull_requests");
+    const row = { url: url(1), status: "queued", intake: { source: "review-poller", scope: "old" },
+      relevance: { verdict: "relevant", reason: "earlier judgment" } };
+    store.setRows(path, [row]);
+    store.setMap(join(root, "poller_heads"), { [url(1)]: "h" });
+    const run = () => JSON.parse(poll({ root, orgName: ORG, full: true,
+      config: { scopes: [{ name: "s", all: true, owned: true }] }, gh: fakeGh([{ a: [[url(1), "h"]] }]).gh,
+      enqueue: (_, scope) => {
+        expect(refreshOwnedScope(row, scope)).toBe(true);
+        store.setRows(path, [row]);
+        return true;
+      },
+      own: () => { throw Error("already judged"); } }));
+    expect(run().queued).toEqual([url(1)]);
+    expect(row.intake.scope).toBe("s");
+    expect(row.relevance.reason).toBe("earlier judgment");
+    expect(run().queued).toEqual([]);
+    expect(refreshOwnedScope({ ...row, intake: { source: "user" } }, "s")).toBe(false);
   });
 
   it("dry-run reports changes without writing state", () => {

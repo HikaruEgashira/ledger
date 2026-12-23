@@ -68,7 +68,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RQ8 | 結論が必要なのは、有効かつ required の依頼があるときに限る（同値） | `Formal.Review.requested_iff` | `review-request.ts` `isRequested` |
 | RQ9 | スコープが direct になるのは、有効な依頼のどれもスコープを持たないときに限る（同値） | `Formal.Review.scopeOf_none_iff` | `review-request.ts` `scopeOf` |
 | RQ10 | direct 以外のスコープは必ず有効な依頼のどれかから来る | `Formal.Review.scopeOf_some_mem` | 同上 |
-| RQ11 | PR がキューから外れるのは、依頼がなく、人のレビューがあり、bot 作成でなく、追加承認待ちでないときに限る（同値） | `Formal.Review.admitted_false_iff` | `review-request.ts` `admitted`、`takenByOther` |
+| RQ11 | 現在の設定で owned の scope に属する PR は他者のレビューで外れない。それ以外は、依頼がなく、人のレビューがあり、bot 作成でなく、追加承認待ちでないときに限り外れる（同値） | `Formal.Review.admitted_false_iff`、`Formal.Review.owned_admitted`、`Formal.Review.configured_owned_admitted` | `review-request.ts` `ownedReview`、`admitted`、`takenByOther` |
 | RQ12 | 他の人のレビュー扱いになるのは、人間（作者・自分・bot 以外）の approve / request changes / comment に限る（同値） | `Formal.Review.peers_reviewed_iff` | `review-request.ts` `peers` |
 | RQ13 | 作者・自分・bot のレビューだけでは PR は外れない | `Formal.Review.non_human_reviews_never_take` | 同上 |
 | RQ14 | 行が結論を要求するのは、GitHub の依頼が有効、タスクからの依頼、他ツールの required 依頼のいずれかのときに限り、poller の拾い上げは要求しない（等式） | `Formal.Review.row_requested_iff` | `review-request.ts` `reviewRequests` |

@@ -239,8 +239,8 @@ describe("requested reviews", () => {
     expect(targets([row(false)], none)).toEqual([]);
     expect(targets([row(true)], none)[0].requested).toBe(true);
     expect(targets([row(false, "app/dependabot")], none)[0].editable).toBe(true);
-    const owned = { ...row(false), relevance: { verdict: "relevant", reason: "owned review scope example-all" } };
-    expect(targets([owned], none)[0].requested).toBe(true);
+    const owned = { ...row(false), intake: { source: "review-poller", scope: "s" } };
+    expect(targets([owned], scopeExcluder([{ name: "s", owned: true }]))[0].requested).toBe(true);
   });
   it("skips an unrequested review while a required check failed", () => {
     const failed = [{ __typename: "CheckRun", name: "check", status: "COMPLETED", conclusion: "FAILURE" }];
@@ -317,13 +317,15 @@ describe("takenByOther", () => {
     expect(takenByOther(r("dev", [rv("peer", "APPROVED")]), me)).toBe(false);
   });
   it.each(["COMMENTED", "APPROVED", "CHANGES_REQUESTED"])("keeps owned work after a peer %s without bypassing scope, drafts or evidence", state => {
-    const row = { url: T(1).url, status: "queued", relevance: { verdict: "relevant", reason: "owned review scope s" },
+    const row = { url: T(1).url, status: "queued", relevance: { verdict: "relevant", reason: "earlier judgment" },
       intake: { source: "review-poller", scope: "s" }, live: { ...r("dev", [rv("peer", state)], "APPROVED").live, headRefOid: "h" } };
-    expect(takenByOther(row, me)).toBe(false);
-    expect(targets([row], none, me)[0]).toMatchObject({ requested: true });
-    expect(targets([row], () => true, me)).toEqual([]);
-    expect(targets([{ ...row, live: { ...row.live, isDraft: true } }], none, me)).toEqual([]);
-    expect(targets([{ ...row, approval: { head_sha: "h" }, evidence_sha256: "valid" }], none, me)).toEqual([]);
+    const scope = scopeExcluder([{ name: "s", owned: true }]);
+    expect(takenByOther(row, me, scope)).toBe(false);
+    expect(targets([row], scope, me)[0]).toMatchObject({ requested: true });
+    expect(targets([{ ...row, relevance: { verdict: "relevant", reason: "owned review scope s" } }], scopeExcluder([{ name: "s" }]), me)).toEqual([]);
+    expect(targets([row], scopeExcluder([{ name: "s", owned: true, repos: ["other/repo"] }]), me)).toEqual([]);
+    expect(targets([{ ...row, live: { ...row.live, isDraft: true } }], scope, me)).toEqual([]);
+    expect(targets([{ ...row, approval: { head_sha: "h" }, evidence_sha256: "valid" }], scope, me)).toEqual([]);
   });
   it("drops unrequested queued rows only", () => {
     const row = (o: object) => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "s" }, live: { headRefOid: "h", author: { login: "dev" }, reviewDecision: "CHANGES_REQUESTED", latestReviews: [rv("peer", "CHANGES_REQUESTED")] }, ...o });

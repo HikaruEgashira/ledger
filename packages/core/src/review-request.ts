@@ -133,7 +133,11 @@ export function peers(live: Row, selves: Set<string>): Peers {
 
 /** The poller records this judgment for every PR in an owned scope. It does not create a direct request. */
 export const OWNED_REASON = "owned review scope";
-export const ownedReview = (row: Row): boolean => String(row.relevance?.reason ?? "").startsWith(OWNED_REASON + " ");
+/** The first active scope is resolved against current settings, including for older judgments. */
+export function ownedReview(row: Row, ownedScopes?: ReadonlySet<string>): boolean {
+  const scope = scopeOf(reviewRequests(row));
+  return scope !== DIRECT && !!ownedScopes?.has(scope);
+}
 
 /** Lean `takenByOther`: peer reviews only displace optional work outside owned scopes. */
 export const takenByOther = (p: Peers, owned = false): boolean => !owned && p.reviewed && !p.botAuthor && !(p.reviewRequired && p.approved);

@@ -85,9 +85,11 @@ def peersTable : String := String.join <| REVIEW_LISTS.flatMap fun rv =>
     let p := Review.peersOf bot req rv
     b p.reviewed ++ b p.approved ++ b (Review.takenByOther p)
 
-def admissionTable : String := String.join <| [false, true].flatMap fun owned =>
-  [[], [(.human, .commented)], [(.human, .approved)]].map fun rv =>
-    b (Review.admitted [] (Review.peersOf false false rv) owned)
+def admissionTable : String := String.join <| [[], ["team"]].flatMap fun owned =>
+  [none, some "old", some "team"].flatMap fun scope =>
+    let rs : List Review.Request := [⟨"review-poller", scope, .optional, true⟩]
+    [[], [(.human, .commented)], [(.human, .approved)]].map fun rv =>
+      b (Review.admitted rs (Review.peersOf false false rv) (Review.ownedReview rs owned))
 
 def holdTable : String := String.join <| [false, true].flatMap fun o => [false, true].map fun c => b (Review.holdSettles o c)
 

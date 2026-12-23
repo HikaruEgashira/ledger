@@ -45,6 +45,12 @@ theorem user_intake_exact (s o p d l e f : Bool) :
   unfold userIntake
   split <;> simp_all [requested, isRequired, scopeOf]
 
+/-- Resolve the active queue scope against the current set of owned scopes. -/
+def ownedReview (rs : List Request) (owned : List String) : Bool :=
+  match scopeOf rs with
+  | none => false
+  | some s => owned.contains s
+
 /-- What other reviewers did, abstracted to the facts the ownership rule reads. -/
 structure Peers where
   reviewed : Bool
@@ -60,6 +66,10 @@ def admitted (rs : List Request) (p : Peers) (owned : Bool := false) : Bool := r
 
 theorem owned_admitted (rs : List Request) (p : Peers) : admitted rs p true = true := by
   simp [admitted, takenByOther]
+
+theorem configured_owned_admitted (rs : List Request) (p : Peers) (owned : List String) (s : String)
+    (hs : scopeOf rs = some s) (hc : s ∈ owned) : admitted rs p (ownedReview rs owned) = true := by
+  simp [ownedReview, hs, hc, owned_admitted]
 
 /-- A silent hold (no verdict written) is an acceptable end of a run only when nobody asked me. -/
 def silentHoldOk (rs : List Request) : Bool := !requested rs

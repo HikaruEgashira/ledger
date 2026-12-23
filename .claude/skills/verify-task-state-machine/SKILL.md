@@ -10,7 +10,7 @@ the scope are in `docs/formal-verification.md`. Read that table before you judge
 
 ## Does my change touch verified code?
 
-The host paths below match the TypeScript implementation checked by `tests/formal-conformance.test.ts`.
+The examples below match the TypeScript implementation checked by `tests/formal-conformance.test.ts`.
 
 | Code | Lean |
 |---|---|
@@ -59,13 +59,12 @@ still models labels. With `CI=1` it compares the fixture with `formal/conformanc
 ## When the change is intended
 
 Update the model from the code (one indivisible code step = one `Event`), rerun, then break it once on purpose (e.g.
-drop the `s.paused = false` guard of `dispatch`: `holds_block_dispatch` must fail) and restore. Update the coverage
-table above and the spec table in `docs/formal-verification.md`, then move the sync commit.
+drop the `s.paused = false` guard of `dispatch`: `holds_block_dispatch` must fail) and restore. Update `formal/coverage.json`, the examples
+above and the spec table in `docs/formal-verification.md`, then move the sync commit.
 
 ## Sync
 
-- ledger: `86f00c6` (core 0.3.2, `@hikae/ledger-core`)
-- host: `f227816`
+`formal/coverage.json` is the source of truth for covered code and sync commits (`sync.ledger` and `sync.host`).
 
 Move a sync commit only after `./check.sh` passes and you have read that the model still describes the code at the new
 commit.

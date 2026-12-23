@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUMAN_HOLD_LABEL, BOT_HOLD_LABEL,
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
-  ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluded,
+  ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
   reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf, reviewAction }
   from "../../packages/core/src/index.ts";
@@ -39,11 +39,13 @@ let taken = "";
 for (let m = 0; m < 16; m++)
   taken += takenByOther({ reviewed: !!(m & 1), approved: !!(m & 2), botAuthor: !!(m & 4), reviewRequired: !!(m & 8) }) ? "1" : "0";
 assert.equal(taken, model.taken_table, "takenByOther vs Review.takenByOther");
-const admission = [false, true].flatMap(owned => [null, "COMMENTED", "APPROVED"].map(state => {
-  const row = { relevance: { verdict: "relevant", reason: owned ? "owned review scope team" : "optional" },
-    live: { author: { login: "dev" }, latestReviews: state ? [{ author: { login: "peer" }, state }] : [] } };
-  return targetFacts(row, () => false, new Set()).admitted ? "1" : "0";
-})).join("");
+const admission = [false, true].flatMap(owned => [undefined, "old", "team"].flatMap(scope =>
+  [null, "COMMENTED", "APPROVED"].map(state => {
+    const row = { url: "https://github.com/example/repo/pull/1", intake: { source: "review-poller", scope },
+      relevance: { verdict: "relevant", reason: owned ? "earlier judgment" : "owned review scope team" },
+      live: { author: { login: "dev" }, latestReviews: state ? [{ author: { login: "peer" }, state }] : [] } };
+    return targetFacts(row, scopeExcluder([{ name: "team", owned }], 0), new Set()).admitted ? "1" : "0";
+  }))).join("");
 assert.equal(admission, model.admission_table, "owned and optional rows vs Review.admitted");
 // Legacy row fields: the same enumeration as Conformance.lean rowTable.
 const INTAKES = [{ source: "review-poller", scope: "s" }, { source: "review-poller" }, { reason: "team poller" }, {}];
