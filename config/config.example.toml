@@ -29,6 +29,9 @@ launchd_label_prefix = "com.example"
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
 # task_sources = ["jira"]
+# Existing read-only observation tools available to delivery workers, by repository and source.
+# This grants no access. No AWS profile or credential is passed to the worker.
+# delivery_observation_readers."example-org/service".siem = "Read the service dashboard through the existing monitoring connector"
 # Optional: inbound security escalations. Issues an alert pipeline files with `label`, by one of `authors`
 # and carrying the hidden `marker` (all three) become read-only investigation jobs that run before every other
 # job (app/src/security-escalations.ts, skills/triage-security-escalation). Anything else with the label is never acted on.
@@ -73,8 +76,6 @@ launchd_label_prefix = "com.example"
 # task_self_authors = ["alice [bot]"]
 # Unanswered questions with no source activity for this many days leave the inbox until the next activity.
 # task_stale_days = 7
-# Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.
-# task_theirs_done_days = 30
 # Time zone for at_hour jobs and the poll cadence; default UTC.
 # timezone = "Asia/Tokyo"
 # Optional: tell enrolled authors what to do on PRs waiting on them (conflicts, red CI, change requests, open threads).

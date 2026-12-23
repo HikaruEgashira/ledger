@@ -47,14 +47,10 @@ theorem gap_no_autonomous_done (s : St) (hp : s.phase = .triage) :
 end Formal.Issue
 
 /-
-Task ledger (app/src/tasks.ts). An explicit worker evaluation starts a sequence of
-bounded recheck rounds. New activity or a changed question starts a new sequence.
-The bound applies while the question and its source stay unchanged.
+Task ledger (app/src/tasks.ts). New activity requires a fresh read.
+An unchanged timer never substantiates resolution.
 -/
 namespace Formal.Task
-
-/-- app/src/tasks.ts STALE_EVALS -/
-def STALE_EVALS : Nat := 3
 
 inductive Ball | human | done
   deriving DecidableEq, Repr
@@ -76,40 +72,28 @@ def refresh (e : Refresh) (s : St) : St :=
 inductive Event
   | quiet          -- an unchanged interval after the worker's first evaluation
   | recheckKeep    -- the agent judges it still worth keeping (`check`)
-  | recheckSettle  -- the agent settles it or gives it up as stale (`record --ball done`)
-  | staleGaveUp    -- tasks.ts closeStale after STALE_EVALS rounds
+  | recheckSettle (documented : Bool)
   deriving DecidableEq, Repr
 
 def apply : Event → St → Option St
   | .quiet, s =>
-      if s.ball = .human ∧ 0 < s.rechecks ∧ s.rechecks < STALE_EVALS then some { s with rechecks := s.rechecks + 1 } else none
+      if s.ball = .human ∧ 0 < s.rechecks then some { s with rechecks := s.rechecks + 1 } else none
   | .recheckKeep, s =>
-      if s.ball = .human ∧ s.rechecks < STALE_EVALS then some { s with rechecks := s.rechecks + 1 } else none
-  | .recheckSettle, s => if s.ball = .human ∧ s.rechecks < STALE_EVALS then some { s with ball := .done } else none
-  | .staleGaveUp, s => if s.ball = .human ∧ STALE_EVALS ≤ s.rechecks then some { s with ball := .done } else none
+      if s.ball = .human then some { s with rechecks := s.rechecks + 1 } else none
+  | .recheckSettle documented, s =>
+      if s.ball = .human ∧ documented then some { s with ball := .done } else none
 
-/-- A changed input requires a worker before either automatic transition is possible. -/
 theorem refresh_needs_worker (e : Refresh) (s : St) (h : e ≠ .dispatchSame) :
-    (refresh e s).rechecks = 0 ∧ apply .quiet (refresh e s) = none ∧
-    apply .staleGaveUp (refresh e s) = none := by
-  cases e <;> simp_all [refresh, apply, STALE_EVALS]
+    (refresh e s).rechecks = 0 ∧ apply .quiet (refresh e s) = none := by
+  cases e <;> simp_all [refresh, apply]
 
-/-- Remaining rounds plus one for the close: strictly decreases on every step, 0 at done. -/
-def rank (s : St) : Nat := if s.ball = .done then 0 else STALE_EVALS - s.rechecks + 1
+theorem close_documented (e : Event) (s t : St) (h : apply e s = some t) (hd : t.ball = .done) :
+    e = .recheckSettle true := by
+  cases e <;> simp only [apply] at h <;> split at h <;> simp at h <;> subst h <;> simp_all
 
-/-- AU4 (termination): every step strictly decreases the rank, so evaluation cannot loop. -/
-theorem staleBound (e : Event) (s t : St) (h : apply e s = some t) : rank t < rank s := by
-  cases e <;> simp only [apply] at h <;> split at h <;> simp at h <;> subst h <;>
-    rename_i hc <;> obtain ⟨hb, hr⟩ := hc <;> simp [rank, hb] <;> omega
-
-/-- AU5 (progress): a task waiting on a human always has an agent step; it never waits for the human. -/
 theorem human_has_step (s : St) (hb : s.ball = .human) : ∃ e t, apply e s = some t := by
-  by_cases hr : s.rechecks < STALE_EVALS
-  · exact ⟨.recheckSettle, { s with ball := .done }, by simp [apply, hb, hr]⟩
-  · exact ⟨.staleGaveUp, { s with ball := .done }, by simp [apply, hb]; omega⟩
+  exact ⟨.recheckKeep, { s with rechecks := s.rechecks + 1 }, by simp [apply, hb]⟩
 
-/-- AU6 (autonomy): done is the only state without a step, so every run of agent steps ends at done, within
-STALE_EVALS + 1 steps. -/
 theorem stuck_only_done (s : St) (h : ∀ e, apply e s = none) : s.ball = .done := by
   cases hb : s.ball
   · obtain ⟨e, t, he⟩ := human_has_step s hb; simp [h e] at he
@@ -123,10 +107,10 @@ def checkMember (read due : Bool) (s : St) : Option St :=
 theorem linked_first_read (s : St) (h : s.ball = .human) (z : s.rechecks = 0) :
     checkMember true true s = some { s with rechecks := 1 } ∧
     checkMember false true s = some s ∧ checkMember true false s = some s := by
-  simp [checkMember, apply, h, z, STALE_EVALS]
+  simp [checkMember, apply, h, z]
 
-theorem linked_bound :
-    (((checkMember true true ⟨.human, 0⟩).bind (apply .quiet)).bind (apply .quiet)).bind
-      (apply .staleGaveUp) = some ⟨.done, STALE_EVALS⟩ := by decide
+theorem linked_open (n : Nat) :
+    apply .quiet ⟨.human, n + 1⟩ = some ⟨.human, n + 2⟩ := by
+  simp [apply]
 
 end Formal.Task

@@ -220,7 +220,6 @@
         "owesReply",
         "closeBlocker",
         "applyReply",
-        "staleDone",
         "merge",
         "taskTargets"
       ],
@@ -240,16 +239,15 @@
     {
       "code": "app/src/tasks.ts",
       "symbols": [
-        "STALE_EVALS",
         "dispatchQuestion",
-        "staleGaveUp",
+        "quietRecheck",
         "recheckDue"
       ],
       "lean": "Formal/Autonomy.lean",
       "theorems": [
-        "STALE_EVALS",
         "refresh_needs_worker",
-        "staleBound",
+        "close_documented",
+        "linked_open",
         "human_has_step",
         "stuck_only_done"
       ]

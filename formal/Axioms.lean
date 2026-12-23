@@ -120,7 +120,8 @@ import Formal
 #print axioms Formal.Issue.gap_human_closed
 #print axioms Formal.Issue.gap_no_autonomous_done
 #print axioms Formal.Task.refresh_needs_worker
-#print axioms Formal.Task.staleBound
+#print axioms Formal.Task.close_documented
+#print axioms Formal.Task.linked_open
 #print axioms Formal.Task.human_has_step
 #print axioms Formal.Task.stuck_only_done
 

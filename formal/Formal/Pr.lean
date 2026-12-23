@@ -41,6 +41,16 @@ theorem delivery_bounded (elapsed : Nat) (h : elapsed > 7 * 1440) :
 theorem recovery_active (elapsed : Nat) (window : Option Nat) :
     investigationOverdue true elapsed window = false := by simp [investigationOverdue]
 
+/-- An inaccessible observation alone holds an investigation. Other gaps still need work. -/
+def observationHold (monitoring onlyObservation missingReader : Bool) : Bool :=
+  monitoring && onlyObservation && missingReader
+
+theorem actionable_gap (monitoring missingReader : Bool) :
+    observationHold monitoring false missingReader = false := by simp [observationHold]
+
+theorem reader_restored (monitoring onlyObservation : Bool) :
+    observationHold monitoring onlyObservation false = false := by simp [observationHold]
+
 /-- Spec P1: active and terminal statuses are disjoint, legacy abandonments with a plan can still be reconciled. -/
 theorem terminal_not_active : ∀ s ∈ TERMINAL_STATUSES, s ∉ ACTIVE_STATUSES := by decide
 
