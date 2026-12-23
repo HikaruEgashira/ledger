@@ -72,12 +72,12 @@ describe("cachedViewer", () => {
     expect(views).toEqual(urls.slice(2));
   });
 
-  it("probes once per tick, only cached candidates", () => {
+  it("probes each chunk once, uncached candidates included", () => {
     const h = harness({ [A]: { fp: "x", at: T, live: {} }, [C]: { fp: "z", at: T, live: {} } }, { [A]: "x", [C]: "z" });
     h.viewer(A);
     h.viewer(B);
     h.viewer(C);
-    expect(h.probes).toEqual([[A, C]]);
+    expect(h.probes).toEqual([[A, B, C]]);
     expect(h.views).toEqual([B]);
   });
 
@@ -97,6 +97,14 @@ describe("cachedViewer", () => {
     (h.viewer(A).checks as unknown[]).push(1);
     expect(prior[A].live.checks).toEqual([]);
   });
+});
+
+it("stores the fingerprint on the first view, so the next tick serves it from the cache", () => {
+  const first = harness({}, { [A]: "x" });
+  first.viewer(A);
+  const second = harness(first.next, { [A]: "x" });
+  second.viewer(A);
+  expect(second.views).toEqual([]);
 });
 
 describe("probe query", () => {

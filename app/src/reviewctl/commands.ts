@@ -12,7 +12,7 @@ import { reviewRequests } from "../../../packages/core/src/review-request.ts";
 import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { handOff } from "../escalation.ts";
-import { cachedViewer, needsMonitor, readCache, writeCache, type Cache } from "./monitor-cache.ts";
+import { cachedViewer, CHUNK, needsMonitor, readCache, writeCache, type Cache, type Probe, type Viewer } from "./monitor-cache.ts";
 import {
   applyLive,
   hasConfirmedApproval,
@@ -50,8 +50,10 @@ import {
   requireReleaseWorkflow,
   resolveArtifactPath,
   STATUS_FOR_ACTION,
+  syncable,
   syncRows,
   monitorWithOutage,
+  type Outage,
   outageProbeDue,
   prefetchSync,
   validateArtifact,
@@ -61,6 +63,7 @@ import {
 import {
   ExitCode,
   isErrno,
+  compareStrings,
   type Obj,
   parseTime,
   sameValue,
@@ -1042,29 +1045,44 @@ export function commandRecover(args: Args): void {
   if (out) printJson(out);
 }
 
-export function monitorTick(ledger: string): Event[] {
+/** Pending CI first, since a review waits on it; then the longest unsynced. Rows whose last view stalled go last, so they cannot starve the rest. */
+export function monitorOrder(rows: Obj[]): Obj[] {
+  const rank = (r: Obj) => (/^gh pr view (timed out|returned truncated)/.test(r.last_error ?? "") ? 2 : (r.live?.checks ?? []).some((c: Obj) => c.state === "pending") ? 0 : 1);
+  return [...rows].sort((a, b) => rank(a) - rank(b) || compareStrings(a.last_synced_at ?? "", b.last_synced_at ?? ""));
+}
+
+/** Syncs a chunk at a time and saves each one, so a slow pass, an outage or a restart keeps what was already fetched. */
+export function monitorTick(ledger: string, view: Viewer = (url) => ghView(url, 15), probe?: Probe): Event[] {
   const marker = join(dirname(resolve(ledger)), "sync_outage");
   const prior = store.doc<any>(marker, null);
   const now = Date.now();
+  if (!outageProbeDue(prior, now)) return [];
   const cachePath = join(dirname(resolve(ledger)), "monitor_view_cache");
-  const viewed: Cache = {};
-  let apply: (rows: Obj[]) => Event[] = () => [];
-  if (outageProbeDue(prior, now)) {
-    const snapshot = readLedger(ledger).filter(needsMonitor);
-    const viewer = cachedViewer(readCache(cachePath), viewed, snapshot.map((r) => r.url), (url) => ghView(url, 15), undefined, now);
-    apply = prefetchSync(snapshot, viewer);
-    // Only rows viewed this tick stay cached, so finished rows drop out.
-    writeCache(cachePath, viewed);
+  const targets = monitorOrder(readLedger(ledger).filter((r) => needsMonitor(r) && syncable(r)));
+  const urls = targets.map((r) => r.url as string);
+  const cache = readCache(cachePath);
+  // Finished rows drop out; rows this pass does not reach keep their entry.
+  const kept: Cache = Object.fromEntries(urls.filter((u) => cache[u]).map((u) => [u, cache[u]]));
+  const viewer = cachedViewer(cache, kept, urls, view, probe, now);
+  const all: Event[] = [];
+  let down: Outage | null = null;
+  for (let i = 0, stalls = 0; i < targets.length; i += CHUNK) {
+    const apply = prefetchSync(targets.slice(i, i + CHUNK), viewer);
+    writeCache(cachePath, kept);
+    const { events, outage } = withLedgerLock(ledger, () => {
+      const rows = readLedger(ledger);
+      const result = monitorWithOutage(prior, now, () => apply(rows));
+      writeLedger(ledger, rows);
+      return result;
+    });
+    all.push(...events);
+    down = outage;
+    stalls = events.filter((e) => e.event === "SYNC_DEFERRED").length >= 2 ? stalls + 1 : 0;
+    if (down || stalls >= 2 || events.some((e) => e.event === "SYNC_HALTED")) break;
   }
-  return withLedgerLock(ledger, () => {
-    const rows = readLedger(ledger);
-    const { events, outage } = monitorWithOutage(prior, now, () => apply(rows));
-    if (outage) {
-      store.setDoc(marker, outage);
-    } else if (prior) store.deleteDoc(marker);
-    writeLedger(ledger, rows);
-    return events;
-  });
+  if (down) store.setDoc(marker, down);
+  else if (prior) store.deleteDoc(marker);
+  return all;
 }
 
 export function commandMonitor(args: Args): void {
