@@ -16,6 +16,8 @@ approved
 
 ## Deadlines and blockers
 
+A failure recorded before rollout stays in the backlog when a later success starts a new observation window. Its shared successor remains one investigation under the historical start limit.
+
 The seven-day release wait and three days after the monitoring window are investigation thresholds. Reconciliation continues for approved plans, including historical abandonments. A cancellation or skip without a successor after ten minutes calls for investigation. The queue reads outstanding work from `delivery.investigation` after reconciliation. An automatic investigator can verify read-only, record evidence, or open an Issue or corrective PR. Never execute a rollback, production change, merge or workflow rerun in that role.
 
 ## Required receipts

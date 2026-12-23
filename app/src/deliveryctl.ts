@@ -666,6 +666,14 @@ export function observationHold(row: Obj, workspace = root): string | null {
   }
 }
 
+// A successor can have a new monitoring window while the failed delivery
+// was already waiting for an investigator at rollout. Old rows may say false.
+export function recoveryBacklog(row: Obj, installed: number): boolean {
+  const d = row.delivery;
+  return !!d?.recovery_candidate && (!!d.abandoned || !!d.receipts?.some((e: Obj) =>
+    e.type === "release" && e.status === "failed" && Date.parse(e.recorded_at ?? e.observed_at) <= installed));
+}
+
 const waiting = (status: string) => ["merged_waiting_release", "release_in_progress"].includes(status);
 
 function commandDueAuto(args: Args): void {
@@ -685,12 +693,14 @@ function commandDueAuto(args: Args): void {
       continue;
     }
     const previous = row.delivery?.investigation;
-    if (Date.parse(row.delivery?.next_check_at) > Date.now() && !previous?.startsWith("no successor") &&
+    const historicalRecovery = recoveryBacklog(row, installed);
+    if (!(historicalRecovery && !row.delivery?.backlog) &&
+        Date.parse(row.delivery?.next_check_at) > Date.now() && !previous?.startsWith("no successor") &&
         (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
     if (legacy && historical++ >= 2) continue;
     const beforePlan = row.approval.delivery_plan;
     const beforeEnd = monitoringEnd(row, beforePlan);
-    const old = legacy || row.delivery?.abandoned || row.delivery?.backlog ||
+    const old = legacy || row.delivery?.abandoned || row.delivery?.backlog || historicalRecovery ||
       (beforeEnd !== null ? beforeEnd <= installed :
         (waiting(row.status) && beforePlan.release?.mode !== "external" ? !!timeoutReason(row, installed) :
         Date.parse(row.delivery?.receipts?.at(-1)?.observed_at ?? row.delivery?.merge?.merged_at) <= installed));
@@ -729,6 +739,7 @@ function commandDueAuto(args: Args): void {
       if (end !== null && Date.now() < end) {
         updateDelivery(args.ledger, current, r => {
           delete r.delivery.investigation;
+          r.delivery.backlog = !!old;
           r.delivery.next_check_at = new Date(end).toISOString();
         });
         continue;
