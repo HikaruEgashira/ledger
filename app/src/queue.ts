@@ -17,6 +17,7 @@ import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
+import { settledReview } from "./task-reviews.ts";
 import { errorTargets, TRIAGE_PREFIX, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, reviewAgents } from "./reviewctl/core.ts";
@@ -174,7 +175,11 @@ export const conflicting = (r: Row): boolean =>
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    const kind = targetKind(targetFacts(r, excluded, selves));
+    // Task reviews can leave waiting_ci with a recommendation but no GitHub write yet.
+    const resume = r.ask && r.live?.state === "OPEN" && !settledReview(r) &&
+      (r.status === "ready_to_approve" || r.status === "changes_requested" ||
+       (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
+    const kind = targetKind(targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves));
     if (!kind) continue;
     if (kind === "review" && selfApprovedHead(r, selves)) continue;
     const reqs = reviewRequests(r);

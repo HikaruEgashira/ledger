@@ -51,6 +51,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RQ18 | CI 未完了だけなら承認も修正要求もせず、依頼を追跡する | `Formal.Review.pending_only_waits` | `SKILL.md` Requested vs unrequested、`lib/run-budget.ts` の `runGate` |
 | RQ19 | required の依頼で 他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
+| RQ24 | 未登録の依頼がなく、対象が 1 件以上あり、全 PR に確認済みの結論か終了状態があるときだけ依頼を返す | `Formal.Review.task_settled_iff` | `task-reviews.ts` の `reviewVerdict`、`tasks.ts` の `settleReviews` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
 | J4 | 担当外と判定した後に自分への直接依頼が来た行は candidate に戻り、判定し直す | `Formal.Pr.dismissed_rejudged` | `pr.ts` `rejudge`、`review-requests.ts` `statusOnRequest` |
 | J5 | 依頼を見たうえでの担当外判定と、他の status は変わらない | `Formal.Pr.rejudge_only_stale_dismissal` | 同上 |
