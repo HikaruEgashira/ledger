@@ -22,7 +22,7 @@
 | `completed`・`delivery_abandoned` | 変更なし |
 | `merged_waiting_release`・`release_in_progress`・`post_release_monitoring`・`recovering`・`recovered_monitoring` | 変更なし |
 
-承認済みの同じ head でも、新しい依頼には現在の世代の証跡が必要です。既存の承認は再投稿しません。台帳外の承認はゲート通過後にレビュー結果としてのみ扱います。デプロイの CI 待ち判定は世代・head・base・証跡ダイジェストを照合します。世代のない既存行と証跡は世代 0 です。
+承認済みの同じ head でも、新しい依頼には現在の世代の証跡が必要です。既存の承認は再投稿しません。全ゲートを通過した後、同一 head の本人の承認 ID を現在の base・証跡・依頼世代・リリース計画に結び付けます。base だけが進んだ場合も再検証します。マージ直前に承認 ID・head・更新時刻と他者の変更要求を再確認します。デプロイの CI 待ち判定は世代・head・base・証跡ダイジェストを照合します。世代のない既存行と証跡は世代 0 です。
 
 ## 補足
 

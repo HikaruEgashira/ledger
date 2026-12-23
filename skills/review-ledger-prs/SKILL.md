@@ -308,7 +308,7 @@ fresh verdict. Keep the frozen delivery plan. A successful `record` returning
 ## Act on the decision
 
 - `approve`: immediately run the guarded command below. It re-syncs live state,
-  refuses stale evidence, writes the review against the exact head
+  refuses stale evidence and binds a standing approval on this head to the current review and delivery plan. If it returns `approved`, no further post is needed. Otherwise it writes against the exact head
   `commit_id`, and leaves the row in
   `approval_pending_verification`.
 

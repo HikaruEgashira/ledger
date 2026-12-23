@@ -20,7 +20,7 @@ const PR_FIELDS = `
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { enabledAt }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
-  latestReviews(first: 30) { nodes { state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
+  latestReviews(first: 100) { nodes { id commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `

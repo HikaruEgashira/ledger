@@ -283,11 +283,11 @@ describe("interrupted withdrawal", () => {
     expect(r.status).toBe(state === "CLOSED" ? "closed" : "merged_waiting_release");
     expect(r.withdrawal.write_outcome).toBe("unknown");
   });
-  it("a missing repository does not starve later rows and recurs in triage", () => {
+  it.each(["x", "ghtkn"])("missing repository %s does not starve later rows and recurs in triage", (repo) => {
     const rows = [row(1), row(2)];
     let reads = 0;
     const viewer = (u: string) => {
-      if (u === url) throw new ReviewCtlError("GraphQL: Could not resolve to a Repository with the name 'example-org/x'. (repository)");
+      if (u === url) throw new ReviewCtlError(`GraphQL: Could not resolve to a Repository with the name 'example-org/${repo}'. (repository)`);
       reads++;
       return { ...live, url: u };
     };
