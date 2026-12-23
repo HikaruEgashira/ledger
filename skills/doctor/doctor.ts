@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { observationHold, productionActions, type ProductionAction } from "../../app/src/deliveryctl.ts";
 import { directRequestsEnabled } from "../../app/src/review-requests.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
-import { readAuthored } from "../../app/src/authored-prs.ts";
+import { closeFailure, readAuthored, readDecisions } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
@@ -105,7 +105,14 @@ function scan(hours: number) {
   const backlog = backlogHeld(runs, now, Object.values(queue).filter(j => j.kind === "delivery"));
   const running = Object.values(queue).filter(j => j.state === "running" && j.pid && pidAlive(j.pid));
   const paused = pausedUntil(root) > now;
+  const decisions = readDecisions();
+  const failures = new Set<string>();
+  for (const row of readAuthored()) {
+    const failure = closeFailure(row, decisions);
+    if (failure) { facts.push(failure); failures.add(row.url); }
+  }
   for (const [key,item] of owed()) {
+    if (failures.has(key)) continue;
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
     if (item.production_action) {
       facts.push(item.production_action);

@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_LEDGER,
   UNAVAILABLE_RE,
+  compareReceipts,
   deliveryPlanDigest,
   deriveDeliveryStatus,
   findRow,
@@ -344,20 +345,10 @@ function verifyDeployNotStarted(repository: string, runId: string, attempt: numb
   }
 }
 
-function deployNotStarted(row: Obj, p: Obj, run: Obj): boolean {
-  try {
-    verifyDeployNotStarted(row.repository, String(run.databaseId), run.attempt, run.headSha, p.release.environment);
-    return true;
-  } catch (e) {
-    if (e instanceof ReviewCtlError) return false; // Missing evidence never blocks recording the failure itself.
-    throw e;
-  }
-}
-
 const attemptUrl = (run: Obj) => String(run.url).replace(/\/attempts\/\d+$/, "") + "/attempts/" + run.attempt;
 const supersededRun = (run: Obj) => run.status === "completed" && ["cancelled", "skipped"].includes(run.conclusion);
 
-function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean, recording: boolean): void {
+function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean, recording: boolean | "auto"): void {
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have release receipts");
   const status = r.status;
   if (!["started", "succeeded", "failed"].includes(status)) fail("release status must be started, succeeded, or failed");
@@ -395,8 +386,15 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
     if (status === "failed" && (run.status !== "completed" || run.conclusion == null || run.conclusion === "success"))
       fail("GitHub Actions run does not confirm a failed release");
     // The ledger binds the receipt digest, so the claim is proven once, when it is recorded.
-    if (recording && r.deploy_not_started)
-      verifyDeployNotStarted(row.repository, releaseId, attempt, r.commit_sha, p.release.environment);
+    if (recording && status === "failed" && (recording === "auto" || r.deploy_not_started)) {
+      try {
+        verifyDeployNotStarted(row.repository, releaseId, attempt, r.commit_sha, p.release.environment);
+        if (recording === "auto") r.deploy_not_started = true;
+      } catch (e) {
+        // A supplied claim must be proven. Automatic recording can omit the claim and still record the failure.
+        if (recording !== "auto" || !(e instanceof ReviewCtlError)) throw e;
+      }
+    }
   }
   if (!offline && status === "succeeded") verifyReleaseAncestry(row, mergeSha, r.commit_sha);
 }
@@ -515,7 +513,7 @@ function validatePostmortem(r: Obj): void {
   stringList(r.actions, "postmortem actions");
 }
 
-function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false, recording = false): [string, Micros] {
+function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false, recording: boolean | "auto" = false): [string, Micros] {
   const [mergeSha, mergedAt] = mergeInfo(row);
   const [type, observed] = validateCommon(receipt, row.url, mergeSha, mergedAt);
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have delivery receipts");
@@ -543,15 +541,29 @@ function loadReceipt(entry: unknown, workspace = root): Obj {
 }
 
 const receiptTime = (r: Obj) => time(r.observed_at);
-const ordered = (rs: Obj[]) => [...rs].sort((a, b) => receiptTime(a) - receiptTime(b));
+const ordered = (rs: Obj[]) => [...rs].sort(compareReceipts);
 const latest = (rs: Obj[]): Obj | null =>
-  rs.reduce<Obj | null>((m, r) => (m === null || receiptTime(r) > receiptTime(m) ? r : m), null);
+  rs.reduce<Obj | null>((m, r) => (m === null || compareReceipts(r, m) > 0 ? r : m), null);
+
+/** Each Actions attempt has one start and one terminal result. Other evidence keeps its unique timestamp. */
+function checkReceiptIdentity(receipts: Obj[], actions: boolean): void {
+  const times = new Map<Micros, boolean>(), events = new Set<string>();
+  for (const r of receipts) {
+    const observed = receiptTime(r);
+    const release = actions && r.type === "release";
+    if (times.has(observed) && !(release && times.get(observed))) fail("delivery receipt observed_at timestamps must be unique");
+    times.set(observed, release);
+    if (!release) continue;
+    const key = JSON.stringify([r.release_id, r.release_attempt, r.status === "started" ? "start" : "finish"]);
+    if (events.has(key)) fail("duplicate release event for this workflow run and attempt");
+    events.add(key);
+  }
+}
 
 function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonitoring = false): Obj[] {
   const entries = (row.delivery || {}).receipts ?? [];
   if (!Array.isArray(entries)) fail("delivery receipts ledger field is invalid");
   const receipts: Obj[] = [];
-  const seen = new Set<Micros>();
   for (const entry of entries) {
     const receipt = loadReceipt(entry, snapshotRoot);
     if (entry.delivery_plan_sha256 !== deliveryPlanDigest(p))
@@ -563,10 +575,9 @@ function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonito
       for (const [field, value] of Object.entries(receiptSummary(receipt)))
         if (entry[field] !== value) fail("delivery receipt summary mismatch");
     }
-    if (seen.has(observed)) fail("delivery receipt observed_at timestamps must be unique");
-    seen.add(observed);
     receipts.push(receipt);
   }
+  checkReceiptIdentity(receipts, p.release.mode === "github-actions");
   return ordered(receipts);
 }
 
@@ -664,13 +675,13 @@ function releaseReceipt(row: Obj, p: Obj, mergeSha: string, run: Obj, status: st
   };
 }
 
-function writeAndRecord(ledger: string, row: Obj, receipt: Obj): void {
+function writeRelease(row: Obj, receipt: Obj): [string, Buffer, unknown] {
   const dir = join(root, "delivery-artifacts");
   mkdirSync(dir, { recursive: true });
   const name = row.url.replace(/^https:\/\/github\.com\//, "").replaceAll("/", "--");
   const path = join(dir, `${name}--release-${receipt.status}-${receipt.release_id}-${receipt.release_attempt}-${sha256(JSON.stringify(receipt))}.json`);
   writeFileSync(path, JSON.stringify(receipt, null, 2) + "\n");
-  commandRecord({ ledger, url: row.url, receipt: path } as Args);
+  return readArtifact(path, "delivery receipt");
 }
 
 const CANCELLATION_GRACE_MS = 10 * 60_000;
@@ -683,7 +694,8 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   const listed = githubReleaseRuns(row.repository, p.release.identifier, runCache);
   const matches = (r: Obj) => !!prior && String(r.databaseId) === prior.release_id && r.attempt === prior.release_attempt;
   const start = (r: Obj) => r.attempt > 1 && r.startedAt ? r.startedAt : r.createdAt;
-  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && (!previous || time(start(r)) > receiptTime(previous)));
+  const startEvent = (r: Obj) => ({ type: "release", status: "started", observed_at: start(r), release_id: String(r.databaseId), release_attempt: r.attempt });
+  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && (!previous || compareReceipts(startEvent(r), previous) > 0));
   if (prior) {
     const pinned = listed.find(matches) ?? githubRun(row, prior.release_id, prior.release_attempt);
     if (!matches(pinned)) fail("cannot verify the previously started release attempt");
@@ -694,7 +706,7 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   // A failed release remains in the audit trail. Only look for a subsequent success,
   // without replaying every failing run or fabricating recovery/observation evidence.
   if (previous?.status === "failed") runs = runs.filter(r => r.status === "completed" && r.conclusion === "success");
-  runs.sort((a, b) => time(start(a)) - time(start(b)));
+  runs.sort((a, b) => compareReceipts(startEvent(a), startEvent(b)));
   if (previous?.status === "failed") runs.reverse(); // Prefer one common successful successor.
   let cancelled: Obj | undefined;
   for (const run of runs) {
@@ -710,12 +722,11 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
       continue;
     }
     if (cancelled && time(start(run)) < time(start(cancelled))) continue;
-    if (!matches(run)) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
+    if (!matches(run)) recordReceipt(ledger, row.url, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
     if (run.status !== "completed") return null;
     const final = run.conclusion === "success" ? "succeeded" : "failed";
     const receipt = releaseReceipt(row, p, mergeSha, run, final, run.updatedAt);
-    if (final === "failed" && deployNotStarted(row, p, run)) receipt.deploy_not_started = true;
-    writeAndRecord(ledger, row, receipt);
+    recordReceipt(ledger, row.url, receipt);
     return final === "failed" ? "release failed" : null;
   }
   if (cancelled && Date.now() >= Date.parse(cancelled.updatedAt) + CANCELLATION_GRACE_MS)
@@ -992,13 +1003,21 @@ export function commandReplan(args: Args): void {
 }
 
 export function commandRecord(args: Args): void {
-  const [rel, payload, receipt] = readArtifact(args.receipt, "delivery receipt");
-  const done = withLedgerLock(args.ledger, () => {
-    const rows = readLedger(args.ledger);
-    const row = findRow(rows, args.url);
+  recordReceipt(args.ledger, args.url, args.receipt);
+}
+
+// A file is an external claim. Only the in-memory receipt created by autoRelease can acquire optional evidence.
+function recordReceipt(ledger: string, url: string, source: string | Obj): void {
+  const supplied = typeof source === "string" ? readArtifact(source, "delivery receipt") : null;
+  const receipt = (supplied ? supplied[2] : source) as Obj;
+  const done = withLedgerLock(ledger, () => {
+    const rows = readLedger(ledger);
+    const row = findRow(rows, url);
     const p = plan(row);
-    const [type, observed] = validateReceipt(receipt, row, p, false, true);
+    const [type] = validateReceipt(receipt, row, p, false, supplied ? true : "auto");
     const existing = loadValidReceipts(row, p);
+    const [rel, payload, saved] = supplied ?? writeRelease(row, receipt);
+    if (!supplied && stableStringify(saved) !== stableStringify(receipt)) fail("generated release receipt changed");
     const digest = sha256(payload);
     const delivery = (row.delivery ??= {});
     const entries: Obj[] = (delivery.receipts ??= []);
@@ -1007,17 +1026,16 @@ export function commandRecord(args: Args): void {
       return null;
     }
     if (row.status === "completed") fail("cannot add a receipt to a completed delivery");
-    if (existing.some((r) => receiptTime(r) === observed))
-      fail("delivery receipt observed_at timestamps must be unique");
-    if (type === "release" && (receipt as Obj).status === "succeeded" &&
-        existing.some(r => r.type === "release" && r.status === "failed" && receiptTime(r) < observed))
-      delivery.recovery_candidate = { ...receiptSummary(receipt as Obj), sha256: digest };
+    checkReceiptIdentity([...existing, receipt], p.release.mode === "github-actions");
+    if (type === "release" && receipt.status === "succeeded" &&
+        existing.some(r => r.type === "release" && r.status === "failed" && compareReceipts(r, receipt) < 0))
+      delivery.recovery_candidate = { ...receiptSummary(receipt), sha256: digest };
     entries.push({
       path: rel,
       sha256: digest,
       recorded_at: timestamp(),
       delivery_plan_sha256: deliveryPlanDigest(p),
-      ...receiptSummary(receipt as Obj),
+      ...receiptSummary(receipt),
     });
     row.status = deriveDeliveryStatus([...existing, receipt]);
     delete delivery.investigation;
@@ -1027,7 +1045,7 @@ export function commandRecord(args: Args): void {
     delete delivery.completion_sha256;
     delete delivery.completion_sequence;
     row.last_error = null;
-    writeLedger(args.ledger, rows);
+    writeLedger(ledger, rows);
     return { type, url: row.url };
   });
   if (done) printJson({ action: "recorded", receipt_type: done.type, url: done.url });
@@ -1051,7 +1069,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
     (r) =>
       r.type === "release" &&
       r.status === "started" &&
-      receiptTime(r) < releaseAt &&
+      compareReceipts(r, latestRelease) < 0 &&
       ["release_id", "release_attempt", "release_identifier", "environment", "commit_sha"].every(
         (f) => r[f] === latestRelease[f],
       ),
@@ -1096,7 +1114,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   const incident = latest(incidents);
   if (incident) sequence.push(incident);
   if (postmortem) sequence.push(postmortem);
-  return [gaps, [...new Set(sequence)].sort((left, right) => receiptTime(left) - receiptTime(right))];
+  return [gaps, [...new Set(sequence)].sort(compareReceipts)];
 }
 
 function completionPayload(row: Obj, p: Obj, sequence: Obj[]) {
@@ -1167,7 +1185,7 @@ function latestAdverseEntry(row: Obj, p: Obj): [Obj | null, Obj | null] {
   for (const entry of (row.delivery || {}).receipts ?? []) {
     const receipt = loadReceipt(entry);
     validateReceipt(receipt, row, p);
-    if (ADVERSE(receipt) && (best === null || receiptTime(receipt) > receiptTime(best[1]))) best = [entry, receipt];
+    if (ADVERSE(receipt) && (best === null || compareReceipts(receipt, best[1]) > 0)) best = [entry, receipt];
   }
   return best ?? [null, null];
 }
@@ -1180,29 +1198,31 @@ const PRODUCTION_ACTION = "production-action";
 
 // The same incident can span several PRs. The request stays local to the ledger.
 // A later release or recovery changes its identity without deleting dispatch history.
-const pendingRelease = (receipts: Obj[]) =>
-  !receipts.some(r => (r.type === "release" || r.type === "recovery") && r.status === "succeeded") &&
-  waiting(deriveDeliveryStatus(receipts));
+const cancelledRun = /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/;
+const releaseSucceeded = (receipts: Obj[]) =>
+  receipts.some(r => (r.type === "release" || r.type === "recovery") && r.status === "succeeded");
+const pendingRelease = (receipts: Obj[]) => !releaseSucceeded(receipts) && waiting(deriveDeliveryStatus(receipts));
 
 function productionContext(row: Obj, receipts: Obj[], mode: string) {
   const release = latest(receipts.filter(r => r.type === "release"));
   const restored = latest(receipts.filter(r => r.type === "recovery" && r.status === "succeeded"));
   if (waiting(row.status)) {
     if (!pendingRelease(receipts)) return null;
-    const cancelled = mode === "github-actions" &&
-      /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery?.investigation);
-    if (cancelled) return { release_id: cancelled[2], attempt: Number(cancelled[3]), event: cancelled[0], recovered_at: null };
+    const cancelled = mode === "github-actions" && cancelledRun.exec(row.delivery?.investigation);
+    const plan_sha256 = row.delivery?.plan_correction?.effective_delivery_plan_sha256 ?? row.approval?.delivery_plan_sha256;
+    if (cancelled) return { release_id: cancelled[2], attempt: Number(cancelled[3]), event: cancelled[0], recovered_at: null,
+      release_mode: mode, plan_sha256 };
     // Without an attempt, bind the request to this merge and the effective plan.
     // The job verifies the need for an operation before recording the handoff.
     const event = mode === "external" ? "外部リリースの実施・成功記録待ち" : timeoutReason(row);
     if (!event) return null;
     return { release_id: release?.release_id, attempt: release?.release_attempt, event, recovered_at: null,
-      release_mode: mode, plan_sha256: row.delivery?.plan_correction?.effective_delivery_plan_sha256 ?? row.approval?.delivery_plan_sha256 };
+      release_mode: mode, plan_sha256 };
   }
   const adverse = latest(receipts.filter(ADVERSE));
   if (row.status !== "recovering" || !adverse ||
       (restored && receiptTime(restored) > receiptTime(adverse)) ||
-      (release && receiptTime(release) > receiptTime(adverse))) return null;
+      (release && compareReceipts(release, adverse) > 0)) return null;
   return {
     release_id: release?.release_id, attempt: release?.release_attempt,
     event: receiptSummary(adverse), recovered_at: restored?.observed_at ?? null,
@@ -1251,7 +1271,13 @@ export function productionActions(rows: Obj[]): ProductionAction[] {
     if (record.detail.plan_sha256 && record.detail.plan_sha256 !== digest) continue;
     // A newly started release is not proof of success. Keep the original reason
     // and procedure visible while the dashboard shows the new receipt separately.
-    const context = record.detail.release_mode
+    // Older cancellation dispatches predate the plan digest and release mode.
+    const cancellation = typeof record.detail.event === "string" && cancelledRun.test(record.detail.event);
+    if (cancellation && !record.detail.plan_sha256 && d.plan_correction &&
+        (!d.plan_correction.recorded_at || !record.delivered_at || time(d.plan_correction.recorded_at) >= time(record.delivered_at))) continue;
+    const context = cancellation
+      ? (releaseSucceeded(d.receipts ?? []) ? null : record.detail)
+      : record.detail.release_mode
       ? (waiting(row.status) && pendingRelease(d.receipts ?? []) ? record.detail : null)
       : productionContext(row, d.receipts ?? [], "github-actions");
     if (!context || context.release_id !== record.detail.release_id || context.attempt !== record.detail.attempt ||

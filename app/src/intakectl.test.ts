@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { canonicalUrls, intakeRecord, reopenOwned, requestAgain, main, validateReason } from "./intakectl.ts";
 import { nowMicros, timestamp } from "./lib/util.ts";
 import { ALL_STATUSES } from "../../packages/core/src/pr.ts";
-import { plan, targets } from "./queue.ts";
+import { plan, scopeExcluder, targets } from "./queue.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ test("an owned reopen invalidates stale evidence without creating a direct reque
   expect(reopenOwned(row, "team", nowMicros(), () => live)).toBe(true);
   expect(row).toMatchObject({ status: "queued", live, evidence_sha256: null });
   expect(row.review_requests).toBeUndefined();
-  expect(targets([row], () => false, new Set())[0]).toMatchObject({ url: URL, scope: "team", requested: true });
+  expect(targets([row], scopeExcluder([{ name: "team", owned: true }]), new Set())[0]).toMatchObject({ url: URL, scope: "team", requested: true });
   expect(reopenOwned(row, "team", nowMicros(), () => live)).toBe(false);
 });
 

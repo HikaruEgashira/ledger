@@ -82,8 +82,10 @@ gates.
 }
 ```
 
-Use `started`, `succeeded`, or `failed`, with a unique `observed_at` for every
-receipt. A successful release needs an earlier matching `started` receipt with
+Use `started`, `succeeded`, or `failed`. GitHub Actions records one start and
+one outcome per run ID and attempt. Equal timestamps sort by numeric run ID,
+then attempt, then start before outcome. Other receipts require unique timestamps.
+A successful release needs a preceding matching `started` receipt with
 the same release ID, attempt, identifier, environment, and commit. For
 GitHub Actions, `release_id` is the numeric run ID, `release_attempt` is the
 attempt number, and `release_identifier` exactly matches the frozen workflow
@@ -102,8 +104,8 @@ and evidence fields, but omit `release_attempt`.
 A `failed` GitHub Actions receipt may carry `"deploy_not_started": true`. It
 means that no job deploying to the plan's environment started in that
 `release_id` and `release_attempt`. It says nothing about other attempts.
-Reconciliation adds the field when the evidence below holds, and `record`
-repeats the check and rejects a claim it cannot prove:
+Reconciliation checks once before writing the field. For a supplied receipt,
+`record` independently checks the claim and rejects it if unproven.
 
 - The workflow file is read at the run's head SHA. The deploy jobs are those
   whose `environment` equals the plan's environment. Jobs that call a reusable

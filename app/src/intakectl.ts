@@ -132,6 +132,13 @@ export function reopenOwned(row: Obj, scope: string, now: Micros, view = ghView)
   return true;
 }
 
+/** A newly configured owned scope may supersede an older poller scope at the same head. */
+export function refreshOwnedScope(row: Obj, scope: string): boolean {
+  if (!["candidate", "queued"].includes(row.status) || row.intake?.source !== POLLER_SOURCE || row.intake.scope === scope) return false;
+  row.intake.scope = scope;
+  return true;
+}
+
 function commandAdd(args: Args): void {
   if (args.source === "user" ? args.scope !== null : args.source !== POLLER_SOURCE || !args.scope?.trim())
     throw new ReviewCtlError("use --source user for an explicit user request or --source review-poller with --scope");
@@ -162,6 +169,9 @@ function commandAdd(args: Args): void {
         } else if (owned && reopenOwned(row, args.scope!, now)) {
           changed = true;
           out.push({ action: args.execute ? "reopened" : "would_reopen", url });
+        } else if (owned && refreshOwnedScope(row, args.scope!)) {
+          changed = true;
+          out.push({ action: args.execute ? "rescoped" : "would_rescope", url });
         } else out.push({ action: "already_listed", url });
         continue;
       }

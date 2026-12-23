@@ -8,7 +8,7 @@ import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
-import { AUTHORED_LEDGER, authoredTargets, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
+import { AUTHORED_LEDGER, authoredTargets, closeFailure, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
 import { applySso, nextProbeMs, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -324,6 +324,7 @@ function rows(): Response {
   const review: Card[] = ledger.map(row => ({
     kind: "review", ...toCard(row), queue: tag(row.url), production_action: actions.get(row.url),
   }));
+  const decisions = readDecisions();
   const authored: Card[] = readAuthored().map((r) => ({
     kind: "authored",
     url: r.url,
@@ -334,6 +335,7 @@ function rows(): Response {
     title: r.title,
     author: r.author,
     action: [r.reason, r.auto_merge ? "auto-merge" : null].filter(Boolean).join(" · ") || null,
+    close_failure: closeFailure(r, decisions),
     last_error: null,
     updated_at: r.updated_at,
     added_at: r.created_at,

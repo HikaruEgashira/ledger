@@ -14,7 +14,7 @@ import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
 import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
 import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
-import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
+import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig, type ScopeExcluder } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
@@ -141,7 +141,8 @@ export const scopeExcluder = (scopes: ScopeConfig[] = localConfig().scopes ?? []
 export const EDITABLE_AUTHORS = new Set(["app/dependabot", "dependabot[bot]", "app/renovate", "renovate[bot]"]);
 
 /** Another human already reviewing an unrequested PR owns it, unless GitHub still wants one more approval (bot PRs, CODEOWNERS). */
-export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitted([], peers(row.live ?? {}, selves), ownedReview(row));
+export const takenByOther = (row: Row, selves: Set<string>, excluded = scopeExcluder()): boolean =>
+  !admitted([], peers(row.live ?? {}, selves), ownedReview(row, excluded.ownedScopes));
 
 const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
 
@@ -161,7 +162,7 @@ export function authorTurn(r: Row, selves: Set<string>): boolean {
 export const conflicting = (r: Row): boolean =>
   r.live?.mergeable === "CONFLICTING" || (r.live?.mergeable === "UNKNOWN" && !!r.conflict_head && r.conflict_head === r.live.headRefOid);
 
-export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
+export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
     // A recommendation or CI wait can precede the actual write for a requested review.
@@ -187,7 +188,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     if (kind === "verify") { out.push({ ...base, ...(isRequested(reqs) ? { requested: true, trigger: JSON.stringify(reqs) } : {}) }); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
-    const requested = isRequested(reqs) || ownedReview(r);
+    const requested = isRequested(reqs) || ownedReview(r, excluded.ownedScopes);
     if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(userAt ? { trigger: userAt } : {}), ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");

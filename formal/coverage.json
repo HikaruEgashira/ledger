@@ -64,6 +64,7 @@
         "reviewRequests",
         "isRequested",
         "scopeOf",
+        "ownedReview",
         "whoOf",
         "isBotLogin",
         "peers",
@@ -75,6 +76,9 @@
       "theorems": [
         "requested",
         "scopeOf",
+        "ownedReview",
+        "owned_admitted",
+        "configured_owned_admitted",
         "whoOf",
         "isBotLogin",
         "peersOf",

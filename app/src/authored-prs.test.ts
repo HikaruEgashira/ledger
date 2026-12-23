@@ -396,8 +396,8 @@ test("a run held for approval is the author's to ask about; one that is running 
 
 test("toRow keeps the latest comment by another human only", () => {
   const c = (login: string, createdAt: string, __typename = "User") => ({ createdAt, author: { login, __typename } });
-  const nodes = [c("a", "2026-01-01T00:00:00Z"), c("me", "2026-01-02T00:00:00Z"), c("ci", "2026-01-03T00:00:00Z", "Bot"), c("acmebot", "2026-01-04T00:00:00Z")];
-  expect(toRow(heldPr({ nodes: [] }, { comments: { nodes } }), "").commented_at).toBe("2026-01-01T00:00:00Z");
+  const nodes = [c("a", "2026-01-01T00:00:00Z"), c("me", "2026-01-02T00:00:00Z"), c("ci", "2026-01-03T00:00:00Z", "Bot"), c("Talbot", "2026-01-04T00:00:00Z"), c("coderabbitai", "2026-01-05T00:00:00Z")];
+  expect(toRow(heldPr({ nodes: [] }, { comments: { nodes } }), "").commented_at).toBe("2026-01-04T00:00:00Z");
 });
 
 test("checks past the first page keep GitHub's rollup from being read as green", () => {
@@ -420,6 +420,8 @@ test("a human review or comment after the question reopens the PR for a worker",
   expect(authoredTargets([row], { u: { ...d.u, at: "2026-01-04T00:00:00Z" } })).toEqual([]);
   for (const r of [review({ submittedAt: "2026-01-01T00:00:00Z" }), review({ author: { __typename: "Bot", login: "ci" } }), review({ author: { __typename: "User", login: "me" } }), review({ state: "APPROVED" })])
     expect(authoredTargets([live(r)], d)).toEqual([]);
+  expect(authoredTargets([live(review({ state: "APPROVED", body: "  " }))], d)).toEqual([]);
+  expect(authoredTargets([live(review({ state: "APPROVED", body: "Fixed in the new revision." }))], d)).toHaveLength(1);
   expect(authoredTargets([live(review({ state: "APPROVED", comments: { totalCount: 1 } }))], d)).toHaveLength(1);
 });
 
@@ -539,7 +541,7 @@ test("retry transient auto-merge failures after cooldown, using fresh mergeabili
   expect(writes).toHaveLength(4);
 });
 
-import { closeIfOpen, decidePending, readHistory, resumeCloses } from "./authored-prs.ts";
+import { closeFailure, closeIfOpen, decidePending, readHistory, resumeCloses } from "./authored-prs.ts";
 test("replacing a question on the same head rejects old choices before close or save, including legacy rows", () => {
   const dir = mkdtempSync(pj(tmpdir(), "question-")), path = pj(dir, "authored_prs");
   const rows = [arow({})];
@@ -562,6 +564,32 @@ test("replacing a question on the same head rejects old choices before close or 
   expect(readDecisions(path).u.closing).toBeUndefined();
   expect(() => answer(next)).toThrow("stale");
   expect(closed).toBe(1);
+});
+
+test("close failures survive retries and a definitive refusal restores the question once", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "close-")), path = pj(dir, "authored_prs");
+  const rows = [arow({})];
+  writeAuthored(path, rows);
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "which?", at: "2026-01-01", question_id: "id", options: ["Continue"] } });
+  const fail = (message: string) => () => { throw Error(message); };
+  expect(() => decidePending(path, "u", "h", "id", CLOSE, false, fail("lost response"))).toThrow();
+  resumeCloses(path, fail("HTTP 403 rate limit exceeded"));
+  expect(readDecisions(path).u).toMatchObject({ close_failure: { attempts: 2, error: "HTTP 403 rate limit exceeded" } });
+  expect(readDecisions(path).u.closing).toBeDefined();
+  expect(closeFailure(rows[0], readDecisions(path))).toMatchObject({ item: "u", retrying: true, attempts: 2 });
+  expect(closeFailure(arow({ head_sha: "new" }), readDecisions(path))).toBeNull();
+  resumeCloses(path, fail("GraphQL: Resource not accessible by integration"));
+  expect(readDecisions(path).u.closing).toBeUndefined();
+  expect(closeFailure(rows[0], readDecisions(path))).toMatchObject({ attempts: 3, retrying: false, error: "GraphQL: Resource not accessible by integration" });
+  const [q] = pendingDecisions(rows, readDispatched(path), readDecisions(path), true);
+  expect(q!.options).toContain("Continue");
+  expect(q!.question_id).not.toBe("id");
+  expect(() => decidePending(path, "u", "h", "id", CLOSE, false, () => {})).toThrow("stale");
+  resumeCloses(path, () => { throw Error("must not retry"); });
+  decidePending(path, "u", "h", q!.question_id!, "Continue");
+  expect(authoredTargets(rows, readDispatched(path), readDecisions(path))).toHaveLength(1);
+  expect(readHistory(path)).toHaveLength(2);
+  expect(closeFailure(rows[0], readDecisions(path))).toBeNull();
 });
 
 test("a crash after remote close is reconciled without a second write or a duplicate answer", () => {
@@ -590,6 +618,7 @@ test("a crash after remote close is reconciled without a second write or a dupli
   resumeCloses(path, close);
   resumeCloses(path, close);
   expect(writes).toBe(1);
+  expect(closeFailure(row, readDecisions(path))).toBeNull();
   expect(readDecisions(path).u.closing).toBeUndefined();
   expect(readHistory(path)).toHaveLength(1);
 });

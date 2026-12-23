@@ -141,7 +141,7 @@ const isoUtc = (d: Date) => d.toISOString().replace("Z", "+00:00");
 const sinceStamp = (cursor: string) =>
   new Date(Date.parse(cursor.trim().replace(/(\.\d{3})\d+/, "$1")) - OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-type Listed = { url: string; status: string; relevance?: { verdict?: string } };
+type Listed = { url: string; status: string; intake?: { source?: string; scope?: string }; relevance?: { verdict?: string } };
 const needsJudgment = (row?: Listed) => !row || row.status === "candidate" ||
   (row.status === "queued" && row.relevance?.verdict !== "relevant");
 
@@ -170,7 +170,8 @@ export function poll(opts: PollOpts = {}): string {
   // judgment also leaves a listed row that needs work even during a full sweep.
   const changed = [...current].filter(([u, [h, scope]]) => {
     const row = listed.get(u);
-    if (owned.has(scope) && row && (row.status === "closed" || needsJudgment(row))) return true;
+    if (owned.has(scope) && row && (row.status === "closed" || needsJudgment(row) ||
+        (row.status === "queued" && row.intake?.source === SOURCE && row.intake.scope !== scope))) return true;
     return full ? !row : previous[u] !== h;
   }).map(([u]) => u);
   if (opts.dryRun)

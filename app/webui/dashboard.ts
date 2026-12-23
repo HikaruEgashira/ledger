@@ -3,6 +3,7 @@ export type Kind = "review" | "authored" | "issue";
 export interface Card {
   kind?: Kind;
   production_action?: ProductionAction;
+  close_failure?: ReturnType<typeof import("../src/authored-prs.ts").closeFailure>;
   url: string;
   repository: string;
   pr_number: number;

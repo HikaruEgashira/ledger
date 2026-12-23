@@ -18,7 +18,7 @@ import {
   nowMicros,
   timestamp,
 } from "./lib/util.ts";
-import { deliveryPlanDigest, newRow, readLedger, writeLedger } from "./reviewctl/core.ts";
+import { deriveDeliveryStatus, deliveryPlanDigest, newRow, readLedger, writeLedger } from "./reviewctl/core.ts";
 
 // Each test spawns git many times, past the default 5 s on a busy host.
 setDefaultTimeout(30_000);
@@ -427,6 +427,33 @@ exit 1
     expect(sequence.map((entry) => entry.type)).toEqual(["release", "incident", "recovery", "observation", "postmortem"]);
   });
 
+  it("orders tied releases by numeric run, attempt and event independent of receipt order", () => {
+    const observed_at = ago(1);
+    const event = (release_id: string, release_attempt: number, status: string) =>
+      ({ type: "release", release_id, release_attempt, status, observed_at });
+    const events = [event("10", 2, "succeeded"), event("10", 2, "started"), event("10", 1, "failed"), event("9", 3, "failed")];
+    expect(deriveDeliveryStatus(events)).toBe("post_release_monitoring");
+    expect(deriveDeliveryStatus(events.reverse())).toBe("post_release_monitoring");
+    expect(completionGaps(events, plan("github-actions"))[0]).not.toContain("matching release started receipt");
+  });
+
+  it.each(["success", "failure"])("records both events of a same-second %s and reads them back", conclusion => {
+    const headSha = git("rev-parse", "HEAD"), at = ago(1);
+    seed("github-actions", headSha);
+    const action = { attempt: 1, conclusion, createdAt: at, databaseId: 7, headSha, status: "completed", updatedAt: at, url: "u", workflowName: "deploy" };
+    writeFileSync(join(root, "runs.json"), JSON.stringify([action]));
+    writeFileSync(join(root, "run.json"), JSON.stringify(action));
+    expect(run("due", "--auto")).toBe(0);
+    const [row] = readLedger(ledger);
+    const success = conclusion === "success";
+    expect(row.status).toBe(success ? "post_release_monitoring" : "recovering");
+    const receipts = row.delivery.receipts.map((e: any) => JSON.parse(readFileSync(join(root, e.path), "utf8")));
+    expect(receipts.map((r: any) => r.status)).toEqual(["started", success ? "succeeded" : "failed"]);
+    expect(run("record", URL, join(root, row.delivery.receipts[0].path))).toBe(0);
+    if (success) expect(completionGaps(receipts.reverse(), plan("github-actions"))[0]).toEqual(["latest post-release observation is not healthy"]);
+    expect(run("record", URL, receipt("duplicate.json", { ...receipts[0], observed_at: ago(2) }))).toBe(1);
+  });
+
   it("auto-records a release without fetching when the commits are already local", () => {
     const merge = git("rev-parse", "HEAD~1");
     const release = git("rev-parse", "HEAD");
@@ -777,7 +804,24 @@ describe("background recovery handoff", () => {
       expect(dispatch(URL, "--execute")).toBe(0);
     }
     expect(readLedger(ledger)[0].delivery.dispatches).toHaveLength(2);
-    expect(productionActions(readLedger(ledger))).toHaveLength(1);
+    const rows = readLedger(ledger);
+    expect(productionActions(rows)).toHaveLength(1);
+    delete rows[0].delivery.investigation;
+    rows[0].status = "release_in_progress";
+    rows[0].delivery.receipts = [{ type: "release", status: "started", observed_at: ago(4), release_id: "78", release_attempt: 1 }];
+    expect(productionActions(rows)[0]?.details[0]?.detail).toMatchObject({ release_id: "77", attempt: 2, latest: { status: "started" } });
+    rows[0].delivery.plan_correction = { effective_delivery_plan_sha256: "different" };
+    expect(productionActions(rows)).toEqual([]);
+    delete rows[0].delivery.plan_correction;
+    const legacy = rows[0].delivery.dispatches.at(-1).detail;
+    delete legacy.plan_sha256;
+    delete legacy.release_mode;
+    expect(productionActions(rows)).toHaveLength(1);
+    const recovered = structuredClone(rows);
+    recovered[0].delivery.receipts.push({ type: "recovery", status: "succeeded", observed_at: ago(2) });
+    expect(productionActions(recovered)).toEqual([]);
+    rows[0].delivery.receipts.push({ type: "release", status: "succeeded", observed_at: ago(2), release_id: "78", release_attempt: 1 });
+    expect(productionActions(rows)).toEqual([]);
   });
 });
 
@@ -1030,9 +1074,23 @@ esac
     github(skipped);
     const failed = reconciled();
     expect(failed.deploy_not_started).toBe(true);
+    expect(readFileSync(calls, "utf8").split("\n").filter(c => c.includes("/jobs?"))).toHaveLength(1);
     const { deploy_not_started: _, ...unproven } = failed;
     const p = plan("github-actions");
     expect(completionGaps([failed], p)[0]).toEqual(completionGaps([unproven], p)[0]);
+  });
+
+  it("records the failure without a claim when the evidence request times out", () => {
+    github(skipped);
+    const exec = util.exec;
+    let requests = 0;
+    spyOn(util, "exec").mockImplementation((cmd, opts) => {
+      if (!cmd.some(arg => arg.includes("/jobs?"))) return exec(cmd, opts);
+      requests++;
+      return { code: 1, stdout: "", stderr: "", timedOut: true };
+    });
+    expect(reconciled()).not.toHaveProperty("deploy_not_started");
+    expect(requests).toBe(1);
   });
 
   const unproven: [string, () => void][] = [

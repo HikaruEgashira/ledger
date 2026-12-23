@@ -173,7 +173,10 @@ function renderSide() {
   const decide = p0 ? [decideCard(p0)] : [];
   const production = r.production_action ? [el("h3", null, r.production_action.reason),
     el("div", "side-summary", productionSummary(r.production_action))] : [];
-  root.replaceChildren(head, ...decide, ...production, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
+  const failure = r.close_failure;
+  const closeError = failure ? [el("h3", null, `Close PR 失敗 · ${failure.attempts}回`),
+    el("div", "side-summary", `${fmtJst(failure.at)} · ${failure.error}`)] : [];
+  root.replaceChildren(head, ...closeError, ...decide, ...production, sub, prog, bar, steps, ...thread, ...todo, ...summary, el("h3", null, "レポート"), rep.length ? feed : el("div", "side-sub", "レポートなし"));
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && side) openSide(null);
@@ -230,7 +233,9 @@ function renderBoard(rows: Card[]) {
           if (r.production_action) tags.append(el("span", "tag err", r.production_action.reason + " · " + r.production_action.members.length + " PR"));
           else if (qt) tags.append(qt);
           if (r.action) tags.append(el("span", "tag", r.action));
-          if (r.last_error) {
+          if (r.close_failure) tags.append(el("span", "tag err",
+            `Close PR 失敗 ${r.close_failure.attempts}回${r.close_failure.retrying ? " · 再試行中" : ""}`));
+          else if (r.last_error) {
             const t = el("span", "tag err", "!");
             t.title = r.last_error;
             tags.append(t);

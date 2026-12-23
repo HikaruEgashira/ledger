@@ -25,7 +25,12 @@ export function repoExcluder(patterns: string[] = []): (url: string) => boolean 
   };
 }
 
-export interface ScopeConfig { name: string; repo?: string; repos?: string[]; exclude_repo_patterns?: string[]; max_age_days?: number }
+export interface ScopeConfig { name: string; owned?: boolean; repo?: string; repos?: string[]; exclude_repo_patterns?: string[]; max_age_days?: number }
+
+export interface ScopeExcluder {
+  (url: string, scope: string, updatedAt?: string): boolean;
+  ownedScopes?: ReadonlySet<string>;
+}
 
 /** Facts `scopeExcluded` decides on (Lean `ScopeFacts`). */
 export interface ScopeFacts {
@@ -47,12 +52,12 @@ export const scopeExcluded = (f: ScopeFacts): boolean =>
   !f.known ? !f.direct && f.anyScopes : f.repoExcluded || (f.restricted && !f.allowed) || f.tooOld;
 
 /** Re-applies scope filters every tick, so narrowing a scope also drops PRs already listed under it. */
-export function scopeExcluder(scopes: ScopeConfig[], now: number): (url: string, scope: string, updatedAt?: string) => boolean {
+export function scopeExcluder(scopes: ScopeConfig[], now: number): ScopeExcluder {
   const by = new Map(scopes.map((s) => {
     const allowed = [s.repo, ...(s.repos ?? [])].filter(Boolean).map((r) => asciiLower(r!));
     return [s.name, { repo: repoExcluder(s.exclude_repo_patterns), maxAge: s.max_age_days, allowed }];
   }));
-  return (url, scope, updatedAt) => {
+  const excluded: ScopeExcluder = (url, scope, updatedAt) => {
     const s = by.get(scope);
     const repo = url.replace(/^https:\/\/github\.com\//, "").replace(/\/pull\/\d+$/, "");
     const repoKey = asciiLower(repo);
@@ -66,6 +71,8 @@ export function scopeExcluder(scopes: ScopeConfig[], now: number): (url: string,
       tooOld: !!(s?.maxAge && updatedAt && Date.parse(updatedAt) < now - s.maxAge * 86_400_000),
     });
   };
+  excluded.ownedScopes = new Set(scopes.filter(s => s.owned).map(s => s.name));
+  return excluded;
 }
 
 /** approval.verification values (Lean `Verification`); a rejected or unknown write never landed on GitHub. */
@@ -109,7 +116,7 @@ export function targetKind(f: TargetFacts): "triage" | "review" | "verify" | nul
 export const requestedExcluded = (requested: boolean, scopeExcluded: boolean): boolean => !requested && scopeExcluded;
 
 /** The facts of one ledger row. */
-export function targetFacts(r: Row, excluded: (url: string, scope: string, updatedAt?: string) => boolean, selves: Set<string>): TargetFacts {
+export function targetFacts(r: Row, excluded: ScopeExcluder, selves: Set<string>): TargetFacts {
   const reqs = reviewRequests(r);
   const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
   const approvedHead = r.approval?.head_sha;
@@ -117,7 +124,7 @@ export function targetFacts(r: Row, excluded: (url: string, scope: string, updat
     status: r.status === "candidate" || r.status === "queued" || r.status === "approval_pending_verification" ? r.status : "other",
     excluded: requestedExcluded(isRequested(reqs), excluded(r.url, scopeOf(reqs), r.live?.updatedAt)),
     draft: !!r.live?.isDraft,
-    admitted: admitted(reqs, peers(r.live ?? {}, selves), ownedReview(r)),
+    admitted: admitted(reqs, peers(r.live ?? {}, selves), ownedReview(r, excluded.ownedScopes)),
     approvedSame: !!approvedHead && approvedHead === head,
     evidence: !!(r.evidence_sha256 ?? null),
     verification: verificationOf(r.approval?.verification),
