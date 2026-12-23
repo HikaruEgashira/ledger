@@ -37,6 +37,7 @@ const edges: Edge[] = [
   { from: START, to: "queued", bend: -46, label: "webhook・task", detail: "core review.ts applyReview の review_requested と scope、task-reviews.ts の引き渡し" },
   { from: "candidate", to: "dismissed", label: "judge dismissed", detail: "commands.ts commandJudge" },
   { from: "queued", to: "dismissed", bend: 26, label: "judge dismissed", detail: "commands.ts commandJudge: relevance のない queued" },
+  { from: "dismissed", to: "candidate", bend: 48, label: "本人の再依頼", detail: "intakectl.ts requestAgain: 判定後の URL 指定" },
   { from: "dismissed", to: "queued", bend: 26, label: "直接依頼・task", detail: "review-requests.ts judgeDirect: login での指名、task-reviews.ts: task worker が自分への依頼と判断" },
   { from: "candidate", to: "queued", label: "judge relevant", detail: "commands.ts commandJudge、review-requests.ts judgeDirect、core pr.ts judge" },
   { from: "queued", to: "changes_requested", label: "request-changes", detail: "commands.ts commandRequestChanges: evaluate が changes_requested のとき投稿" },
