@@ -129,7 +129,8 @@ test("decide releases the head and rejects stale answers", () => {
   md(pj(dir, "logs"));
   store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "A or B?", at: "2026-01-01T00:00:00Z", options: ["A", "B"] } });
   const row = arow({ url: "u", head_sha: "h" });
-  expect(pendingDecisions([row], readDispatched(ledger), {})[0].options).toEqual(["A", "B", RETRY, CLOSE, HOLD]);
+  expect(pendingDecisions([row], readDispatched(ledger), {}, true)[0].options).toEqual(["A", "B", RETRY, CLOSE, HOLD]);
+  expect(pendingDecisions([row], readDispatched(ledger), {}, false)[0].options).toEqual(["A", "B", RETRY, HOLD]);
   expect(() => decide(ledger, "u", "old", "A")).toThrow();
   expect(() => decide(ledger, "u", "h", "C")).toThrow();
   store.setRows(ledger, [row]);
@@ -422,6 +423,24 @@ test("a human review or comment after the question reopens the PR for a worker",
   expect(authoredTargets([live(review({ state: "APPROVED", comments: { totalCount: 1 } }))], d)).toHaveLength(1);
 });
 
+test("a same-second comment needs a new identity to end a Hold or question", () => {
+  const at = "2026-12-23T04:00:00.780Z", commented_at = "2026-12-23T04:00:00Z";
+  const row = arow({ commented_at, comment_ids: ["before"] });
+  const wait = { head: "h", at, note: "Hold: q", reason: "q", activity: "", follow_up_at: null };
+  for (const prior of [wait, { ...wait, comment_ids: ["before"] }]) {
+    expect(humanHold(row, { u: prior })).toBe(true);
+    expect(isDispatched(row, { u: prior })).toBe(true);
+    expect(authoredTargets([row], { u: prior })).toEqual([]);
+  }
+  const marked = { u: { ...wait, comment_ids: ["before"] } };
+  const reply = { ...row, comment_ids: ["before", "new"] };
+  expect(humanHold(reply, marked)).toBe(false);
+  expect(isDispatched(reply, marked)).toBe(false);
+  expect(authoredTargets([reply], marked)[0]?.trigger).toContain("new");
+  expect(humanHold({ ...row, commented_at: "2026-12-23T04:00:00.781Z" }, marked)).toBe(false);
+  expect(humanHold({ ...row, commented_at: "2026-12-23T13:00:00.780+09:00" }, marked)).toBe(true);
+});
+
 test("a park outlives GitHub recomputing the conflict on the same head", () => {
   const live = (mergeable: string, mergeStateStatus: string, headRefOid = "a") => ({ url: "u", number: 1, title: "t", isDraft: false, headRefOid, author: { login: "me" }, repository: { nameWithOwner: "o/r" }, mergeable, mergeStateStatus });
   const prev = toRow(live("CONFLICTING", "DIRTY"), "");
@@ -520,7 +539,7 @@ test("retry transient auto-merge failures after cooldown, using fresh mergeabili
   expect(writes).toHaveLength(4);
 });
 
-import { decidePending } from "./authored-prs.ts";
+import { closeIfOpen, decidePending, readHistory, resumeCloses } from "./authored-prs.ts";
 test("replacing a question on the same head rejects old choices before close or save, including legacy rows", () => {
   const dir = mkdtempSync(pj(tmpdir(), "question-")), path = pj(dir, "authored_prs");
   const rows = [arow({})];
@@ -536,10 +555,54 @@ test("replacing a question on the same head rejects old choices before close or 
   expect(closed).toBe(0);
   expect(readDecisions(path)).toEqual({});
   expect(() => decidePending(path, "u", "h", next, CLOSE, false, () => { throw new Error("failed close"); })).toThrow("failed close");
-  expect(readDecisions(path)).toEqual({});
-  expect(answer(next).question).toBe("second");
+  expect(readDecisions(path).u).toMatchObject({ question: "second", choice: CLOSE, closing: { question_id: next } });
+  expect(authoredTargets(rows, {}, readDecisions(path))).toEqual([]);
+  resumeCloses(path, () => { closed++; });
+  expect(readHistory(path)).toHaveLength(1);
+  expect(readDecisions(path).u.closing).toBeUndefined();
   expect(() => answer(next)).toThrow("stale");
   expect(closed).toBe(1);
+});
+
+test("a crash after remote close is reconciled without a second write or a duplicate answer", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "close-")), path = pj(dir, "authored_prs");
+  const row = arow({ repository: "o/r", pr_number: 1 });
+  writeAuthored(path, [row]);
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "q", at: "t", question_id: "id" } });
+  let writes = 0, state = "OPEN";
+  const run = (args: string[]) => {
+    expect(store.dbFor(path).inTransaction).toBe(false);
+    expect(readHistory(path)).toHaveLength(1);
+    if (args[0] === "api") return JSON.stringify({ data: { viewer: { login: "me" }, repository: {
+      pullRequest: { url: "u", isDraft: false, headRefOid: "h", state, author: { login: "me" } } } } });
+    expect(args).toEqual(["pr", "close", "u"]);
+    writes++;
+    state = "CLOSED";
+    throw Error("lost response");
+  };
+  const close = (r: AuthoredRow, at: string) => {
+    resumeCloses(path, () => { writes++; });
+    closeIfOpen(r, at, run);
+  };
+  expect(() => decidePending(path, "u", "h", "id", CLOSE, false, close)).toThrow("lost response");
+  expect(() => decidePending(path, "u", "h", "id", CLOSE, false, close)).toThrow("stale");
+  writeAuthored(path, []);
+  resumeCloses(path, close);
+  resumeCloses(path, close);
+  expect(writes).toBe(1);
+  expect(readDecisions(path).u.closing).toBeUndefined();
+  expect(readHistory(path)).toHaveLength(1);
+});
+
+test("close never repeats against an opening after the answer or a changed head", () => {
+  const row = arow({ repository: "o/r", pr_number: 1 });
+  for (const extra of [{ lastReopen: { nodes: [{ createdAt: "2026-12-23T04:00:01Z" }] } }, { headRefOid: "other" }, { isDraft: true }]) {
+    expect(() => closeIfOpen(row, "2026-12-23T04:00:00.780Z", args => {
+      expect(args[0]).toBe("api");
+      return JSON.stringify({ data: { viewer: { login: "me" }, repository: {
+        pullRequest: { url: "u", isDraft: false, headRefOid: "h", state: "OPEN", author: { login: "me" }, ...extra } } } });
+    })).toThrow("superseded");
+  }
 });
 
 test("approved PRs with a stale base or an outstanding thread return to the author", () => {
@@ -576,7 +639,7 @@ test.each([true, false])("Hold survives CI, reviewer list and time changes (lega
     expect(humanHold(row, readParked(path))).toBe(false);
 });
 
-test.each([true, false])("notice close validates the current generation and rolls back failure (legacy=%s)", (legacy) => {
+test.each([true, false])("notice close validates the current generation and preserves failed intent (legacy=%s)", (legacy) => {
   const dir = mkdtempSync(pj(tmpdir(), "notice-")), path = pj(dir, "authored_prs");
   writeAuthored(path, [arow({})]);
   const ask = (reason: string) => {
@@ -591,8 +654,8 @@ test.each([true, false])("notice close validates the current generation and roll
   expect(() => submit(old)).toThrow("stale");
   expect(() => submit({ ...current, key: "authored:u" })).toThrow("stale");
   expect(() => record(current, CLOSE, false, path, undefined, () => { throw Error("failed"); })).toThrow("failed");
-  expect(readDecisions(path)).toEqual({});
-  submit(current);
+  expect(readDecisions(path).u).toMatchObject({ choice: CLOSE, closing: { question_id: current.question_id } });
+  resumeCloses(path, () => { closes++; });
   expect(() => submit(current)).toThrow("stale");
   expect(closes).toBe(1);
 });
