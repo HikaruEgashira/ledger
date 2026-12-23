@@ -1,3 +1,4 @@
+import { updateMap } from "./lib/store.ts";
 import * as util from "./lib/util.ts";
 import { summarize } from "./operational-snapshot.ts";
 import { sha256, stableStringify } from "./lib/util.ts";
@@ -157,6 +158,7 @@ exit 1
     expect(completed.status).toBe("completed");
     expect(run("due", "--auto")).toBe(0);
     expect(fetches).toBe(1);
+    updateMap(join(root, "delivery_fetch_pauses"), (m) => { m["example-org/x"].until = 0; return m; });
     timedOut.delivery.next_check_at = ago(1);
     writeLedger(ledger, [timedOut, completed]);
     writeFileSync(join(root, "runs.json"), "[]");
@@ -773,4 +775,35 @@ it("accounts for backlog starts across restarts and lets fresh releases go first
   expect(jobs).toHaveLength(4);
   expect(jobs.sort((a,b) => a.priority - b.priority).map(j => j.members)).toEqual([[URL + 5], [URL + 3, URL + 4], [URL + 2], [URL + 1]]);
   expect(queuePlan({}, jobs, now, () => false).start[0].url).toBe(URL + 5);
+});
+
+it("bounds a repository outage to one fetch per pass and hands off a repeated timeout after reload", () => {
+  seed("github-actions", A);
+  const [first] = readLedger(ledger);
+  const many = Array.from({ length: 6 }, (_, i) => ({ ...first, url: URL.replace("pull/1", "pull/" + (i + 1)), pr_number: i + 1 }));
+  seed("not_applicable", B);
+  const [docs] = readLedger(ledger);
+  writeLedger(ledger, [...many, { ...docs, repository: "example-org/y", url: URL.replace("/x/", "/y/") }]);
+  writeFileSync(join(root, "runs.json"), JSON.stringify([{ headSha: B, createdAt: ago(30), attempt: 1, databaseId: 8 }]));
+  const exec = util.exec;
+  let fetches = 0;
+  spyOn(util, "exec").mockImplementation((cmd, opts) => {
+    if (cmd[0] !== "git" || !cmd.includes("fetch")) return exec(cmd, opts);
+    fetches++;
+    return { code: 1, stdout: "", stderr: "", timedOut: true };
+  });
+  for (let i = 1; i <= 3; i++) {
+    expect(run("due", "--auto")).toBe(0);
+    expect(run("due", "--auto")).toBe(0);
+    expect(fetches).toBe(i);
+    const rows = readLedger(ledger);
+    expect(rows.find((r) => r.repository === "example-org/y")?.status).toBe("completed");
+    expect(deliveryTargets(rows)).toHaveLength(i === 3 ? 1 : 0);
+    rows[0]!.delivery.next_check_at = ago(1);
+    writeLedger(ledger, rows);
+    updateMap(join(root, "delivery_fetch_pauses"), (m) => { m["example-org/x"].until = 0; return m; });
+  }
+  writeFileSync(join(root, "runs.json"), "[]");
+  expect(run("due", "--auto")).toBe(0);
+  expect(deliveryTargets(readLedger(ledger))).toEqual([]);
 });
