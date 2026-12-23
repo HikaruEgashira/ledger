@@ -1,3 +1,4 @@
+import { productionActions } from "./deliveryctl.ts";
 import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
 import { expandPlugins, HOST_PANELS, SAMPLED_PANELS, hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
@@ -318,7 +319,11 @@ function rows(): Response {
     const j = queue.get(url);
     return j ? { state: j.state, attempts: j.attempts, started_at: j.started_at ?? null, next_at: j.next_at ?? null } : null;
   };
-  const review: Card[] = readLedger(args.ledger).map((row) => ({ kind: "review", ...toCard(row), queue: tag(row.url) }));
+  const ledger = readLedger(args.ledger);
+  const actions = new Map(productionActions(ledger).map(a => [a.members[0], a]));
+  const review: Card[] = ledger.map(row => ({
+    kind: "review", ...toCard(row), queue: tag(row.url), production_action: actions.get(row.url),
+  }));
   const authored: Card[] = readAuthored().map((r) => ({
     kind: "authored",
     url: r.url,

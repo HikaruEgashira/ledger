@@ -18,7 +18,7 @@ approved
 
 A failure recorded before rollout stays in the backlog when a later success starts a new observation window. Its shared successor remains one investigation under the historical start limit.
 
-The seven-day release wait and three days after the monitoring window are investigation thresholds. Reconciliation continues for approved plans, including historical abandonments. A cancellation or skip without a successor after ten minutes calls for investigation. The queue reads outstanding work from `delivery.investigation` after reconciliation. An automatic investigator can verify read-only, record evidence, or open an Issue or corrective PR. Never execute a rollback, production change, merge or workflow rerun in that role.
+The seven-day release wait and three days after the monitoring window are investigation thresholds. Reconciliation continues for approved plans, including historical abandonments. A cancellation or skip without a successor after ten minutes calls for investigation. The queue reads outstanding work from `delivery.investigation` after reconciliation. An automatic investigator can verify read-only, record evidence, or propose a corrective PR. Never execute a rollback, production change, merge or workflow rerun in that role.
 
 ## Required receipts
 
@@ -182,6 +182,19 @@ ordered, after merge, and not in the future.
 
 ### Recovery
 
+When recovery requires a production change or workflow rerun, the background
+worker verifies the current state and checks for a successful successor.
+For an unresolved incident or a cancelled or skipped run without a successor,
+run `bun app/src/deliveryctl.ts dispatch <PR_URL> --reason-code production-action --execute`
+for each affected PR. Omit `--execute` to preview. This local dispatch saves
+the approved procedure, verification and current evidence in the ledger.
+The board and doctor group PRs sharing a release attempt. A successful
+successor or recovery clears the request. No GitHub notification is sent.
+Use a corrective PR for code fixes. Only open an Issue for a code change
+that hikaevi can implement with a named target and clear acceptance criteria.
+The owner or an interactive agent performs the production action. The handoff
+does not satisfy a recovery receipt or a human-only decision.
+
 ```json
 {
   "schema_version": 1,
@@ -269,7 +282,8 @@ release and recovery `not_applicable`; merge can then complete the lifecycle.
 
 ## Human-only recovery boundaries
 
-The agent performs documented reversible actions. Dispatch only when recovery
+The owner or an interactive agent performs documented reversible actions.
+Use a GitHub comment dispatch only when recovery
 requires irreversible data loss acceptance, legal/privacy/customer
 notification, human-only production authentication, or an unresolved business
 tradeoff. Continue containment and evidence collection while that decision is

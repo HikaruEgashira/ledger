@@ -100,8 +100,13 @@ infrastructure state says nothing about the change and is not one. Direct checks
 only read: never generate load or change data. For monitoring by logs, SIEM is
 the source.
 
-The agent owns release observation, routine rollback/redeploy, feature-flag
-containment, hotfix delivery, and recovery verification. Human dispatch during
+The owner or an interactive agent performs routine rollback, redeployment,
+feature-flag containment and hotfix delivery. The background delivery worker
+observes the release, verifies recovery and hands production actions to them
+through a [local dispatch](delivery-lifecycle.md#recovery) shown on the board and in doctor.
+Only file an Issue for a code change hikaevi can implement with a specific target
+and acceptance criteria. Keep operator-only requests in the ledger.
+The background worker never changes production or reruns workflows. Human dispatch during
 recovery is limited to irreversible data-loss acceptance, legal/privacy or
 customer notification, human-only production authentication, and unresolved
 business tradeoffs.
@@ -116,7 +121,7 @@ do not bypass either requirement. Do not request a review from anyone. Track it
 as an authored PR; never add it to the review ledger manually. Do not mark
 recovery successful until that PR's fix is merged, released, and verified.
 
-The corresponding post-merge reason codes are exactly:
+Human decisions after merge use these reason codes.
 
 - `irreversible-data-loss`
 - `legal-privacy-customer-notification`
@@ -125,5 +130,5 @@ The corresponding post-merge reason codes are exactly:
 
 The reason must already be declared in the frozen delivery plan. Except for
 human-only production authentication, record the adverse event, impact, and
-containment before dispatch. A PR comment is the single post-merge dispatch;
-do not broadcast it elsewhere.
+containment before requesting a human decision. Send that request once in a
+PR comment. The local `production-action` record never posts a comment.
