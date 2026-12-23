@@ -128,13 +128,14 @@ human が介入しないと done に届かない仕様は禁止です。次の�
 | AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake-apply-plan.ts` backlog |
 | AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
 
-タスク台帳の human ボールはこの仕様を満たします。human で RECHECK_MS 経つと agent が優先度・重要度を評価し、落としてよければ stale として gave up し done にします。残す判断は評価 1 回として数え、STALE_EVALS 回使い切ると次の期限で評価せずに done にします。
+タスク台帳では、新しい発言を検知すると未回答の質問と選択肢を残し、最後の発言から QUIET_MS 後に担当が読み直します。質問や選択肢が変わった場合も回数をリセットします。同じ質問を繰り返しても期限は延びません。最初の再確認では担当が優先度・重要度を評価します。明示的な `check` で残した後は、変化のない期限も再確認に数え、計 STALE_EVALS 回の次の期限で done にします。評価の記録がない旧行は初回から数え直します。
 
 | ID | 仕様 | 定理 | コード |
 |---|---|---|---|
-| AU4 | 評価は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
+| AU4a | 新着・質問変更の直後は自動で数えたり終了したりできない | `Formal.Task.refresh_needs_worker` | `tasks.ts` `merge`、`dispatchQuestion`、`quietRecheck` |
+| AU4 | 同じ質問と発言に対する再確認は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
 | AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue`、`staleGaveUp` |
-| AU6 | ステップがないのは done だけで、agent だけの run は STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
+| AU6 | ステップがないのは done だけで、新着・質問変更がなければ STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
 
 ## 証明の要点
 
