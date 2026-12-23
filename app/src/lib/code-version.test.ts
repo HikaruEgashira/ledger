@@ -40,7 +40,7 @@ describe("runMergedMain", () => {
     expect(runMergedMain(work)).toBe("left:local/x");
     expect(headOf(work)).toBe(headOf(origin));
   });
-  it("follows origin/main between retros only while on main", () => {
+  it("follows origin/main only while on main", () => {
     const { origin, work } = setup();
     const before = headOf(work);
     sh(work, "checkout", "-q", "-b", "local/x");

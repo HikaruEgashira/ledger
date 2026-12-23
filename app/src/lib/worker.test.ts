@@ -21,8 +21,8 @@ test("conflict scope resolves to haiku at high effort", () => {
 });
 
 test("commandFor picks the kind's override and falls back to worker_command", () => {
-  const cfg = { worker_command: ["codex", "exec", "p"], worker_commands: { retro: ["claude", "-p", "p"] } };
-  expect(commandFor(cfg, "retro")).toEqual(["claude", "-p", "p"]);
+  const cfg = { worker_command: ["codex", "exec", "p"], worker_commands: { batch: ["claude", "-p", "p"] } };
+  expect(commandFor(cfg, "batch")).toEqual(["claude", "-p", "p"]);
   expect(commandFor(cfg, "task")).toEqual(["codex", "exec", "p"]);
   expect(allCommands({ ...cfg, worker_commands: { ...cfg.worker_commands, task: ["codex", "exec", "p"] } })).toHaveLength(2);
 });

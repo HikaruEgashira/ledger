@@ -16,8 +16,8 @@ ghtkn_read_app=$(conf ghtkn_read_app)
 disabled=$(conf disabled_jobs)
 [ -n "$prefix" ] && [ -n "$ghtkn_read_app" ] || { echo "install-launchd: set launchd_label_prefix and ghtkn_read_app in config/config.toml" >&2; exit 1; }
 path="$(dirname "$gh"):$(dirname "$bun"):$(dirname "$claude"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# Syncs, pollers and the retro moved into serve (app/src/scheduler.ts): unload their old agents.
-for job in review-decide-gh review-direct-sync review-mention-sync review-request-sync review-retro review-task-sync review-team-poller; do
+# Syncs and pollers moved into serve (app/src/scheduler.ts): unload their old agents.
+for job in review-decide-gh review-direct-sync review-mention-sync review-request-sync review-task-sync review-team-poller; do
   launchctl bootout "gui/$(id -u)/$prefix.$job" 2>/dev/null && echo "unloaded $prefix.$job (now run by serve)" || true
   rm -f "$dest/$prefix.$job.plist"
 done
