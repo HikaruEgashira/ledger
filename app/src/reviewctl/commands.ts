@@ -18,7 +18,8 @@ import {
   hasConfirmedApproval,
   decisionFor,
   requireCurrentEvidence,
-  selfApprovedHead,
+  standingApproval,
+  standingReviewMatches,
   WITHDRAWAL_STARTED,
   approvalBody,
   DEFAULT_LEDGER,
@@ -267,7 +268,7 @@ export function commandRecord(args: Args): void {
     } else if (
       action === "approve" &&
       refsMatch &&
-      approval.verification === "post-approval-threads-and-live-state"
+      approval.verification === "post-approval-threads-and-live-state" && standingReviewMatches(approval, live)
     ) {
       action = "approved";
       row.status = "approved";
@@ -299,6 +300,26 @@ export function commandGate(args: Args): void {
   });
   printJson({ action, reasons, url: row.url });
   if (action !== "approve") throw new ExitCode(2);
+}
+
+/** Called only after evaluate accepted the current evidence and all live gates. */
+export function bindStandingApproval(row: Obj, gate: Obj, artifact: Obj, review: Obj): void {
+  const live = row.live;
+  const approval = {
+    gate, base_sha: live.baseRefOid, head_sha: live.headRefOid,
+    approved_at: review.submittedAt, review_id: review.id, standing_login: review.author.login.toLowerCase(),
+    verification: "post-approval-threads-and-live-state", verified_at: timestamp(),
+    verified_evidence_sha256: row.evidence_sha256, request_generation: row.request_generation ?? 0,
+    delivery_plan: artifact.delivery, delivery_plan_sha256: deliveryPlanDigest(artifact.delivery),
+  };
+  if (!standingReviewMatches(approval, live) || !review.submittedAt ||
+      parseTime(artifact.review_threads.verified_at) < parseTime(review.submittedAt) ||
+      parseTime(artifact.reviewed_at) < parseTime(review.submittedAt))
+    throw new ReviewCtlError("standing approval needs a current review ID and a fresh PR and thread read");
+  requireCurrentEvidence(row, artifact);
+  row.approval = approval;
+  row.decision = decisionFor(row, "approved", []);
+  row.status = "approved";
 }
 
 export function commandApprove(args: Args): void {
@@ -337,12 +358,7 @@ export function commandApprove(args: Args): void {
       printJson({ action: "approval_pending_verification", url: row.url });
       throw new ExitCode(2);
     }
-    if (sameRefs && approval.verification === "post-approval-threads-and-live-state") {
-      writeLedger(args.ledger, rows);
-      printJson({ action: "already_approved", url: row.url });
-      return null;
-    }
-    if (selfApprovedHead(row)) {
+    if (hasConfirmedApproval(row, row.live)) {
       writeLedger(args.ledger, rows);
       printJson({ action: "already_approved", url: row.url });
       return null;
@@ -351,6 +367,15 @@ export function commandApprove(args: Args): void {
     const headSha: string = row.live.headRefOid;
     const artifact = loadArtifact(row);
     if (artifact === null) throw new Error("AssertionError");
+    const existing = standingApproval(row);
+    if (existing) {
+      bindStandingApproval(row, gate, artifact, existing);
+      writeLedger(args.ledger, rows);
+      printJson({ action: "approved", review_id: existing.id, url: row.url });
+      return null;
+    }
+    if (sameRefs && approval.verification === "post-approval-threads-and-live-state")
+      throw new ReviewCtlError("prior approval is no longer current; reconcile the review before posting");
     const plan = artifact.delivery;
     const body = approvalBody(artifact, row.live);
     let result, response;

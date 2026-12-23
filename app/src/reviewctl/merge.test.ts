@@ -64,3 +64,37 @@ describe("mergeRows", () => {
     expect(out[0]).toEqual({ url, result: "fail", reason: "gh pr failed: Head branch was modified" });
   });
 });
+
+import { bindStandingApproval } from "./commands.ts";
+import { deliveryPlanDigest, standingApproval } from "./core.ts";
+
+describe("standing GitHub approval after the live gates pass", () => {
+  const at = "2026-11-29T00:00:00Z";
+  const review = { id: "PRR_1", state: "APPROVED", author: { login: "Me" }, commit: { oid: HEAD }, submittedAt: at };
+  const artifact = { reviewed_at: at, review_threads: { verified_at: at }, delivery: { release: { mode: "not_applicable" } } };
+  const current = { ...live(), updatedAt: at, latestReviews: [{ ...review, id: "", commit: { oid: "" } }], reviews: [review] };
+  const selves = new Set(["me"]);
+  it.each([undefined, BASE, "c".repeat(40)])("binds previous base %s or a pre-generation row without posting", (base) => {
+    const r: Record<string, any> = { ...row(), approval: base ? { ...row().approval, base_sha: base } : undefined,
+      live: current, ...(base ? { request_generation: 2 } : {}) };
+    const standing = standingApproval(r, selves)!;
+    expect(standing.id).toBe(review.id);
+    bindStandingApproval(r, { failed: 0 }, { ...artifact, request_generation: r.request_generation }, standing);
+    expect(r.approval).toMatchObject({ review_id: review.id, base_sha: BASE, head_sha: HEAD, verified_evidence_sha256: "d",
+      delivery_plan_sha256: deliveryPlanDigest(artifact.delivery), request_generation: base ? 2 : 0 });
+    const view = { ...live(), updatedAt: at, latestReviews: { nodes: [review] } };
+    expect(mergeCandidate(r, view)).toBeNull();
+    for (const change of [
+      { updatedAt: "later" }, { baseRefOid: "changed" }, { headRefOid: "changed" },
+      { latestReviews: { nodes: [] } }, { latestReviews: { nodes: [{ ...review, state: "DISMISSED" }] } },
+      { latestReviews: { nodes: [{ ...review, id: "other" }] } }, { latestReviews: { nodes: [{ ...review, commit: { oid: "old" } }] } },
+      { latestReviews: { nodes: [review, { state: "CHANGES_REQUESTED", author: { login: "peer" } }] } },
+    ]) expect(mergeCandidate(r, { ...view, ...change })).not.toBeNull();
+  });
+  it("rejects a missing ID, stale reads and a revoked approval", () => {
+    const r = { ...row(), live: current };
+    expect(() => bindStandingApproval(r, {}, artifact, { ...review, id: "" })).toThrow();
+    expect(() => bindStandingApproval(r, {}, { ...artifact, reviewed_at: "2026-11-28T00:00:00Z" }, review)).toThrow();
+    expect(standingApproval({ live: { ...current, reviews: [review, { ...review, state: "DISMISSED" }] } }, selves)).toBeUndefined();
+  });
+});
