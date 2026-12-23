@@ -68,7 +68,7 @@ const jst = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 
 /** Notice body: what to decide, the recommendation, the deadline and how to answer. */
 export function render(o: Open, firstAt: number): { title: string; body: string } {
   const rec = o.options.find((x) => x.endsWith("（推奨）"));
-  const due = `${jst(firstAt + DUE_MS)}（過ぎたら再確認して知らせる）`;
+  const due = jst(firstAt + DUE_MS);
   const lines = [
     `**決めること**: ${o.question}`,
     "",

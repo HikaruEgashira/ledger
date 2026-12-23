@@ -5,10 +5,10 @@ import { JUDGE_SKILL, SETTLED } from "./judge-context.ts";
 import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
-import { escapeRe, localConfig, org } from "./lib/org.ts";
+import { escapeRe, localConfig, org, writeApp } from "./lib/org.ts";
 import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
 import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
@@ -17,7 +17,8 @@ import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
-import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { settledReview } from "./task-reviews.ts";
+import { errorTargets, TRIAGE_PREFIX, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, reviewAgents } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
@@ -174,7 +175,11 @@ export const conflicting = (r: Row): boolean =>
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    const kind = targetKind(targetFacts(r, excluded, selves));
+    // Task reviews can leave waiting_ci with a recommendation but no GitHub write yet.
+    const resume = r.ask && r.live?.state === "OPEN" && !settledReview(r) &&
+      (r.status === "ready_to_approve" || r.status === "changes_requested" ||
+       (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
+    const kind = targetKind(targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves));
     if (!kind) continue;
     if (kind === "review" && selfApprovedHead(r, selves)) continue;
     const reqs = reviewRequests(r);
@@ -218,6 +223,15 @@ export function plan(
   let succeeded = false;
   for (const [url, job] of Object.entries(queue)) {
     const r = reconcileJob(job, want.get(url), now, alive, (e) => console.log(JSON.stringify(e)));
+    // An error group still present after a clean worker exit has not recovered.
+    const target = want.get(url);
+    if (target?.kind === "triage" && !url.startsWith(TRIAGE_PREFIX + "replan:") && r.job?.state === "done") {
+      const exhausted = r.job.attempts >= MAX_ATTEMPTS;
+      next[url] = { ...r.job, members: target.members, error: target.error,
+        state: exhausted ? "exhausted" : "waiting",
+        next_at: exhausted ? undefined : new Date(now + BACKOFF_MS).toISOString() };
+      continue;
+    }
     succeeded ||= r.succeeded;
     if (r.job) next[url] = r.job as Job;
     if (r.job?.kind === "authored" && r.job.state === "exhausted" && job.state !== "exhausted")
@@ -573,7 +587,7 @@ const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL"; c=$?; [ "$c" -eq ' + START_AUTHORED + ' ] || { echo $c > "$QUEUE_EXIT_FILE"; exit $c; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 /** Appends the collected evidence to the prompt (the last argument), so a judge needs one command (the verdict) and a review starts at the diff. */
 export const EVIDENCE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_EVIDENCE" "$QUEUE_URL"); [ $? -eq ' + SETTLED + ' ] && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
-const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL" --verify-only; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // An escalation is done only when its current cycle carries an investigation record.
 const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
@@ -611,6 +625,19 @@ function logHold(url: string, reason: string | null): string | null {
     reason ? lastHold.set(url, reason) : lastHold.delete(url);
   }
   return reason;
+}
+
+/** What a job that pushes needs in its shell: the login's SSH agent for signing, and the write app where every GitHub write is the user's own. */
+export function accessEnv(job: Pick<Job, "kind" | "editable">, cfg: Record<string, any>, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (job.kind === "authored" || job.kind === "task" || job.editable) {
+    // Sandboxes match the real path (/var is a symlink on macOS); only the directory is resolved, since Bun's realpath cannot open a socket.
+    const sock = env.SSH_AUTH_SOCK;
+    if (sock && existsSync(sock)) out.SSH_AUTH_SOCK = join(realpathSync(dirname(sock)), basename(sock));
+  }
+  const app = writeApp(cfg);
+  if (job.kind === "authored" && app) out.GHTKN_APP = app;
+  return out;
 }
 
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
@@ -652,12 +679,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
-        const args = runnerFor(command).shellEnv(command, marks);
+        const access = accessEnv(job, cfg);
+        const args = runnerFor(command).shellEnv(command, { ...marks, ...access });
         const env: NodeJS.ProcessEnv = {
           ...(job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
           // Marks the worker as a delegate: checkout-guard denies its git writes in a main checkout.
           ...marks,
+          ...access,
           QUEUE_EXIT_FILE: exit,
           QUEUE_BUN: process.execPath,
           QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),

@@ -36,6 +36,13 @@ describe("review evidence", () => {
     const out = context(undefined, null, diffSection(null, "/tmp/d"), "RULES");
     for (const s of ["RULES", "read it and its threads with gh", "gh pr diff", "the row is not in the ledger"]) expect(out).toContain(s);
   });
+  it("distinguishes silent completion from pending commands and uncertain writes", () => {
+    const out = context(undefined, null, "", "");
+    expect(out).toContain("execution state and exit code");
+    expect(out).toContain("Wait while it is running");
+    expect(out).toContain("completed command can have empty output");
+    expect(out).toContain("check the destination before retrying");
+  });
   it("carries the gate's verdict on the stored state", () => {
     expect(context({ status: "queued" }, null, "", "")).toContain('{"action":"review","reasons":["live PR state has not been synced"]}');
   });

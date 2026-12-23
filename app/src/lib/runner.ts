@@ -1,6 +1,10 @@
 // Agent runner adapters: worker_command is the only runner port (docs/agent-runner.md). Every runner-specific detail
 // (prompt slot, resume, session id, event stream, preflight) lives here; the rest of ledger speaks RunnerEvent only.
 
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { localConfig } from "./org.ts";
+
 export interface RunnerEvent {
   /** Session this line belongs to. */
   session?: string;
@@ -114,6 +118,16 @@ const noApps = (base: string[]): string[] => {
   return [...base.slice(0, i + 1), "--disable", "apps", ...base.slice(i + 1)];
 };
 
+/** Custom permission profile Codex runs with, or null for a built-in one (":...") or none. */
+export function codexProfile(path = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml")): string | null {
+  try {
+    const p = localConfig(path).default_permissions;
+    return typeof p === "string" && /^[\w-]+$/.test(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Codex CLI: `codex exec --json ... <prompt>`, JSONL events, `exec resume <thread> <prompt>`; it assigns the thread id. */
 export const codex: Runner = {
   name: "codex",
@@ -133,7 +147,11 @@ export const codex: Runner = {
   // shell_environment_policy.inherit = "core" drops ledger's variables, so the hand-off guard saw no worker (12/23: a second change request went out unchecked).
   shellEnv(argv, vars) {
     const i = argv.indexOf("exec") + 1;
-    return [...argv.slice(0, i), ...Object.entries(vars).flatMap(([k, v]) => ["-c", `shell_environment_policy.set.${k}=${JSON.stringify(v)}`]), ...argv.slice(i)];
+    const set = Object.entries(vars).map(([k, v]) => `shell_environment_policy.set.${k}=${JSON.stringify(v)}`);
+    // The macOS agent socket moves at every login, so a path written in Codex's own config goes stale; -c rejects a quoted key, a table merges.
+    const profile = vars.SSH_AUTH_SOCK ? codexProfile() : null;
+    if (profile) set.push(`permissions.${profile}.network.unix_sockets={${JSON.stringify(vars.SSH_AUTH_SOCK)}="allow"}`);
+    return [...argv.slice(0, i), ...set.flatMap((s) => ["-c", s]), ...argv.slice(i)];
   },
   parse(line) {
     const o = json(line);

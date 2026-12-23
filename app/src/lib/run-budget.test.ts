@@ -59,6 +59,13 @@ describe("runGate", () => {
     expect(gate({ ...job, updated: "t|ci:pending", enqueued_at: ago(121) })).toBeNull();
     expect(gate({ ...job, kind: "authored", updated: "t|ci:pending" })).toBeNull();
   });
+  it("starts a requested review on failure even with pending checks or pending in the name", () => {
+    const gate = runGate([], policy, NOW);
+    for (const ci of ["failure:lint,pending", "failure:pending-migrations", "failure:build|ci:pending"]) {
+      expect(gate({ ...job, requested: true, trigger: "ask", updated: "t|ci:" + ci, enqueued_at: ago(119) })).toBeNull();
+    }
+    expect(gate({ ...job, updated: "t|ci:pending", enqueued_at: ago(120) })).toBeNull();
+  });
   it("a new human event since the last start jumps the debounce and burst cap, never the CI hold", () => {
     const runs: RunRecord[] = [...[1, 2, 3, 4, 5, 6].map((i) => ({ ...start(60 * i), trigger: "a" })), { event: "exit", at: ago(1), url: "u", cost_usd: 99 }];
     const gate = runGate(runs, policy, NOW);

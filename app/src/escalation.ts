@@ -55,10 +55,7 @@ export interface Gate {
   monthlyUsd?: string;
   planSearch?: string;
 }
-/**
- * Refuses a dispatch outside the escalation scope. Returns the question prefixed with its kind, as the DM shows it.
- * Outside the scope means: carry it out with the recommended option and name the reason in the note.
- */
+/** Only a verified cost at or below the threshold can redirect a dispatch to autonomous action. */
 export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
   // A usage limit lifts by itself, so neither a stronger model nor the human can answer it; the failed exit is retried.
   if (g.kind === "auth" && /rate.?limit|レート制限/i.test(reason)) {
@@ -66,22 +63,26 @@ export function gate(ref: string, reason: string, g: Gate, events = readLog(), n
     throw new Error("API の制限は時間がたてば解ける。人に上げずにここで終了する。queue が後で再実行する。");
   }
   handOff(ref, reason);
-  const refuse = (why: string): never => {
+  const refuse = (why: string, guidance = "不足や誤りを補って確認をやり直す。必要な承認を得るまで対象の操作は実行しない。"): never => {
     log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);
-    throw new Error(`${why} 人に上げず、推奨案で進めて note に理由を 1 行残す。`);
+    throw new Error(`${why} ${guidance}`);
   };
-  if (!g.kind || !(g.kind in KINDS)) refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。どれにも当たらない判断は人に上げない。`);
+  if (!g.kind || !Object.hasOwn(KINDS, g.kind)) refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。`);
   const kind = g.kind as Kind;
-  if (kind === "cost") {
-    const usd = Number(g.monthlyUsd);
-    if (!g.monthlyUsd || !Number.isFinite(usd)) refuse("--kind cost には --monthly-usd <見積もり> が要る。");
-    if (usd <= COST_THRESHOLD_USD) refuse(`月 ${usd} ドルは閾値 ${COST_THRESHOLD_USD} ドル以下。`);
+  const usd = Number(g.monthlyUsd);
+  if (kind === "cost" && (!g.monthlyUsd?.trim() || !Number.isFinite(usd) || usd < 0)) {
+    refuse("--kind cost には --monthly-usd <見積もり> が要る。");
   }
   const s = events.find((e) => e.event === "search" && e.id === g.planSearch) as Extract<Event, { event: "search" }> | undefined;
-  if (!s) refuse("既存の計画を確かめていない。先に `bun app/src/escalation.ts search <語>` を実行し、その id を --plan-search に渡す。");
-  if (now - Date.parse(s!.at) > SEARCH_TTL_MS) refuse("計画の検索が古い。検索し直す。");
-  log({ event: "dispatched", id: s!.id, at: new Date(now).toISOString(), ref, kind }, path);
-  const cost = kind === "cost" ? ` 月 ${Number(g.monthlyUsd)} ドル` : "";
+  if (!s) return refuse("既存の計画を確かめていない。先に `bun app/src/escalation.ts search <語>` を実行し、その id を --plan-search に渡す。");
+  const age = now - Date.parse(s.at);
+  if (!Number.isFinite(age) || age < 0) refuse("計画の検索日時が不正。検索し直す。");
+  if (age > SEARCH_TTL_MS) refuse("計画の検索が古い。検索し直す。");
+  if (kind === "cost" && usd <= COST_THRESHOLD_USD) {
+    refuse(`月 ${usd} ドルは閾値 ${COST_THRESHOLD_USD} ドル以下。`, "費用だけが判断事項なら、人に上げず、推奨案で進めて note に理由を 1 行残す。不可逆な操作には本人の承認が要る。");
+  }
+  log({ event: "dispatched", id: s.id, at: new Date(now).toISOString(), ref, kind }, path);
+  const cost = kind === "cost" ? ` 月 ${usd} ドル` : "";
   return `[${KINDS[kind]}${cost}] ${reason}`;
 }
 

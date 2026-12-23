@@ -37,7 +37,8 @@ import Formal
 #print axioms Formal.Ladder.reset_only_after_done
 #print axioms Formal.Review.required_admitted
 #print axioms Formal.Review.required_needs_verdict
-#print axioms Formal.Review.requested_always_verdict
+#print axioms Formal.Review.pending_only_waits
+#print axioms Formal.Review.task_settled_iff
 #print axioms Formal.Review.ci_failed_requests_changes
 #print axioms Formal.Review.source_irrelevant
 #print axioms Formal.Review.inactive_or_optional_not_requested
@@ -89,6 +90,7 @@ import Formal
 #print axioms Formal.Reconcile.dead_not_running
 #print axioms Formal.Reconcile.owed_not_done
 #print axioms Formal.Reconcile.attempts_not_grow
+#print axioms Formal.Reconcile.unresolved_triage_not_done
 #print axioms Formal.Authored.draft_authors_turn
 #print axioms Formal.Authored.mergeable_iff
 #print axioms Formal.Authored.unanswered_review_authors_turn
@@ -114,6 +116,7 @@ import Formal
 #print axioms Formal.Issue.gap_backlog_stuck
 #print axioms Formal.Issue.gap_human_closed
 #print axioms Formal.Issue.gap_no_autonomous_done
+#print axioms Formal.Task.refresh_needs_worker
 #print axioms Formal.Task.staleBound
 #print axioms Formal.Task.human_has_step
 #print axioms Formal.Task.stuck_only_done

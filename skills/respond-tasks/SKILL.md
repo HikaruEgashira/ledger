@@ -142,7 +142,7 @@ bun app/src/authored-prs.ts list --all | rg '<PR URL>'  # my own PRs
 
 A tracked PR is handled there. If the PR is the entire request, record the handoff as `done`. For an owned ticket, continue the checklist and verify delivery as above.
 
-The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Being in the thread, the channel, or a team the PR requested is not an ask; when in doubt it is not mine. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>... --asked "<the message that asks me, quoted>"`; if you cannot quote one, it is not mine. Then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. A task whose `reviews` lists PRs waits on the review ledger (`theirs`); when its note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
+The task's `prs` are only the PRs the thread names, never a request by themselves. A PR becomes my review only when you judge, from the conversation, that it was asked of me (my name, or I took part in the exchange that produced it, such as the fix to my own question); a request to a group, a channel, or someone else is not, even in a channel I watch. Being in the thread, the channel, or a team the PR requested is not an ask; when in doubt it is not mine. Hand only those over with `bun app/src/tasks.ts review <ID> --pr <URL>... --asked "<the message that asks me, quoted>"`; if you cannot quote one, it is not mine. Then wait `theirs` on the verdict and reply in the thread as below. When none qualify, `record --ball done --note "<who it was asked of>"`. Keep the task at `theirs` while any hand-off, CI check or verdict remains outstanding. The ledger retries transient errors and sends other errors to triage. Only after every PR has a verified verdict or has merged or closed, when the note starts with `レビュー台帳で完了:`, reply in the original thread with each PR's verdict (approve / request-changes / merged / closed) in one line, then `record --ball done`. A later message asking me to look at the same PR again ("直しました", "もうしましたよー") is a re-request only when you judge it asked of me: hand it over again with `review`, never answer it with the earlier verdict.
 
 ## Changes as pull requests
 
@@ -172,12 +172,12 @@ Follow [references/human-decisions.md](references/human-decisions.md) with `<ctl
 
 ### Recheck of an open question
 
-A task whose ball is already `human` with an unanswered `question` reaches you every 2 days as a recheck. Read the source and what it links to again, live, and judge whether the question still stands:
+A task whose ball is already `human` with an unanswered `question` is rechecked after two days or once new source activity has been quiet for ten minutes. The question and options remain visible until resolved or replaced. A new message does not authorize an action that requires the user's answer. Read the source and what it links to again, live, and judge whether the question still stands:
 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
 - Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
-- Still open as asked and worth keeping: change nothing and run `check`; it restarts the recheck timer and counts one evaluation. After `STALE_EVALS` evaluations the task is closed as stale without another one. Never re-dispatch the same question or post anything in the source.
+- Still open as asked and worth keeping: change nothing and run `check`; it records your evaluation and restarts the timer. Later unchanged intervals count toward `STALE_EVALS` with exponential backoff. The next deadline closes the unchanged task. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 

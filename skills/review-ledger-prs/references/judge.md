@@ -7,7 +7,7 @@ The prompt normally ends with an Evidence section holding the row, the live PR a
 1. Read the row: `bun app/src/lib/store.ts rows pull_requests | rg '<URL>'` (intake, review_requests, scope).
 2. Read the PR live with `gh pr view <URL> --json author,title,body,reviewRequests,latestReviews,files` and the CODEOWNERS of the paths it touches.
 3. It is mine (`relevant`) only when the context shows the review is asked of me as a person or falls to me by role:
-   - The user explicitly requested this exact URL (`intake.source: user` with an active required user request).
+   - The user explicitly requested this exact URL (an active required `source: user` entry in `review_requests`, even when the original intake was a poller).
    - GitHub requests me by login, or CODEOWNERS names me for a touched path and no other owner has reviewed it.
    - A team request or scope match counts only when the PR's paths are ones I own in that team (CODEOWNERS) and no other team member is assigned or has reviewed it.
    - Otherwise it is not mine: a request to a group I belong to where someone else owns the change, a PR another reviewer is already handling, a repository outside my role, or a PR merely mentioned somewhere.

@@ -1,6 +1,6 @@
 // Work-tool tasks ↔ review ledger: a request naming PRs puts them in the review ledger, and their verdict hands the task back.
 import { type Obj, ReviewCtlError, timestamp, withLedgerLock } from "./lib/util.ts";
-import { applyLive, DEFAULT_LEDGER, ghView, newRow, readLedger, writeLedger } from "./reviewctl/core.ts";
+import { applyLive, DEFAULT_LEDGER, ghView, hasConfirmedApproval, newRow, POST_MERGE_STATUSES, readLedger, writeLedger } from "./reviewctl/core.ts";
 
 export const TASK_SOURCE = "task";
 const PR_RE = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/;
@@ -16,8 +16,19 @@ export function prUrls(values: unknown): string[] {
   return [...out];
 }
 
-/** Statuses where the ledger still owes the review; anything else is a verdict to hand back. */
-const OPEN = new Set(["queued", "approval_pending_verification"]);
+/** Evaluation may recommend changes before the write. Report only a verified receipt for the current refs. */
+export function settledReview(row: Obj): string | null {
+  const { status, live, change_request: cr } = row;
+  if (live?.isDraft) return null;
+  if (status === "closed") return "closed";
+  if (status === "merged" || status === "delivery_abandoned" || POST_MERGE_STATUSES.has(status)) return "merged";
+  if (live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
+  if (status === "approved" && row.evidence_sha256 && hasConfirmedApproval(row, live)) return status;
+  if (status === "changes_requested" && cr?.write_outcome === "confirmed" && cr.verification === "confirmed" &&
+      cr.base_sha === live.baseRefOid && cr.head_sha === live.headRefOid && row.withdrawal?.write_outcome !== "unknown")
+    return status;
+  return null;
+}
 
 /** Verdicts a re-request reopens; merged and closed rows stay as they are. */
 const REREVIEW = new Set(["changes_requested", "escalation"]);
@@ -42,8 +53,9 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
   for (const url of urls.filter((u) => !listed.has(u))) {
     try {
       const l = view(url);
-      if (l.state === "OPEN" && ownerTeam(l, teams)) skipped.push(url);
-      else if (l.state === "OPEN") live.set(url, l);
+      if (l.isDraft) failed.push(`${url}: draft`);
+      else if (l.state === "OPEN" && ownerTeam(l, teams)) skipped.push(url);
+      else if (["OPEN", "CLOSED", "MERGED"].includes(l.state)) live.set(url, l);
       else failed.push(`${url}: ${l.state}`);
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
@@ -57,6 +69,10 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
     const at = timestamp();
     for (const url of urls) {
       let row = by.get(url);
+      if (row?.live?.isDraft) {
+        failed.push(`${url}: draft`);
+        continue;
+      }
       if (!row) {
         const l = live.get(url);
         if (!l) continue;
@@ -85,7 +101,12 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
 /** A task waiting on its PRs: settled once none of them is still owed a review. */
 export function reviewVerdict(urls: string[], ledgerRows: Obj[]): string | null {
   const by = new Map(ledgerRows.map((r) => [r.url as string, r]));
-  const rows = urls.map((u) => by.get(u));
-  if (!rows.length || rows.some((r) => !r || OPEN.has(r.status))) return null;
-  return rows.map((r) => `${r!.url} ${r!.status}`).join(", ");
+  const verdicts: string[] = [];
+  for (const url of urls) {
+    const row = by.get(url);
+    const verdict = row && settledReview(row);
+    if (!verdict) return null;
+    verdicts.push(`${url} ${verdict}`);
+  }
+  return verdicts.length ? verdicts.join(", ") : null;
 }

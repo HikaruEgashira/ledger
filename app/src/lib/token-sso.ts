@@ -1,5 +1,6 @@
 // Periodic probe of the ghtkn apps' SAML SSO grant: a revoked grant pauses worker starts until it is re-authorized.
 import { join } from "node:path";
+import { writeApp } from "./org.ts";
 import type { RunnerChecks } from "./worker.ts";
 import * as store from "./store.ts";
 
@@ -14,7 +15,7 @@ export const WORKER_AUTH_UNAVAILABLE_RE = /ghtkn agent is locked/i;
 /** ghtkn apps to probe: config sso_check_apps, else the read app and the write app (default <org>/write). */
 export function ssoApps(cfg: Record<string, any>, org: string): string[] {
   if (Array.isArray(cfg.sso_check_apps)) return cfg.sso_check_apps.filter((a: unknown): a is string => typeof a === "string" && !!a);
-  return [...new Set([cfg.ghtkn_read_app, cfg.ghtkn_write_app ?? `${org}/write`].filter((a): a is string => typeof a === "string" && !!a))];
+  return [...new Set([cfg.ghtkn_read_app, writeApp(cfg, org)].filter((a): a is string => typeof a === "string" && !!a))];
 }
 
 export type Exec = (cmd: string[], env: Record<string, string | undefined>) => Promise<{ code: number; out: string }>;

@@ -241,12 +241,14 @@
       "code": "app/src/tasks.ts",
       "symbols": [
         "STALE_EVALS",
+        "dispatchQuestion",
         "staleGaveUp",
         "recheckDue"
       ],
       "lean": "Formal/Autonomy.lean",
       "theorems": [
         "STALE_EVALS",
+        "refresh_needs_worker",
         "staleBound",
         "human_has_step",
         "stuck_only_done"

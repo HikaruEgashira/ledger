@@ -32,7 +32,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | L2 | F0 ∧ F1 の下で、いずれ終端に留まり続ける | `Formal.Issue.eventually_always_terminal` | — |
 | L3 | F0 ∧ F1 の下で、誰も close しなければ done に到達し留まる | `Formal.Issue.reaches_done_unless_closed` | — |
 | L4 | 新しい Issue (`init`) は L1–L3 の前提を満たす | `Formal.Issue.fresh_issue_reaches_done` | — |
-| R1 | 同じ fingerprint の再発は、chain の中でラダーを真に上がるだけで下がらない | `Formal.Ladder.recur_monotone` | リモートの host の model routing (実装中) |
+| R1 | 同じ fingerprint の再発は、chain の中でラダーを真に上がるだけで下がらない | `Formal.Ladder.recur_monotone` | リモートの host の `scripts/model_tier.ts` の `routeFor` と `src/recurrence.ts` の `recurrenceRoute` |
 | R2 | ラダー上の段から、どの遷移でもラダーの外に出ない | `Formal.Ladder.step_bounded` | 同上 |
 | R3 | 最下段から始めた chain は、直らない再発 `len` 回で人へのエスカレーションに着く。chain は done か人のどちらかで終わる | `Formal.Ladder.run_recurs`、`chain_terminates` | 同上 |
 | R4 | 最下段への reset は検証済みの done の後だけ | `Formal.Ladder.reset_only_after_done` | 同上 |
@@ -46,11 +46,12 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT_HOURS` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `scripts/review-sweep.ts` `RELEASE_TIMEOUT_HOURS` |
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT_HOURS` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
-| URL1 | 本人が指定した組織内の open・非 draft・未登録の PR のみ、直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
+| URL1 | 本人が指定した組織内の open・非 draft の PR は、未登録か、担当外判定と前回の本人依頼より新しい再依頼の場合に直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
-| RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` の `argv` |
-| RQ19 | required の依頼で CI が失敗していれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
+| RQ18 | CI 未完了だけなら承認も修正要求もせず、依頼を追跡する | `Formal.Review.pending_only_waits` | `SKILL.md` Requested vs unrequested、`lib/run-budget.ts` の `runGate` |
+| RQ19 | required の依頼で他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
+| RQ24 | 未登録の依頼がなく、対象が 1 件以上あり、全 PR に確認済みの結論か終了状態があるときだけ依頼を返す | `Formal.Review.task_settled_iff` | `task-reviews.ts` の `reviewVerdict`、`tasks.ts` の `settleReviews` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
 | J4 | 担当外と判定した後に自分への直接依頼が来た行は candidate に戻り、判定し直す | `Formal.Pr.dismissed_rejudged` | `pr.ts` `rejudge`、`review-requests.ts` `statusOnRequest` |
 | J5 | 依頼を見たうえでの担当外判定と、他の status は変わらない | `Formal.Pr.rejudge_only_stale_dismissal` | 同上 |
@@ -102,6 +103,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RC4 | 死んだ worker が running のまま残ることはない | `Formal.Reconcile.dead_not_running` | 同上 |
 | RC5 | 結論を負うレビューは、どんな状態から来ても done で閉じない | `Formal.Reconcile.owed_not_done` | 同上、`holdSettles` |
 | RC6 | 照合は予算を使わない（attempts が増えるのは開始時だけ） | `Formal.Reconcile.attempts_not_grow` | 同上 |
+| RC7 | 未復旧のエラー群は調査が正常終了しても待機か試行上限になり、完了にはならない | `Formal.Reconcile.unresolved_triage_not_done` | `queue.ts` の `plan`、`error-triage.test.ts` |
 | A1 | draft の自分の PR は常に draft と分類され、作者の番になる | `Formal.Authored.draft_authors_turn` | `authored.ts` `classify`、`ball` |
 | A2 | merge 可能なのは、draft でなく、conflict がなく、GitHub が branch protection（CODEOWNERS・必要承認数を含む）を満たすと判定したときに限る（同値） | `Formal.Authored.mergeable_iff` | 同上 |
 | A3 | GitHub が通していない間、承認でないレビューへの応答は他の待ちより先に作者の番になる | `Formal.Authored.unanswered_review_authors_turn` | 同上 |
@@ -126,13 +128,14 @@ human が介入しないと done に届かない仕様は禁止です。次の�
 | AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake-apply-plan.ts` backlog |
 | AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
 
-タスク台帳の human ボールはこの仕様を満たします。human で RECHECK_MS 経つと agent が優先度・重要度を評価し、落としてよければ stale として gave up し done にします。残す判断は評価 1 回として数え、STALE_EVALS 回使い切ると次の期限で評価せずに done にします。
+タスク台帳では、新しい発言を検知すると未回答の質問と選択肢を残し、最後の発言から QUIET_MS 後に担当が読み直します。質問や選択肢が変わった場合も回数をリセットします。同じ質問を繰り返しても期限は延びません。最初の再確認では担当が優先度・重要度を評価します。明示的な `check` で残した後は、変化のない期限も再確認に数え、計 STALE_EVALS 回の次の期限で done にします。評価の記録がない旧行は初回から数え直します。
 
 | ID | 仕様 | 定理 | コード |
 |---|---|---|---|
-| AU4 | 評価は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
+| AU4a | 新着・質問変更の直後は自動で数えたり終了したりできない | `Formal.Task.refresh_needs_worker` | `tasks.ts` `merge`、`dispatchQuestion`、`quietRecheck` |
+| AU4 | 同じ質問と発言に対する再確認は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
 | AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue`、`staleGaveUp` |
-| AU6 | ステップがないのは done だけで、agent だけの run は STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
+| AU6 | ステップがないのは done だけで、新着・質問変更がなければ STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
 
 ## 証明の要点
 

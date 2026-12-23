@@ -1,9 +1,10 @@
-import { describe, expect, it, test } from "bun:test";
+import { afterAll, describe, expect, it, test } from "bun:test";
+import { createServer } from "node:net";
 import * as store from "./lib/store.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -761,4 +762,24 @@ describe("a review that ends without a verdict", () => {
     expect(second.start).toEqual([]);
     expect(second.queue[url].state).toBe("done");
   });
+});
+
+describe("accessEnv", () => {
+  const dir = mkdtempSync(join(tmpdir(), "access-env-"));
+  mkdirSync(join(dir, "real"));
+  symlinkSync(join(dir, "real"), join(dir, "link"));
+  // A real socket: Bun's realpath fails on one, which a plain file would hide.
+  const server = createServer().listen(join(dir, "real/a.sock"));
+  afterAll(() => { server.close(); });
+  const ssh = { SSH_AUTH_SOCK: join(realpathSync(join(dir, "real")), "a.sock") }, env = { SSH_AUTH_SOCK: join(dir, "link/a.sock") };
+  it("gives the user's own PRs the current agent socket and the write app", () => {
+    expect(accessEnv({ kind: "authored" }, { org: "acme" }, env)).toEqual({ ...ssh, GHTKN_APP: "acme/write" });
+    expect(accessEnv({ kind: "authored" }, { org: "acme", ghtkn_write_app: "acme/bot" }, env)).toEqual({ ...ssh, GHTKN_APP: "acme/bot" });
+  });
+  it("gives other pushing jobs the socket only, and read-only jobs nothing", () => {
+    expect(accessEnv({ kind: "task" }, { org: "acme" }, env)).toEqual(ssh);
+    expect(accessEnv({ editable: true }, { org: "acme" }, env)).toEqual(ssh);
+    for (const kind of [undefined, "judge", "triage", "security"] as const) expect(accessEnv({ kind }, { org: "acme" }, env)).toEqual({});
+  });
+  it("leaves out a socket that is gone", () => expect(accessEnv({ kind: "task" }, {}, { SSH_AUTH_SOCK: join(dir, "gone") })).toEqual({}));
 });

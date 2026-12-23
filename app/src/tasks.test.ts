@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -489,29 +489,71 @@ describe("recheck of open questions", () => {
     const again = restartRecheck(first, at);
     expect(again.recheck_streak).toBe(1);
     // 4 days after an unchanged recheck: not yet due (2 days would have been).
+    expect(quietRechecks([again], Date.parse(at) + RECHECK_MS + 1)).toEqual([]);
+    expect(quietRechecks([again], Date.parse(at) + 2 * RECHECK_MS + 1)).toEqual([q.id]);
+    const capped = { ...again, recheck_streak: 9 };
+    expect(quietRechecks([capped], Date.parse(at) + 8 * RECHECK_MS - 1)).toEqual([]);
+    expect(quietRechecks([capped], Date.parse(at) + 8 * RECHECK_MS + 1)).toEqual([q.id]);
     const moved = { ...again, activity: "2026-12-14T00:00:00Z" };
-    expect(taskTargets([moved], Date.parse(at) + RECHECK_MS + 1)).toEqual([]);
-    expect(taskTargets([moved], Date.parse(at) + 2 * RECHECK_MS + 1).length).toBe(1);
-    const capped = { ...moved, recheck_streak: 9 };
-    expect(taskTargets([capped], Date.parse(at) + 8 * RECHECK_MS - 1)).toEqual([]);
-    expect(taskTargets([capped], Date.parse(at) + 8 * RECHECK_MS + 1).length).toBe(1);
-    expect(restartRecheck({ ...again, activity: "2026-12-14T00:00:00Z" }, at).recheck_streak).toBe(0);
+    expect(taskTargets([moved], Date.parse(moved.activity) + QUIET_MS)).toHaveLength(1);
+    expect(restartRecheck(moved, at)).toMatchObject({ recheck_streak: 0, rechecks: 1 });
   });
   it("records a due recheck of an unchanged source without starting a worker", () => {
-    const quiet = { ...q, rechecked_at: "2026-12-13T00:00:00Z", recheck_activity: q.activity };
+    const quiet = restartRecheck(q, "2026-12-13T00:00:00Z");
     expect(taskTargets([quiet], t)).toEqual([]);
     expect(quietRechecks([quiet], t)).toEqual([quiet.id]);
     expect(quietRechecks([{ ...quiet, rechecked_at: "2026-12-15T00:00:00Z" }], t)).toEqual([]);
     const moved = { ...quiet, activity: "2026-12-15T12:00:00Z" };
     expect(taskTargets([moved], t).length).toBe(1);
     expect(quietRechecks([moved], t)).toEqual([]);
-    expect(quietRechecks([{ ...quiet, recheck_activity: undefined }], t)).toEqual([]);
+    expect(quietRechecks([{ ...quiet, evaluated_activity: undefined }], t)).toEqual([]);
+  });
+  it("keeps new activity visible through duplicate sync and waits only for quiet", () => {
+    const spent = { ...restartRecheck(q, now), rechecks: STALE_EVALS, recheck_streak: 3 };
+    const incoming = I({ activity: new Date(t).toISOString(), summary: "resolved?", ball: "done" });
+    const row = merge([spent], [incoming, incoming], now).rows[0]!;
+    expect(row).toMatchObject({ ball: "human", question: "q?", options: ["A"], summary: "resolved?", rechecks: 0, recheck_streak: 0 });
+    expect(pendingTasks([row], t)).toHaveLength(1);
+    expect(taskTargets([row], t + QUIET_MS - 1)).toEqual([]);
+    expect(taskTargets([row], t + QUIET_MS)).toHaveLength(1);
+    expect(quietRechecks([row], t + QUIET_MS)).toEqual([]);
+    expect(staleGaveUp([row], t + 100 * RECHECK_MS)).toEqual([]);
+    expect(staleGaveUp([{ ...spent, activity: incoming.activity }], t + 100 * RECHECK_MS)).toEqual([]);
+  });
+  it("counts a new question from zero and requires a worker even on legacy quiet rows", () => {
+    const spent = { ...restartRecheck(q, now), rechecks: STALE_EVALS };
+    expect(dispatchQuestion(spent, q.question!, ["A"], now)).toBe(spent);
+    for (const row of [dispatchQuestion(spent, "different?", ["A"], now),
+      dispatchQuestion(spent, q.question!, ["B"], now),
+      dispatchQuestion({ ...spent, answer: { choice: "A", at: now, by: "human" } }, q.question!, ["A"], now)]) {
+      expect(row.rechecks).toBe(0);
+      expect(quietRechecks([row], t)).toEqual([]);
+      expect(taskTargets([row], t)).toHaveLength(1);
+      expect(staleGaveUp([row], t)).toEqual([]);
+    }
+    const legacy = { ...spent, evaluated_activity: undefined };
+    expect(staleGaveUp([legacy], t)).toEqual([]);
+    expect(taskTargets([legacy], t)).toHaveLength(1);
+    expect(restartRecheck(legacy, now).rechecks).toBe(1);
+  });
+  it("does not count the queue's automatic exit probe as an evaluation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "task-check-"));
+    try {
+      const path = join(dir, "tasks");
+      writeTasks(path, [dispatchQuestion(q, "changed?", ["A"], now)]);
+      const check = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), "check", q.id, "--ledger", path, ...args]);
+      expect(check("--verify-only").exitCode).toBe(1);
+      expect(readTasks(path)[0]!.rechecks).toBe(0);
+      expect(check().exitCode).toBe(0);
+      expect(check("--verify-only").exitCode).toBe(0);
+      expect(readTasks(path)[0]!.rechecks).toBe(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
   });
   it("stops evaluating after STALE_EVALS rechecks and gives the task up", () => {
-    const old = { ...q, rechecked_at: "2026-12-13T00:00:00Z" };
+    const old = restartRecheck(q, "2026-12-13T00:00:00Z");
     expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS - 1 }], t)).toEqual([]);
     expect(taskTargets([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([]);
     expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([old.id]);

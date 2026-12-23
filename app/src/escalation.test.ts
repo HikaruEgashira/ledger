@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gate, handOff, readLog, stats, type Event } from "./escalation.ts";
+import { gate, handOff, readLog, stats, type Event, type Gate } from "./escalation.ts";
 import { escalated } from "./queue.ts";
 import * as store from "./lib/store.ts";
 
@@ -10,24 +10,52 @@ const now = Date.parse("2026-12-03T00:00:00Z");
 const search: Event = { event: "search", id: "s1", at: "2026-12-02T23:30:00Z", query: "GuardDuty", hits: [] };
 const tmp = () => join(mkdtempSync(join(tmpdir(), "esc-")), "escalations");
 
-test("outside the scope is refused and logged", () => {
+const incomplete: [string, Gate, string][] = [
+  ["missing kind", { planSearch: "s1" }, "--kind"],
+  ["unknown kind", { kind: "other", planSearch: "s1" }, "--kind"],
+  ["inherited key", { kind: "constructor", planSearch: "s1" }, "--kind"],
+  ...[undefined, " ", "NaN", "Infinity", "-1"].map((monthlyUsd): [string, Gate, string] =>
+    ["invalid estimate " + monthlyUsd, { kind: "cost", monthlyUsd, planSearch: "s1" }, "--monthly-usd"]),
+  ["missing search", { kind: "irreversible" }, "--plan-search"],
+  ["unknown search", { kind: "irreversible", planSearch: "other" }, "--plan-search"],
+  ["low cost without search", { kind: "cost", monthlyUsd: "30" }, "--plan-search"],
+];
+
+function expectRetry(g: Gate, why: string, at = search.at) {
   const p = tmp();
-  expect(() => gate("t1", "GuardDuty を有効化しますか", { planSearch: "s1" }, [search], now, p)).toThrow("--kind");
-  expect(() => gate("t1", "GuardDuty を有効化しますか", { kind: "cost", monthlyUsd: "30", planSearch: "s1" }, [search], now, p)).toThrow("閾値");
-  expect(readLog(p).map((e) => e.event)).toEqual(["refused", "refused"]);
+  let message = "";
+  try {
+    gate("t1", "q", g, [{ ...search, at }], now, p);
+  } catch (err) {
+    message = (err as Error).message;
+  }
+  expect(message).toContain(why);
+  expect(message).toContain("確認をやり直す");
+  expect(message).toContain("実行しない");
+  expect(message).not.toMatch(/推奨案|人に上げず/);
+  expect(readLog(p)).toMatchObject([{ event: "refused", why: expect.stringContaining(why) }]);
+}
+
+test.each(incomplete)("%s requires a retry", (_, g, why) => expectRetry(g, why));
+
+test.each(["0", "30", "100"])("verified monthly cost %s can proceed on cost alone", (monthlyUsd) => {
+  const p = tmp();
+  expect(() => gate("t1", "q", { kind: "cost", monthlyUsd, planSearch: "s1" }, [search], now, p)).toThrow(/閾値.*費用だけ.*推奨案で進めて.*不可逆な操作には本人の承認/);
+  expect(readLog(p).map((e) => e.event)).toEqual(["refused"]);
 });
 
 test("a usage limit is retried, never asked; a question about a rate limit setting still passes", () => {
   const p = tmp();
-  expect(() => gate("t1", "GitHub secondary rate limit で取得できない", { kind: "auth", planSearch: "s1" }, [search], now, p)).toThrow("再実行");
+  expect(() => gate("t1", "GitHub secondary rate limit で取得できない", { kind: "auth", planSearch: "s1" }, [search], now, p)).toThrow(/ここで終了する。queue が後で再実行する。$/);
   expect(readLog(p).map((e) => e.event)).toEqual(["refused"]);
   expect(gate("t2", "rate limit を緩める?", { kind: "policy", planSearch: "s1" }, [search], now, p)).toBe("[方針] rate limit を緩める?");
 });
 
-test("the plan search is required and fresh", () => {
-  const p = tmp();
-  expect(() => gate("t1", "q", { kind: "irreversible" }, [search], now, p)).toThrow("計画");
-  expect(() => gate("t1", "q", { kind: "irreversible", planSearch: "s1" }, [search], now + 3 * 3_600_000, p)).toThrow("古い");
+test("a stale or invalid search cannot authorize an irreversible operation", () => {
+  const g = { kind: "irreversible", planSearch: "s1" };
+  expectRetry(g, "古い", "2026-12-02T21:00:00Z");
+  expectRetry(g, "日時が不正", "invalid");
+  expectRetry(g, "日時が不正", "2026-12-03T01:00:00Z");
 });
 
 test("in scope passes with its kind in the question", () => {

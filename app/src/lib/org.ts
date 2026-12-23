@@ -24,4 +24,8 @@ export function org(): string {
   return (cached = value);
 }
 
+/** ghtkn app for GitHub writes: ghtkn_write_app, else <org>/write. */
+export const writeApp = (cfg: Record<string, any>, owner = cfg.org): string | undefined =>
+  typeof cfg.ghtkn_write_app === "string" && cfg.ghtkn_write_app ? cfg.ghtkn_write_app : owner ? `${owner}/write` : undefined;
+
 export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

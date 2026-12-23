@@ -1,6 +1,6 @@
 ---
 name: review-ledger-prs
-description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the `pull_requests` table). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or keeps recurring ledger monitoring alive in the current Codex session with a sleep interval.
+description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the `pull_requests` table). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or runs one monitoring pass on a recurring automation tick.
 ---
 
 
@@ -20,7 +20,7 @@ CI blockers are only the checks `reviewctl gate` reports; never ask an author to
 evidence. Read [references/ledger-schema.md](references/ledger-schema.md) only
 when validating the trusted intake format. When the user explicitly asks for review of an exact PR URL,
 run `bun app/src/intakectl.ts add <URL> --source user --reason "<why the user requested review>" --execute`
-for that URL only. Do not infer URLs from mentions, search for other candidates, or edit scope.
+for that URL only. When the message timestamp is available, pass `--requested-at <ISO-8601>` and reuse it on retries. Otherwise the intake time is used. Do not infer URLs from mentions, search for other candidates, or edit scope.
 This records the request and leaves judgment and approval to the usual gates. Read
 [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
 acting on a merged PR. Merge is not a completion state.
@@ -130,8 +130,8 @@ When CodeRabbit is configured for the repository:
   after it, for example once the author answered it. Once the author pushes a new head and fresh evidence approves it, the older-head
   request counts as satisfied and `approve` may proceed. Do not create that state for CodeRabbit-owned feedback,
   and never bypass it with an unguarded dismissal or raw review write.
-- A failed or pending CI check blocks approval. While a check is pending, keep
-  the row at `wait_ci`; never send `request-changes` for it. A check that failed
+- A failed or pending CI check blocks approval. If pending CI is the only
+  blocker, wait for CI and retry. A pending check alone never justifies `request-changes`. A check that failed
   is a change request when I am a requested reviewer, and is only recorded when
   I am not (see "Requested vs unrequested").
 
@@ -144,7 +144,7 @@ or security findings, or any other approval gate in the policy.
 The queue prompt says which one applies. `targets` in `app/src/queue.ts` treats an active required request from the user, GitHub, a task or another tool, or an owned review scope, as requested.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and `record` the verdict with what blocks it. A run that ends with only `review evidence is missing` left has not reviewed, and is resumed once.
-- Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on a thread that "Unresolved threads" leaves blocking. A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
+- Requested (I am a requested reviewer): keep tracking the request until `approve` or `request-changes`. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on a thread that "Unresolved threads" leaves blocking. Report confirmed failures even while other checks are pending. When only pending checks remain, `request-changes` refuses the write (`wait_ci`) and the queue retries once CI settles. The queue retries a requested run that exits with the row still `queued`.
 
 ## Unresolved threads
 

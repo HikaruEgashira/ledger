@@ -2,9 +2,18 @@ import { expect, test } from "bun:test";
 import * as store from "./lib/store.ts";
 import { askReviews, ownerTeam, prUrls, reopenOnRequest, reviewVerdict } from "./task-reviews.ts";
 import { loadSources } from "./lib/sources.ts";
-import { dropOwnedReviews, foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
+import { targets } from "./queue.ts";
+import { errorTargets } from "./error-triage.ts";
+import { applyReply, releaseUnasked, closeBlocker, merge, staleDone, dropOwnedReviews, foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
 const PR = "https://github.com/acme/x/pull/105";
+const second = PR + "2";
+const live = { state: "OPEN", isDraft: false, headRefOid: "b".repeat(40), baseRefOid: "a".repeat(40), checks: [] };
+const refs = { head_sha: live.headRefOid, base_sha: live.baseRefOid };
+const approved = { url: PR, status: "approved", live, evidence_sha256: "digest",
+  approval: { ...refs, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "digest" } };
+const changes = { url: second, status: "changes_requested", live,
+  change_request: { ...refs, verification: "confirmed", write_outcome: "confirmed" } };
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
 
 test("prUrls keeps canonical PR URLs only", () => {
@@ -23,9 +32,66 @@ test("the task comes back once the ledger settles every PR", () => {
   const r = row({ ball: "theirs", reviews: [PR], review_asked_by: "please review" });
   expect(settleReviews([r], [{ url: PR, status: "queued" }], "n")).toEqual([]);
   expect(reviewVerdict([PR], [])).toBeNull();
-  expect(settleReviews([r], [{ url: PR, status: "approved" }], "n")).toEqual([r.id]);
+  expect(settleReviews([r], [approved], "n")).toEqual([r.id]);
   expect(r.ball).toBe("mine");
   expect(r.note).toContain("approved");
+});
+
+test("one outstanding PR keeps the task open with or without a quote", () => {
+  for (const status of ["candidate", "queued", "reviewing", "waiting_ci", "ready_to_approve", "approval_pending_verification",
+    "approved", "changes_requested", "escalation", "error", "dismissed", "unexpected"]) {
+    for (const review_asked_by of ["request", undefined]) {
+      const r = row({ ball: "theirs", reviews: [PR, second], review_asked_by });
+      const before = structuredClone(r);
+      expect(settleReviews([r], [approved, { url: second, status, live }], "n")).toEqual([]);
+      expect(r).toEqual(before);
+    }
+  }
+  expect(reviewVerdict([], [])).toBeNull();
+  expect(reviewVerdict([PR, second], [approved])).toBeNull();
+});
+
+test("only current verified receipts or terminal PRs can settle a mixed request", () => {
+  for (const status of ["closed", "merged", "merged_waiting_release", "post_release_monitoring", "delivery_abandoned", "completed"]) {
+    const r = row({ ball: "theirs", reviews: [PR, second, "third"], review_asked_by: "please review" });
+    expect(settleReviews([r], [approved, changes, { url: "third", status }], "n")).toEqual([r.id]);
+    expect(r.note).toEndWith(status === "closed" ? "third closed" : "third merged");
+  }
+  const stale = { ...live, headRefOid: "c".repeat(40) };
+  for (const r of [{ ...approved, live: stale }, { ...changes, live: stale },
+    { ...approved, evidence_sha256: "changed" }, { ...changes, live: { ...live, isDraft: true } },
+    { ...changes, change_request: { ...changes.change_request, verification: "withdrawn" } },
+    { ...changes, change_request: { ...changes.change_request, write_outcome: "unknown" } }])
+    expect(reviewVerdict([r.url], [r])).toBeNull();
+});
+
+test("incomplete intake and CI waits survive source closure, stale timeouts and manual done", () => {
+  const r = row({ ball: "theirs", reviews: [PR], review_asks: [second], review_asked_by: "request" });
+  expect(settleReviews([r], [approved], "n")).toEqual([]);
+  expect(r.ball).toBe("theirs");
+  expect(staleDone([r], Date.now(), 1)).toEqual([]);
+  expect(closeBlocker([r], r.id)).toBeTruthy();
+  const member = { ...r, owes: { to: "primary", since: "n" } };
+  expect(releaseUnasked([member], () => false).rows[0].ball).toBe("theirs");
+  expect(() => applyReply(member, "", [], () => true, "n")).toThrow("awaiting review");
+  for (const activity of [r.activity, "2.0"]) {
+    expect(merge([r], [{ ...r, activity, ball: "done" }], "n").rows[0].ball).toBe("theirs");
+  }
+});
+
+test("pending checks remain tracked, actionable recommendations resume, and errors go to recovery", () => {
+  const asked = { ...changes, ask: { task: "t" }, relevance: { verdict: "relevant" } };
+  const waiting = { ...asked, status: "waiting_ci", live: { ...live, checks: [{ name: "build", state: "pending" }] } };
+  const jobs = (r: object) => targets([r], () => false, new Set());
+  expect(jobs(waiting)).toEqual([]);
+  expect(jobs({ ...waiting, live: { ...live, checks: [{ name: "build", state: "failure" }] } })).toHaveLength(1);
+  expect(jobs({ ...asked, status: "ready_to_approve" })).toHaveLength(1);
+  expect(jobs({ ...asked, change_request: undefined })).toHaveLength(1);
+  expect(jobs(asked)).toEqual([]);
+  expect(jobs({ ...asked, status: "ready_to_approve", live: { ...live, isDraft: true } })).toEqual([]);
+  const failed = { ...asked, status: "error", last_error: "review write rejected" };
+  expect(jobs(failed)).toEqual([]);
+  expect(errorTargets([failed])[0].members).toEqual([second]);
 });
 
 test("mention phase searches only the recent window", () => {
@@ -64,6 +130,7 @@ test("a re-request reopens a changes_requested row in the review ledger", () => 
   const PR = "https://github.com/example-org/x/pull/105";
   store.setRows(ledger, []);
   const view = () => ({ url: PR, state: "OPEN", isDraft: false, checks: [], baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), updatedAt: "2026-12-03T00:00:00Z" });
+  expect(askReviews([PR], "t1", ledger, () => ({ ...view(), isDraft: true })).asked).toEqual([]);
   expect(askReviews([PR], "t1", ledger, view as any).added).toEqual([PR]);
   const { readLedger, writeLedger } = require("./reviewctl/core.ts");
   const rows = readLedger(ledger);

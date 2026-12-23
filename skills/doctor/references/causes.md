@@ -39,13 +39,13 @@
 - Symptom: `error` with `commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)`.
 - Confirm: `gh pr view URL --json reviews` already shows our CHANGES_REQUESTED review at `change_request.head_sha`, submitted a second before `attempted_at` (a duplicate write; the earlier one stands).
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL`; the row returns to `queued`.
-- Fix: on a 4xx rejection `request-changes` re-reads the PR and settles as `changes_requested` when an identical-head request already stands; `known-errors.ts` id `request-changes-write-rejected-422`.
+- Fix: on a 4xx rejection `request-changes` re-reads the PR and settles as `changes_requested` when an identical-head request already stands; unresolved rejections still need triage.
 
 ## Request-changes write rejected: integration cannot access the resource (HTTP 403)
 - Symptom: `error` with `commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)`.
 - Cause: the GitHub integration identity used for the write lacks access to the target repository or permission to write pull request reviews; this is a permission rejection, not a transient service outage.
 - Recovery: restore the integration's repository access and pull request review write permission, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for every affected row.
-- Fix: `known-errors.ts` id `request-changes-integration-access-403` recognizes this signature so it does not create another triage job. The access grant itself is configured outside this repository.
+- Fix: Unresolved permission errors remain in triage. The access grant itself is configured outside this repository.
 
 ## Evidence path escapes the workspace (foreign ROOT)
 - Symptom: `error` with `evidence_path escapes the workspace` while `evidence_path` is a plain `review-artifacts/records/<name>.json`.
@@ -79,4 +79,4 @@
 - Symptom: this exact marker appears as a ledger `error` while a guarded review withdrawal is in progress.
 - Cause: withdrawal persists the marker before calling GitHub, and the queue can observe that intermediate state before the command records its confirmed result.
 - Recovery: inspect the row's withdrawal receipt and live review state. If the dismissal is confirmed, the withdrawal command has recovered the row to `queued`; if the outcome is genuinely unknown or rejected, its more specific error remains available for triage.
-- Fix: `known-errors.ts` id `withdrawal-started-marker` recognizes only this exact in-flight marker, preventing a separate triage job from racing the guarded command.
+- Fix: Full sync reads the review by ID and checks its URL, commit and DISMISSED state against the saved request. An inconclusive read keeps the write blocked and exposes the error to triage.

@@ -52,7 +52,7 @@ bun app/src/escalation.ts search <words>        # prints a search id; an existin
 bun app/src/security-escalations.ts ask <URL> --reason "<question>" --kind auth --plan-search <id>
 ```
 
-Use `--kind auth` when only the person whose session it was can confirm it, `--kind others` when it concerns someone else's resource. If the gate refuses, the question is not the human's: answer it yourself from the records or leave it under 未確認.
+Use `--kind auth` when only the person whose session it was can confirm it, `--kind others` when it concerns someone else's resource. If the kind or plan search is missing or invalid, correct it, repeat stale searches and retry `ask`. Keep the question under 未確認 and do not act until the required confirmation arrives. For a rate limit or a hand-off, stop as directed by the gate.
 
 ## Record and finish
 
