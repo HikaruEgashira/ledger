@@ -61,7 +61,8 @@ export function ensureTable(db: Database, name: string): void {
   db.exec(`CREATE TABLE IF NOT EXISTS ${name} (key TEXT PRIMARY KEY, pos INTEGER NOT NULL, data BLOB NOT NULL${cols})`);
   db.exec(`CREATE INDEX IF NOT EXISTS ${name}_pos ON ${name} (pos)`);
   for (const c of ["status", "url", "at"]) db.exec(`CREATE INDEX IF NOT EXISTS ${name}_${c} ON ${name} (${c})`);
-  set.add(name);
+  // A rejected answer can roll back a table created during the first read.
+  if (!db.inTransaction) set.add(name);
 }
 
 const dbs = new Map<string, Database>();

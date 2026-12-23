@@ -298,16 +298,17 @@ interface Pending {
   question: string;
   options: string[];
   asked_at: string;
+  question_id: string;
   held: boolean;
 }
 let pending: Pending[] = [];
 // null until the first successful load: an unloaded or failing API must not read as "nothing pending".
 let decisionsError: string | null = "loading…";
 const FIXED: Record<string, string> = { "Close PR": "danger", "Hold": "mute", "Retry": "mute" };
-// Re-render rebuilds cards, so drafts and in-flight state live outside the DOM keyed by url@head.
+// Re-render rebuilds cards, so drafts and in-flight state live outside the DOM keyed by question generation.
 const drafts = new Map<string, string>();
 const sending = new Set<string>();
-const keyOf = (p: Pending) => `${p.url}@${p.head}`;
+const keyOf = (p: Pending) => `${p.url}@${p.head}@${p.question_id}`;
 async function answer(p: Pending, choice: string, custom = false) {
   const key = keyOf(p);
   if (sending.has(key)) return;
@@ -318,7 +319,7 @@ async function answer(p: Pending, choice: string, custom = false) {
     const res = await fetch("/api/decide", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: p.url, head: p.head, choice, custom }),
+      body: JSON.stringify({ url: p.url, head: p.head, question_id: p.question_id, choice, custom }),
     });
     if (!res.ok) throw new Error(await res.text());
     drafts.delete(key);

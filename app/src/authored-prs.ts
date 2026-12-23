@@ -275,6 +275,7 @@ function sync(path: string): AuthoredRow[] {
 // Heads a worker handed to a human (intent change); the PR waits for the human, not the queue.
 const dispatchPath = (ledger: string) => join(dirname(ledger), "authored_dispatched");
 export interface Dispatch {
+  question_id?: string;
   head: string;
   reason: string;
   at: string;
@@ -402,6 +403,7 @@ function writeMap(file: string, body: Record<string, unknown>): void {
 }
 
 export interface PendingDecision {
+  question_id?: string;
   url: string;
   repository: string;
   pr_number: number;
@@ -432,11 +434,28 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
       reason: r.reason,
       head: r.head_sha,
       question: q.reason,
+      question_id: q.question_id ?? Bun.SHA256.hash(JSON.stringify([r.url, q.head, q.at, q.reason, q.options]), "hex"),
       options: [...new Set([...(q.options ?? []), RETRY, CLOSE, HOLD])],
       asked_at: q.at,
       held,
     }))
     .sort((a, b) => Number(a.held) - Number(b.held) || a.asked_at.localeCompare(b.asked_at));
+}
+
+/** Validate the displayed generation before any external action. Serialize with
+ * dispatch writes so the question cannot be replaced between closing and recording. */
+export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close?: () => void): Decision {
+  return store.dbFor(path).transaction(() => {
+    const current = pendingDecisions(readAuthored(path), readDispatched(path), readDecisions(path))
+      .find((p) => p.url === url && p.head === head);
+    if (!questionId || current?.question_id !== questionId) throw new Error("question is stale");
+    const answer = decide(path, url, head, choice, custom);
+    if (!custom && choice === CLOSE) {
+      if (!close) throw new Error("missing PR close operation");
+      close();
+    }
+    return answer;
+  }).immediate();
 }
 
 /** Record an answer; HOLD parks the head, any other choice releases it so the queue picks it up again. */
@@ -584,10 +603,11 @@ export function workerPark(path: string, url: string, note: string, run = gh): P
 function dispatch(path: string, url: string, question: string, options: string[], scope: Gate): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
-  const d = readDispatched(path);
   const reason = gate(url, question, scope);
-  d[url] = { head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
-  writeMap(dispatchPath(path), d);
+  store.updateMap<Dispatch>(dispatchPath(path), (d) => {
+    d[url] = { question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
+    return d;
+  });
   console.log(`dispatched\t${url}`);
 }
 

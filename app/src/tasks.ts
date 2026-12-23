@@ -61,6 +61,7 @@ export interface TaskRow {
   followed_activity?: string;
   follow_ups?: number;
   question?: string;
+  question_id?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
   /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
@@ -375,7 +376,7 @@ export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
 export function dispatchQuestion(r: TaskRow, question: string, options: string[], at: string): TaskRow {
   if (r.ball === "human" && !r.answer && r.question === question &&
       JSON.stringify(r.options ?? []) === JSON.stringify(options)) return r;
-  return { ...r, ball: "human", question, options, answer: undefined, follow_up_at: undefined,
+  return { ...r, ball: "human", question, question_id: crypto.randomUUID(), options, answer: undefined, follow_up_at: undefined,
     rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
 }
 
@@ -421,7 +422,12 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   return out;
 }
 
+// Legacy rows have no UUID. Bind their displayed version to the stored question and answer.
+const taskQuestionId = (r: TaskRow) =>
+  Bun.SHA256.hash(JSON.stringify([r.id, r.question_id, r.question, r.options, r.answer?.at]), "hex");
+
 export interface PendingTask {
+  question_id: string;
   id: string;
   url: string;
   source: Source;
@@ -442,6 +448,7 @@ export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
       axis: r.axis,
       title: r.title,
       question: r.question!,
+      question_id: taskQuestionId(r),
       options: [...new Set([...(r.options ?? []), RETRY, HOLD])],
       held: r.answer?.choice === HOLD,
     }));
@@ -480,9 +487,10 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow, worker?: {
 }
 
 export const historyPath = (ledger: string) => join(dirname(ledger), "task_decisions");
-export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human"): TaskRow {
+export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human", questionId?: string): TaskRow {
   return update(path, id, (r) => {
-    if (r.ball !== "human" || !r.question) throw new Error("question is stale");
+    if (r.ball !== "human" || !r.question || (questionId !== undefined &&
+        (questionId !== taskQuestionId(r) || (r.answer && r.answer.choice !== HOLD)))) throw new Error("question is stale");
     const allowed = [...(r.options ?? []), RETRY, HOLD];
     const c = choice.trim();
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
