@@ -1262,7 +1262,7 @@ export const WITHDRAWAL_STARTED = "guarded review withdrawal started; write outc
 export function syncRetriesError(row: Obj): boolean {
   const error = String(row.last_error ?? "");
   return UNAVAILABLE_RE.test(error) || evidenceErrorRetryable(row) || REPO_UNRESOLVED_RE.test(error) ||
-    (error === WITHDRAWAL_STARTED && row.withdrawal?.write_outcome === "unknown" && !row.live?.isDraft);
+    row.withdrawal?.write_outcome === "unknown";
 }
 
 type ReadReview = (url: string, id: number) => Obj;
@@ -1277,7 +1277,7 @@ const readReview: ReadReview = (url, id) => {
   return review;
 };
 
-/** A crash can leave the pre-write receipt behind. Only an exact dismissal settles it. */
+/** A crash can leave the pre-write receipt behind. An exact read distinguishes a dismissal from a still-standing review. */
 function reconcileWithdrawal(row: Obj, read: ReadReview): boolean {
   const w = row.withdrawal, cr = row.change_request;
   if (!isInt(w.review_id) || w.review_id < 1 || !isSha(w.head_sha) || !isSha(w.base_sha) ||
@@ -1286,9 +1286,13 @@ function reconcileWithdrawal(row: Obj, read: ReadReview): boolean {
       cr.head_sha !== w.head_sha || cr.base_sha !== w.base_sha ||
       cr.write_outcome !== "confirmed" || cr.verification !== "confirmed") return false;
   const review = read(row.url, w.review_id);
-  if (review.id !== w.review_id || review.html_url !== w.review_url || review.commit_id !== w.head_sha ||
-      review.state !== "DISMISSED" || !review.node_id) return false;
+  if (review.id !== w.review_id || review.html_url !== w.review_url || review.commit_id !== w.head_sha) return false;
   const at = timestamp();
+  if (review.state === "CHANGES_REQUESTED") {
+    Object.assign(w, { verification: "write-rejected", write_outcome: "rejected", live_review_state: review.state, verified_at: at });
+    return true;
+  }
+  if (review.state !== "DISMISSED" || !review.node_id) return false;
   Object.assign(w, { verification: "confirmed", write_outcome: "confirmed", response_node_id: review.node_id,
     live_review_state: review.state, verified_at: at });
   Object.assign(cr, { verification: "withdrawn", withdrawn_at: at });
@@ -1351,11 +1355,12 @@ export function syncRows(
         live = viewer(row.url);
       }
       stalled = 0;
-      if (row.withdrawal?.write_outcome === "unknown") {
+      delete row.repo_unresolved_repeated;
+      if (live.state === "OPEN" && row.withdrawal?.write_outcome === "unknown") {
         validateLive(row, live);
-        if (live.isDraft || !reconcileWithdrawal(row, opts.readReview ?? readReview)) {
+        if (!reconcileWithdrawal(row, opts.readReview ?? readReview)) {
           row.status = "error";
-          row.last_error = "guarded review withdrawal outcome is unknown: dismissal not verified";
+          row.last_error = "guarded review withdrawal outcome is unknown: exact review not verified";
           events.push({ event: "SYNC_FAILED", url: row.url, error: row.last_error });
           continue;
         }
@@ -1378,7 +1383,12 @@ export function syncRows(
       const repeated = row.status === "error" && row.last_error === message;
       row.last_error = message;
       row.status = "error";
-      if (!repeated) events.push({ event: "SYNC_FAILED", url: row.url, error: message });
+      if (!repeated || selectedUrl) events.push({ event: "SYNC_FAILED", url: row.url, error: message });
+      if (REPO_UNRESOLVED_RE.test(message)) {
+        if (repeated) row.repo_unresolved_repeated = true;
+        continue;
+      }
+      if (row.withdrawal?.write_outcome === "unknown") continue;
       events.push({ event: "SYNC_HALTED", url: row.url, skipped: targets.length - i - 1 });
       break;
     }

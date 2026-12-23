@@ -45,7 +45,7 @@ export const KNOWN_ERRORS: KnownError[] = [
   {
     id: "repo-unresolved-transient",
     handling: "GitHub answers a token or auth glitch with 'Could not resolve to a Repository' for an existing repo; sync retries these rows itself (REPO_UNRESOLVED_RE) and they return to queued.",
-    match: (r) => REPO_UNRESOLVED_RE.test(err(r)),
+    match: (r) => !r.repo_unresolved_repeated && REPO_UNRESOLVED_RE.test(err(r)),
   },
 ];
 

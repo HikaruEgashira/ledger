@@ -535,4 +535,17 @@ theorem task_settled_iff (pendingIntake : Bool) (results : List Bool) :
       pendingIntake = false ∧ results ≠ [] ∧ ∀ b ∈ results, b = true := by
   cases results <;> simp [taskSettled, List.all_eq_true]
 
+inductive Withdrawal | terminal | confirmed | rejected | unknown
+  deriving DecidableEq
+
+def reconcileWithdrawal (isOpen exact dismissed standing : Bool) : Withdrawal :=
+  if !isOpen then .terminal else if !exact then .unknown else if dismissed then .confirmed
+  else if standing then .rejected else .unknown
+
+theorem withdrawal_unknown_unless_exact (d s : Bool) :
+    reconcileWithdrawal true false d s = .unknown := by rfl
+
+theorem withdrawal_standing_rejected :
+    reconcileWithdrawal true true false true = .rejected := by rfl
+
 end Formal.Review
