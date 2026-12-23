@@ -102,6 +102,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RC4 | 死んだ worker が running のまま残ることはない | `Formal.Reconcile.dead_not_running` | 同上 |
 | RC5 | 結論を負うレビューは、どんな状態から来ても done で閉じない | `Formal.Reconcile.owed_not_done` | 同上、`holdSettles` |
 | RC6 | 照合は予算を使わない（attempts が増えるのは開始時だけ） | `Formal.Reconcile.attempts_not_grow` | 同上 |
+| RC7 | 未復旧のエラー群は調査が正常終了しても待機か試行上限になり、完了にはならない | `Formal.Reconcile.unresolved_triage_not_done` | `queue.ts` の `plan`、`error-triage.test.ts` |
 | A1 | draft の自分の PR は常に draft と分類され、作者の番になる | `Formal.Authored.draft_authors_turn` | `authored.ts` `classify`、`ball` |
 | A2 | merge 可能なのは、draft でなく、conflict がなく、GitHub が branch protection（CODEOWNERS・必要承認数を含む）を満たすと判定したときに限る（同値） | `Formal.Authored.mergeable_iff` | 同上 |
 | A3 | GitHub が通していない間、承認でないレビューへの応答は他の待ちより先に作者の番になる | `Formal.Authored.unanswered_review_authors_turn` | 同上 |

@@ -17,7 +17,7 @@ const nodes: Node[] = [
   { id: "queued", col: 2, row: 2, phase: "review" },
   { id: "changes_requested", col: 2, row: 3, phase: "review" },
   { id: "ready_to_approve", col: 3, row: 2, phase: "review" },
-  { id: "error", col: 3, row: 3, phase: "review", note: "一時的な失敗だけ再同期" },
+  { id: "error", col: 3, row: 3, phase: "review", note: "再同期・取り下げ照合・調査" },
   { id: "approval_pending_verification", col: 4, row: 2, phase: "decided" },
   { id: "escalation", col: 4, row: 3, phase: "decided", note: "escalate runner が決着" },
   { id: "approved", col: 5, row: 2, phase: "decided" },

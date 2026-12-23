@@ -1,4 +1,4 @@
-// Ledger `error` rows go to one top-priority triage job per error signature; known errors never reach an agent.
+// Ledger `error` rows go to one top-priority triage job per error signature; full sync owns retryable errors.
 import { KNOWN_ERRORS, knownError, type KnownError } from "./known-errors.ts";
 import { skillRef } from "./lib/extensions.ts";
 
@@ -75,5 +75,5 @@ export function triagePrompt(t: { url: string; members?: string[]; error?: strin
       "Use deliveryctl.ts replan once only with evidence of the correct path. Keep the approved environment and monitoring and recovery requirements. Do not edit the ledger directly.";
   return `Read ${skillRef(TRIAGE_SKILL)} and triage exactly this ledger error group (${t.url}), skipping the scan: last_error ${JSON.stringify(t.error ?? "")} on ${(t.members ?? []).join(" ")}. ` +
     "Diagnose the shared cause once, recover every listed row, and fix recurring causes in code. " +
-    "Then add a deterministic predicate for this error to app/src/known-errors.ts (id, handling, match over the row) with a case in known-errors.test.ts, so it is never triaged again.";
+    "Verify recovery for each row. Keep unresolved errors visible unless full sync retries them. Reconcile unknown writes with read-only GitHub evidence before retrying.";
 }

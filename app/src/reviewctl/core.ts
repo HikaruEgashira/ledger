@@ -1205,6 +1205,45 @@ export function evidenceErrorRetryable(row: Obj): boolean {
   return EVIDENCE_MISSING_RE.test(e) || (EVIDENCE_ESCAPE_RE.test(e) && evidencePathConfined(row.evidence_path));
 }
 
+export const WITHDRAWAL_STARTED = "guarded review withdrawal started; write outcome is not yet confirmed";
+
+export function syncRetriesError(row: Obj): boolean {
+  const error = String(row.last_error ?? "");
+  return UNAVAILABLE_RE.test(error) || evidenceErrorRetryable(row) || REPO_UNRESOLVED_RE.test(error) ||
+    (error === WITHDRAWAL_STARTED && row.withdrawal?.write_outcome === "unknown" && !row.live?.isDraft);
+}
+
+type ReadReview = (url: string, id: number) => Obj;
+
+const readReview: ReadReview = (url, id) => {
+  const [repo, number] = parsePrUrl(url);
+  const result = runGh(["api", "--method", "GET", `repos/${repo}/pulls/${number}/reviews/${id}`]);
+  if (result === "timeout") throw new GhTimeout("gh pr view timed out reading withdrawal");
+  if (result.returncode) throw new ReviewCtlError(result.stderr.trim() || "cannot read withdrawal review");
+  const review = JSON.parse(result.stdout);
+  if (!isObj(review)) throw new ReviewCtlError("invalid withdrawal review");
+  return review;
+};
+
+/** A crash can leave the pre-write receipt behind. Only an exact dismissal settles it. */
+function reconcileWithdrawal(row: Obj, read: ReadReview): boolean {
+  const w = row.withdrawal, cr = row.change_request;
+  if (!isInt(w.review_id) || w.review_id < 1 || !isSha(w.head_sha) || !isSha(w.base_sha) ||
+      w.review_url !== `${row.url}#pullrequestreview-${w.review_id}` ||
+      cr?.review_url !== w.review_url || cr.review_id !== w.review_id ||
+      cr.head_sha !== w.head_sha || cr.base_sha !== w.base_sha ||
+      cr.write_outcome !== "confirmed" || cr.verification !== "confirmed") return false;
+  const review = read(row.url, w.review_id);
+  if (review.id !== w.review_id || review.html_url !== w.review_url || review.commit_id !== w.head_sha ||
+      review.state !== "DISMISSED" || !review.node_id) return false;
+  const at = timestamp();
+  Object.assign(w, { verification: "confirmed", write_outcome: "confirmed", response_node_id: review.node_id,
+    live_review_state: review.state, verified_at: at });
+  Object.assign(cr, { verification: "withdrawn", withdrawn_at: at });
+  row.evidence_path = row.evidence_sha256 = null;
+  return true;
+}
+
 export interface Outage {
   error: string;
   last_probe_ms: number;
@@ -1239,12 +1278,12 @@ export function syncRows(
   rows: Obj[],
   selectedUrl: string | null,
   viewer: Viewer = (u) => ghView(u),
-  opts: { now?: Micros; root?: string } = {},
+  opts: { now?: Micros; root?: string; readReview?: ReadReview } = {},
 ): Event[] {
   const events: Event[] = [];
   const targets = selectedUrl
     ? [findRow(rows, selectedUrl)]
-    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || UNAVAILABLE_RE.test(r.last_error ?? "") || evidenceErrorRetryable(r) || REPO_UNRESOLVED_RE.test(r.last_error ?? ""))); // PR-specific errors resume only via --url
+    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || syncRetriesError(r))); // PR-specific errors resume only via --url
   let stalled = 0;
   for (const [i, row] of targets.entries()) {
     if (stalled >= 2) {
@@ -1260,6 +1299,15 @@ export function syncRows(
         live = viewer(row.url);
       }
       stalled = 0;
+      if (row.withdrawal?.write_outcome === "unknown") {
+        validateLive(row, live);
+        if (live.isDraft || !reconcileWithdrawal(row, opts.readReview ?? readReview)) {
+          row.status = "error";
+          row.last_error = "guarded review withdrawal outcome is unknown: dismissal not verified";
+          events.push({ event: "SYNC_FAILED", url: row.url, error: row.last_error });
+          continue;
+        }
+      }
       events.push(...applyLive(row, live, opts));
     } catch (e) {
       // Transient stall: keep the last known status; gate/approve re-fetch live state anyway.
@@ -1292,9 +1340,20 @@ type Outcome = { live: Obj } | { error: unknown };
  * Full-ledger sync split so GitHub is fetched without the ledger lock (call on an unlocked read);
  * the returned apply replays those fetches under the lock on a fresh read.
  */
-export function prefetchSync(rows: Obj[], viewer: Viewer = (u) => ghView(u)): (fresh: Obj[]) => Event[] {
+export function prefetchSync(rows: Obj[], viewer: Viewer = (u) => ghView(u), read: ReadReview = readReview): (fresh: Obj[]) => Event[] {
   const before = new Map(rows.map((r) => [r.url as string, stableStringify(r)]));
   const outcomes = new Map<string, Outcome[]>();
+  // Replay the read under the lock, including failures, without a second GitHub request.
+  const reviews = new Map<string, Outcome>();
+  const cachedReview: ReadReview = (url, id) => {
+    if (!reviews.has(url)) {
+      try { reviews.set(url, { live: read(url, id) }); }
+      catch (error) { reviews.set(url, { error }); }
+    }
+    const result = reviews.get(url)!;
+    if ("error" in result) throw result.error;
+    return result.live;
+  };
   syncRows(structuredClone(rows), null, (url) => {
     const log = outcomes.get(url) ?? [];
     outcomes.set(url, log);
@@ -1306,7 +1365,7 @@ export function prefetchSync(rows: Obj[], viewer: Viewer = (u) => ghView(u)): (f
       log.push({ error });
       throw error;
     }
-  });
+  }, { readReview: cachedReview });
   return (fresh) => {
     // Rows another writer changed during the fetch keep their state until the next pass.
     const same = fresh.filter((r) => outcomes.has(r.url) && before.get(r.url) === stableStringify(r));
@@ -1315,7 +1374,7 @@ export function prefetchSync(rows: Obj[], viewer: Viewer = (u) => ghView(u)): (f
       if (!next) throw new GhTimeout(`no prefetched live state: ${url}`);
       if ("error" in next) throw next.error;
       return next.live;
-    });
+    }, { readReview: cachedReview });
   };
 }
 

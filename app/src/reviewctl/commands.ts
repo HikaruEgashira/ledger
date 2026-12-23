@@ -14,6 +14,7 @@ import { handOff } from "../escalation.ts";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
+  WITHDRAWAL_STARTED,
   approvalBody,
   DEFAULT_LEDGER,
   deliveryPlanDigest,
@@ -676,7 +677,7 @@ export function commandWithdraw(args: Args): void {
       });
       return null;
     }
-    if (same && previous.write_outcome === "unknown") {
+    if (previous.write_outcome === "unknown") {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError(
         "the guarded review withdrawal has an unknown outcome; verify it externally before retrying",
@@ -728,7 +729,7 @@ export function commandWithdraw(args: Args): void {
       };
       row.withdrawal = withdrawal;
       row.status = "error";
-      row.last_error = "guarded review withdrawal started; write outcome is not yet confirmed";
+      row.last_error = WITHDRAWAL_STARTED;
       writeLedger(args.ledger, rows);
       let result, response;
       try {

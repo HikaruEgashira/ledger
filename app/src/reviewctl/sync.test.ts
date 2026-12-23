@@ -1,8 +1,9 @@
+import { errorTargets } from "../error-triage.ts";
 import { describe, expect, it } from "bun:test";
 import {
   ReviewCtlError,
 } from "../lib/util.ts";
-import { GhTimeout, monitorWithOutage, OUTAGE_PROBE_MS, outageProbeDue, prefetchSync, syncRows } from "./core.ts";
+import { WITHDRAWAL_STARTED, GhTimeout, monitorWithOutage, OUTAGE_PROBE_MS, outageProbeDue, prefetchSync, syncRows } from "./core.ts";
 
 const row = (n: number) => ({ url: `https://github.com/example-org/x/pull/${n}`, status: "queued" });
 const stall = () => {
@@ -228,5 +229,55 @@ describe("syncRows on error rows", () => {
     const tampered = { ...row(4), ...esc, evidence_path: "../a.json" };
     syncRows([foreign, tampered], null, viewer);
     expect([...new Set(viewed)]).toEqual([foreign.url]);
+  });
+});
+
+describe("interrupted withdrawal", () => {
+  const base = "a".repeat(40), head = "b".repeat(40), url = row(1).url;
+  const ref = { review_id: 7, review_url: url + "#pullrequestreview-7", head_sha: head, base_sha: base };
+  const live = { url, state: "OPEN", baseRefOid: base, headRefOid: head, checks: [], isDraft: false };
+  const receipt = { id: 7, html_url: ref.review_url, state: "DISMISSED", commit_id: head, node_id: "review" };
+  const interrupted = () => ({
+    url, status: "error", last_error: WITHDRAWAL_STARTED,
+    change_request: { ...ref, verification: "confirmed", write_outcome: "confirmed" },
+    withdrawal: { ...ref, write_outcome: "unknown" },
+  });
+  it("uses a single read and settles only the exact review, even if the PR moved", () => {
+    const r = interrupted();
+    let calls = 0;
+    expect(errorTargets([r])).toEqual([]);
+    const apply = prefetchSync([r], () => ({ ...live, headRefOid: "c".repeat(40) }), (u, id) => {
+      calls++;
+      expect([u, id]).toEqual([url, 7]);
+      return receipt;
+    });
+    expect(calls).toBe(1);
+    apply([r]);
+    expect(calls).toBe(1);
+    expect(r).toMatchObject({ status: "queued", last_error: null, change_request: { verification: "withdrawn" },
+      withdrawal: { write_outcome: "confirmed", verification: "confirmed" } });
+  });
+  it("keeps a concurrent update made while reading", () => {
+    const r = interrupted();
+    const apply = prefetchSync([r], () => live, () => receipt);
+    r.last_error = "new failure";
+    apply([r]);
+    expect(r.withdrawal.write_outcome).toBe("unknown");
+    expect(r.last_error).toBe("new failure");
+  });
+  it.each([{ id: 8 }, { commit_id: base }, { html_url: "elsewhere" }, { state: "CHANGES_REQUESTED" }])(
+    "keeps an inconclusive write blocked and visible for triage (%j)", (patch) => {
+      const r = interrupted();
+      const readReview = () => ({ ...receipt, ...patch });
+      expect(syncRows([r], null, () => live, { readReview })[0].event).toBe("SYNC_FAILED");
+      expect(r.withdrawal.write_outcome).toBe("unknown");
+      expect(errorTargets([r])).toHaveLength(1);
+      expect(syncRows([r], url, () => live, { readReview })[0].event).toBe("SYNC_FAILED");
+    });
+  it("retries a read outage without clearing the unknown receipt", () => {
+    const r = interrupted();
+    const apply = prefetchSync([r], () => live, () => { throw new ReviewCtlError("HTTP 502"); });
+    expect(apply([r])[0].event).toBe("SYNC_UNAVAILABLE");
+    expect(r).toEqual(interrupted());
   });
 });

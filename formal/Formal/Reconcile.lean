@@ -164,4 +164,13 @@ theorem attempts_not_grow (j : Job) (t : Target) (r : Job) (h : step (some j) (s
       refine Nat.le_trans (settle_attempts _ _) ?_
       split <;> simp
 
+/-- The queue's post-processing of a clean exit while the error group is still present. -/
+def unresolvedTriage (attempts : Nat) : JState :=
+  if attempts ≥ MAX_ATTEMPTS then .exhausted else .waiting
+
+/-- Spec RC7: diagnosis alone cannot settle a group whose error persists. -/
+theorem unresolved_triage_not_done (attempts : Nat) : unresolvedTriage attempts ≠ .done := by
+  unfold unresolvedTriage
+  split <;> simp
+
 end Formal.Reconcile
