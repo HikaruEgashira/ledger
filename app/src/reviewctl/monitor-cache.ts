@@ -19,7 +19,7 @@ export const MAX_AGE_MS = 15 * 60_000;
 /** Age refreshes per tick, oldest first; unbounded refreshes made a tick outlast MAX_AGE and re-view every row each tick. */
 export const AGE_REFRESHES_PER_TICK = 40;
 /** Aliases per probe request; GitHub caps node count per query, and one request per tick is the goal. */
-const CHUNK = 25;
+export const CHUNK = 25;
 const MIN_SPLIT = 6;
 
 export type Entry = { fp: string | null; at: number; live: Obj };
@@ -91,22 +91,21 @@ export function writeCache(path: string, cache: Cache): void {
   store.setMap(path, cache);
 }
 
-/** A viewer that serves unchanged rows from `prior` and records every row it served into `next`. The probe runs
- * once, on the first call, for the cached URLs among `candidates`. */
+/** A viewer that serves unchanged rows from `prior` and records every row it served into `next`. Candidates are probed
+ * a chunk at a time as the rows are reached, uncached ones too, so a first view already stores its fingerprint. */
 export function cachedViewer(prior: Cache, next: Cache, candidates: string[], view: Viewer, probe: Probe = ghProbe, now = Date.now()): Viewer {
-  let fps: Record<string, string> | null = null;
-  let refresh = new Set<string>();
+  const fps: Record<string, string> = {};
+  const chunkOf = new Map(candidates.map((u, i) => [u, Math.floor(i / CHUNK)]));
+  const probed = new Set<number>();
+  const aged = candidates.filter((u) => prior[u] && now - prior[u].at >= MAX_AGE_MS);
+  const refresh = new Set(aged.sort((a, b) => prior[a].at - prior[b].at).slice(0, AGE_REFRESHES_PER_TICK));
   return (url) => {
-    if (fps === null) {
-      const known = candidates.filter((u) => prior[u]);
+    const chunk = chunkOf.get(url);
+    if (chunk !== undefined && !probed.has(chunk)) {
+      probed.add(chunk);
       try {
-        fps = known.length ? probe(known) : {};
-      } catch {
-        fps = {};
-      }
-      const f = fps;
-      const aged = known.filter((u) => f[u] != null && prior[u].fp === f[u] && now - prior[u].at >= MAX_AGE_MS);
-      refresh = new Set(aged.sort((a, b) => prior[a].at - prior[b].at).slice(0, AGE_REFRESHES_PER_TICK));
+        Object.assign(fps, probe(candidates.slice(chunk * CHUNK, (chunk + 1) * CHUNK)));
+      } catch {}
     }
     const fp = fps[url] ?? null;
     const hit = prior[url];

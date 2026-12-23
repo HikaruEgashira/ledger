@@ -1510,6 +1510,9 @@ export function monitorWithOutage(
 export const isMergeReady = (live: Obj): boolean =>
   live.mergeable === "MERGEABLE" && live.mergeStateStatus === "CLEAN" && live.reviewDecision === "APPROVED" && isBlank(live.isDraft);
 
+/** Rows a full sync views. PR-specific errors resume only via --url. */
+export const syncable = (r: Obj): boolean => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || syncRetriesError(r));
+
 export function syncRows(
   rows: Obj[],
   selectedUrl: string | null,
@@ -1519,7 +1522,7 @@ export function syncRows(
   const events: Event[] = [];
   const targets = selectedUrl
     ? [findRow(rows, selectedUrl)]
-    : rows.filter((r) => ACTIVE_STATUSES.has(r.status) && (r.status !== "error" || syncRetriesError(r))); // PR-specific errors resume only via --url
+    : rows.filter(syncable);
   let stalled = 0;
   for (const [i, row] of targets.entries()) {
     if (stalled >= 2) {

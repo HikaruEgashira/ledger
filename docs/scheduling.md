@@ -8,6 +8,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 - 間隔は「base × ピーク時の頻度 ÷ 現在の時刻の頻度」で決まり、base（`--interval`、既定 60 秒）以上、5 分（`app/src/server.ts` の `MAX_LOOP_MS`）以下に収める。base 自体も上限を超えない。
 - 各時刻の頻度は前後の時刻と疑似イベント 1 件でならす。プロファイルは 1 時間ごとに作り直す。
 - この間隔に従うのは、authored PR の同期ループ、delivery の照合ループ、security・monitor・merge・deployment・nudge・ログ取り込みを回すループである。monitor は台帳の merge commit と GitHub の MERGED 記録が一致した配信追跡中の PR を再取得しない。リリース結果は delivery が引き続き照合する。間隔は次の巡回までの待ち時間で、処理時間や取得障害、起動枠の待ち時間は含まない。
+- monitor は CI が pending の PR、同期が古い PR の順に 25 件ずつ取得し、そのつど台帳とキャッシュへ保存する。障害や再起動で途切れても取得済みの結果は残り、次の巡回は同期が古い PR から続ける。
 
 ## 定期ジョブ
 
@@ -18,7 +19,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | `direct-sync`、`mention-sync`、`team-poller`、`decide-gh` | 1 分 |
 | `task-sync` | 4 分 |
 | `issue-sync`（GitHub Issue を指す task を、Issue の close に合わせて agent なしで `done` にする。connector のない source の未完了 task も `logs/review-issue-sync.error.log` に出す） | 10 分 |
-| `request-sync`（monitor とは別の全件同期） | 10 分 |
+| `request-sync`（レビュー依頼の全件検索。台帳の同期は monitor と同じ処理とキャッシュを使う） | 10 分 |
 | `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける） | 10 分 |
 | `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Sync direct GitHub review requests into the action-scope review ledger.
+import { monitorTick } from "./reviewctl/commands.ts";
 import { type Program, runProgram } from "./lib/cli.ts";
 import { escapeRe, localConfig, org } from "./lib/org.ts";
 import {
@@ -22,7 +23,6 @@ import {
   ghView,
   isSha,
   newRow,
-  prefetchSync,
   readLedger,
   syncRows,
   writeLedger,
@@ -312,13 +312,7 @@ export function dedupeByUrl(requests: Obj[]): Obj[] {
 }
 
 function syncLedger(): void {
-  const apply = prefetchSync(readLedger(DEFAULT_LEDGER));
-  const events = withLedgerLock(DEFAULT_LEDGER, () => {
-    const rows = readLedger(DEFAULT_LEDGER);
-    const out = apply(rows);
-    writeLedger(DEFAULT_LEDGER, rows);
-    return [...out, { event: "SYNC_COMPLETE", records: rows.length }];
-  });
+  const events = [...monitorTick(DEFAULT_LEDGER), { event: "SYNC_COMPLETE", records: readLedger(DEFAULT_LEDGER).length }];
   for (const event of events) printJson({ ...event, source: "ledger" });
 }
 
