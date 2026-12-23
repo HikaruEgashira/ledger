@@ -31,7 +31,7 @@ Follow the item through the pipeline and stop at the first stage that did not do
 3. Execution: if the job failed, read its session in `logs/review-poller/worker.log` by `session_id`. A last result with `duration_api_ms":0` means the worker never reached the API (login, network).
 4. Verdict: if the job finished, read why the ledger did not advance (`decision.reasons`, `last_error`).
 
-Ledger `error` rows do not wait for a scan: the queue starts one top-priority `triage:<hash>` job per error signature (URLs, SHAs, numbers and quoted values masked, see `app/src/error-triage.ts`), listing every row with that error. Errors matched by a predicate in `app/src/known-errors.ts` never start a triage. When a triage job finds the cause, add a predicate there (`id`, `handling`, `match(row)`) with a test case in `known-errors.test.ts`, so the next occurrence is decided by code.
+Ledger `error` rows do not wait for a scan: the queue starts one top-priority `triage:<hash>` job per error signature (URLs, SHAs, numbers and quoted values masked, see `app/src/error-triage.ts`), listing every row with that error. Full sync handles errors matched by `app/src/known-errors.ts`. Verify recovery for each row. A diagnosis alone leaves the group eligible for retry with the queue’s usual backoff and attempt budget. For an unknown withdrawal, sync reads the exact GitHub review. Keep the write blocked until its outcome is verified.
 
 Check `references/causes.md` for causes seen before. When the cause is new, append it there: symptom, how to confirm, recovery, and the code fix if one landed.
 

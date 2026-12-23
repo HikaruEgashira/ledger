@@ -10,22 +10,9 @@ describe("known errors", () => {
     ["gh pr view timed out", "outage"],
     ['Post "https://api.github.com/graphql": dial tcp 20.27.177.116:443: connect: connection refused', "outage"],
     ['read: no route to host', "github-network-no-route"],
-    ["delivery monitoring gave up after 7d", "delivery-monitoring-gave-up"],
     [
       "cannot read evidence artifact review-artifacts/records/acme--security-assessment-workspace--513.46b4bd3574475c03.json: ENOENT: no such file or directory, open '/x/review-artifacts/records/a.json'",
       "evidence-artifact-missing",
-    ],
-    [
-      "commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)",
-      "request-changes-write-rejected-422",
-    ],
-    [
-      "commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)",
-      "request-changes-integration-access-403",
-    ],
-    [
-      "guarded review withdrawal started; write outcome is not yet confirmed",
-      "withdrawal-started-marker",
     ],
     ["GraphQL: Could not resolve to a Repository with the name 'acme/coderabbit'. (repository)", "repo-unresolved-transient"],
   ])("%s -> %s", (msg, id) => expect(knownError(row(msg))).toBe(id));

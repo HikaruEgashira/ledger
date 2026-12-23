@@ -17,7 +17,7 @@ import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
-import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { errorTargets, TRIAGE_PREFIX, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, reviewAgents } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
@@ -218,6 +218,15 @@ export function plan(
   let succeeded = false;
   for (const [url, job] of Object.entries(queue)) {
     const r = reconcileJob(job, want.get(url), now, alive, (e) => console.log(JSON.stringify(e)));
+    // An error group still present after a clean worker exit has not recovered.
+    const target = want.get(url);
+    if (target?.kind === "triage" && !url.startsWith(TRIAGE_PREFIX + "replan:") && r.job?.state === "done") {
+      const exhausted = r.job.attempts >= MAX_ATTEMPTS;
+      next[url] = { ...r.job, members: target.members, error: target.error,
+        state: exhausted ? "exhausted" : "waiting",
+        next_at: exhausted ? undefined : new Date(now + BACKOFF_MS).toISOString() };
+      continue;
+    }
     succeeded ||= r.succeeded;
     if (r.job) next[url] = r.job as Job;
     if (r.job?.kind === "authored" && r.job.state === "exhausted" && job.state !== "exhausted")
