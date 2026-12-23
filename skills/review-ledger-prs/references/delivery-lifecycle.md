@@ -191,7 +191,7 @@ the approved procedure, verification and current evidence in the ledger.
 The board and doctor group PRs sharing a release attempt. A successful
 successor or recovery clears the request. No GitHub notification is sent.
 Use a corrective PR for code fixes. Only open an Issue for a code change
-that hikaevi can implement with a named target and clear acceptance criteria.
+that an automated coding agent can implement with a named target and clear acceptance criteria.
 The owner or an interactive agent performs the production action. The handoff
 does not satisfy a recovery receipt or a human-only decision.
 

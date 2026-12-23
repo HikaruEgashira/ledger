@@ -430,7 +430,7 @@ For every `merged_waiting_release` row:
    hands production actions to the owner or interactive agent via
    `bun app/src/deliveryctl.ts dispatch <PR_URL> --reason-code production-action --execute`.
    Keep these requests in the ledger. Open a corrective PR for code fixes.
-   Only file an Issue if hikaevi can implement a specified code change with
+   Only file an Issue if an automated coding agent can implement a specified code change with
    clear acceptance criteria. Leave rollback, production changes,
    merging and workflow reruns outside the job. Verify any observed recovery
    and record its evidence, post-recovery observation and postmortem.
