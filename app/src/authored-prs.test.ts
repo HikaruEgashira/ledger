@@ -451,3 +451,49 @@ test("an answered review goes back to its reviewer before a worker may wait for 
   expect(posts).toHaveLength(1);
   expect(workerPark(path, url, "waits: approval", run).note).toBe("waits: approval");
 });
+
+import { merge } from "./authored-prs.ts";
+test("retry transient auto-merge failures after cooldown, using fresh mergeability and owner intent", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "enable-")), path = pj(dir, "authored_prs");
+  const failures = pj(dir, "authored_auto_merge_failed");
+  const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" },
+    repository: { nameWithOwner: "o/r", defaultBranchRef: { name: "main" } }, baseRefName: "main", headRefName: "topic",
+    mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED" };
+  writeAuthored(path, [toRow(live, "")]);
+  store.setMap(failures, { u: "a" });
+  let error = "timeout", extra = {};
+  const writes: string[][] = [];
+  const run = (args: string[]) => {
+    if (args[0] === "api") return JSON.stringify({ data: { viewer: { login: "me" }, repository: { viewerDefaultMergeMethod: "SQUASH", pullRequest: { ...live, ...extra } } } });
+    writes.push(args);
+    if (error) throw new Error(error);
+    return "";
+  };
+  const tick = () => merge(path, [], true, run);
+  for (error of ["timeout", "Pull request is in clean status"]) {
+    expect(tick()).toBe(1);
+    expect(store.map(failures).u.retryAt).toBeGreaterThan(Date.now());
+    expect(tick()).toBe(0);
+    store.setMap(failures, { u: { head: "a", retryAt: Date.now() - 1 } });
+  }
+  expect(writes).toHaveLength(2);
+  error = "Auto-merge is not allowed for this repository";
+  expect(tick()).toBe(1);
+  expect(store.map(failures).u.retryAt).toBeNull();
+  tick();
+  expect(writes).toHaveLength(3);
+  error = "";
+  live.mergeStateStatus = "CLEAN";
+  writeAuthored(path, [toRow(live, "")]);
+  extra = { timelineItems: { nodes: [{ __typename: "AutoMergeDisabledEvent", actor: { login: "me" } }] } };
+  tick();
+  extra = { headRefOid: "b" };
+  tick();
+  extra = {};
+  expect(writes).toHaveLength(3);
+  tick();
+  expect(writes.at(-1)).toEqual(["pr", "merge", "u", "--squash", "--match-head-commit", "a"]);
+  park(path, "u", "Hold", true);
+  tick();
+  expect(writes).toHaveLength(4);
+});
