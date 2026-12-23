@@ -109,3 +109,26 @@ it("checks a REST receipt against its GitHub node, rejecting dismissed and unbou
   delete saved.approval.standing_login;
   expect(mergeCandidate(saved, live())).not.toBeNull();
 });
+
+import { bindLegacyReviews } from "./core.ts";
+import { verifiedStage } from "./deployments.ts";
+import { settledReview } from "../task-reviews.ts";
+it("binds pre-node-ID approvals on refresh and shares revocation across task, deployment and merge", () => {
+  const at = "2026-12-15T10:00:00Z";
+  for (const verification of ["pending", "post-approval-threads-and-live-state"]) {
+    const r = JSON.parse(JSON.stringify(row()));
+    r.approval = { ...r.approval, standing_login: undefined, verification, approved_at: at, review_id: 42 };
+    const mine = { ...live().latestReviews[0], submittedAt: at };
+    r.live = live({ latestReviews: [mine] });
+    bindLegacyReviews(r, r.live, new Set(["me"]));
+    expect(r.approval.review_node_id).toBe(mine.id);
+    const saved = JSON.parse(JSON.stringify(r));
+    for (const state of ["APPROVED", "DISMISSED"]) {
+      saved.live.latestReviews = [{ ...mine, state }];
+      const ok = state === "APPROVED" && verification !== "pending";
+      expect(mergeCandidate(saved, saved.live) === null).toBe(ok);
+      expect(verifiedStage(saved, saved.live)).toBe(ok ? "approved" : null);
+      expect(settledReview(saved)).toBe(ok ? "approved" : null);
+    }
+  }
+});

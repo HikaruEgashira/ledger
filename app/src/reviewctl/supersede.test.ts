@@ -97,3 +97,31 @@ it("only recognizes the viewer's exact duplicate and preserves other blockers af
   }
   expect(changeRequestActive({ change_request: { ...cr, review_node_id: undefined } }, live([mine]))).toBe(true);
 });
+
+import { bindLegacyReviews } from "./core.ts";
+import { authorTurn } from "../queue.ts";
+import { settledReview } from "../task-reviews.ts";
+it("rechecks an old-head request before and after the first full sync without clearing a peer", () => {
+  const selves = new Set(["me"]), url = "https://github.com/o/r/pull/1";
+  const legacy = { ...row(), url, change_request: { ...row().change_request, standing_login: undefined, review_node_id: undefined,
+    base_sha: NEW, review_id: 17, review_url: url + "#pullrequestreview-17" } };
+  const review = { id: mine.id, author: { login: "Me" }, commit: { oid: OLD }, state: "CHANGES_REQUESTED", submittedAt: mine.submitted_at };
+  const cached = { ...live([{ login: "Me", commit: OLD }], OLD), url, state: "OPEN", baseRefOid: NEW, reviews: [review], latestReviews: [review] };
+  expect(authorTurn({ ...legacy, live: cached }, selves)).toBe(true);
+  for (const login of ["me", "peer"]) {
+    const pushed = { ...cached, headRefOid: NEW, changeRequestReviews: [{ login, commit: OLD }] };
+    expect(changeRequestActive(legacy, pushed, undefined, [], selves)).toBe(login === "peer");
+    expect(authorTurn({ ...legacy, live: pushed }, selves)).toBe(false);
+  }
+  for (const extra of [{}, { submitted_at: "2026-12-16T07:00:00Z", databaseId: 17 }]) {
+    const r = JSON.parse(JSON.stringify({ ...legacy, live: { ...cached, changeRequestReviews: [{ ...mine, ...extra }] } }));
+    bindLegacyReviews(r, r.live, selves);
+    expect(r.change_request.review_node_id).toBe(mine.id);
+    expect(settledReview(JSON.parse(JSON.stringify(r)))).toBe("changes_requested");
+    expect(authorTurn(r, selves)).toBe(true);
+  }
+  for (const delta of [{ login: "peer" }, { databaseId: 18 }, { body_sha256: "different" }, { submitted_at: "2025-01-01" }]) {
+    bindLegacyReviews(legacy, live([{ ...mine, ...delta }]), selves);
+    expect(legacy.change_request.review_node_id).toBeUndefined();
+  }
+});

@@ -20,6 +20,7 @@ import {
   requireCurrentEvidence,
   standingApproval,
   standingReviewMatches,
+  bindLegacyReviews,
   matchingChangeRequest,
   runGh,
   WITHDRAWAL_STARTED,
@@ -217,14 +218,6 @@ export function commandRecord(args: Args): void {
     }
     const refsMatch =
       sameValue(approval.base_sha, live.baseRefOid) && sameValue(approval.head_sha, live.headRefOid);
-    // Pending receipts written before we stored the node ID need a fresh review binding.
-    if (refsMatch && approval.verification === "pending" && !approval.standing_login) {
-      const existing = standingApproval(row);
-      if (existing?.id && existing.submittedAt === approval.approved_at) {
-        approval.standing_login = existing.author.login.toLowerCase();
-        approval.review_node_id = existing.id;
-      }
-    }
     const pendingConfirmation = refsMatch && approval.verification === "pending";
     const frozenPlan = approval.delivery_plan_sha256;
     if (refsMatch && !isBlank(frozenPlan) && deliveryPlanDigest(artifact.delivery) !== frozenPlan) {
@@ -992,6 +985,7 @@ export function commandRecover(args: Args): void {
       throw new ReviewCtlError("refs changed or PR is not open; re-review instead of recovering");
     if (!sameValue(deliveryPlanDigest(artifact.delivery), approval.delivery_plan_sha256))
       throw new ReviewCtlError("the approved delivery plan cannot be changed");
+    bindLegacyReviews(row, live);
     const approvalLive = approval.standing_login === args.reviewer.toLowerCase() && standingReviewMatches(approval, live);
     const previous = {
       at: timestamp(),

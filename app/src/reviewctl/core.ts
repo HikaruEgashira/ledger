@@ -302,7 +302,7 @@ export function standingChangeRequests(reviews: Obj[]) {
     .sort(([a], [b]) => compareStrings(a, b))
     .filter(([, review]) => review.state === "CHANGES_REQUESTED")
     .map(([login, review]) => ({
-      login, commit: review.commit?.oid || "", id: review.id, submitted_at: review.submittedAt,
+      login, commit: review.commit?.oid || "", id: review.id, databaseId: review.fullDatabaseId ?? review.databaseId ?? review.url?.split('#pullrequestreview-')[1], submitted_at: review.submittedAt,
       body_sha256: typeof review.body === "string" ? sha256(review.body) : undefined,
     }));
 }
@@ -366,8 +366,8 @@ export function ghView(url: string, timeoutSec = 60): Obj {
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
   payload.authorRepliedAt = authorRepliedAt(payload);
   // Keep just the decisive fields. latestReviews can omit the commit oid.
-  payload.reviews = (payload.reviews ?? []).map(({ id, author, state, commit, submittedAt }: Obj) =>
-    ({ id, author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
+  payload.reviews = (payload.reviews ?? []).map(({ id, author, state, commit, submittedAt, url, databaseId, fullDatabaseId }: Obj) =>
+    ({ id, url, databaseId, fullDatabaseId, author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
   payload.lastDiscussionAt = [
     ...(payload.comments ?? []).map((c: Obj) => c.updatedAt ?? c.createdAt),
     ...payload.reviews.filter((r: Obj) => r.state !== "APPROVED").map((r: Obj) => r.submittedAt),
@@ -850,16 +850,46 @@ export function deriveDeliveryStatus(receipts: unknown): string {
 }
 
 /** The REST write returns a numeric id and node_id. gh pr view and GraphQL use the node ID. */
-export function matchingChangeRequest(live: Obj, cr: Obj, selves?: Set<string>): Obj | undefined {
-  const login = cr.standing_login?.toLowerCase();
-  const id = cr.review_node_id;
-  return (live.changeRequestReviews ?? []).find((r: Obj) =>
-    r.id && r.login && (selves ? selves.has(r.login) : login === r.login && id === r.id && cr.submitted_at === r.submitted_at) &&
-    Number.isFinite(Date.parse(r.submitted_at)) && r.commit === cr.head_sha &&
-    r.body_sha256 && r.body_sha256 === cr.body_sha256);
+function receiptTime(record: Obj, at: string, submitted: string, databaseId?: number | string): boolean {
+  if (!Number.isFinite(Date.parse(submitted))) return false;
+  const number = record.review_id ?? /#pullrequestreview-(\d+)$/.exec(record.review_url ?? "")?.[1];
+  return number && databaseId ? String(number) === String(databaseId) : Date.parse(at) === Date.parse(submitted);
 }
 
-export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, agents: string[] = reviewAgents()): boolean {
+export function matchingChangeRequest(live: Obj, cr: Obj, viewer?: Set<string>, selves = reviewLogins()): Obj | undefined {
+  for (const review of live.changeRequestReviews ?? []) {
+    const login = review.login?.toLowerCase();
+    if (!login || review.commit !== cr.head_sha) continue;
+    if (viewer ? !viewer.has(login) : cr.review_node_id ? cr.standing_login !== login : !selves.has(login)) continue;
+    if (!viewer && !cr.review_node_id && !review.id && !review.body_sha256 && cr.review_id &&
+        cr.review_url === live.url + "#pullrequestreview-" + cr.review_id) {
+      // Old snapshots stripped the body. A confirmed REST receipt and the corresponding
+      // decisive review keep the cached verdict usable until a full refresh.
+      const cached = standingChangeRequests(live.reviews ?? []).find((r) => r.login === login);
+      if (cached?.id && cached.commit === cr.head_sha && receiptTime(cr, cr.submitted_at, cached.submitted_at))
+        return cached;
+    }
+    if (!review.id || !review.body_sha256 || review.body_sha256 !== cr.body_sha256 || !Number.isFinite(Date.parse(review.submitted_at))) continue;
+    if (viewer || (cr.review_node_id ? cr.review_node_id === review.id && cr.submitted_at === review.submitted_at :
+        receiptTime(cr, cr.submitted_at, review.submitted_at, review.databaseId))) return review;
+  }
+}
+
+/** Enrich a legacy receipt only when a fresh observation identifies the exact write. */
+export function bindLegacyReviews(row: Obj, live: Obj, selves = reviewLogins()): void {
+  const cr = row.change_request;
+  if (cr?.write_outcome === "confirmed" && !cr.review_node_id) {
+    const match = matchingChangeRequest(live, cr, undefined, selves);
+    if (match?.body_sha256 && match.body_sha256 === cr.body_sha256) Object.assign(cr, { standing_login: match.login, review_node_id: match.id, submitted_at: match.submitted_at });
+  }
+  const a = row.approval;
+  if (a && !a.standing_login && ["pending", "post-approval-threads-and-live-state"].includes(a.verification)) {
+    const match = approvalReview(a, live, selves);
+    if (match) Object.assign(a, { standing_login: match.author.login.toLowerCase(), review_node_id: match.id, approved_at: match.submittedAt });
+  }
+}
+
+export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, agents: string[] = reviewAgents(), selves = reviewLogins()): boolean {
   if (live.reviewDecision !== "CHANGES_REQUESTED") return false;
   const all = live.changeRequestReviews;
   // A review agent's request on an older commit is advisory, like its checks; unresolved threads still gate.
@@ -870,7 +900,12 @@ export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, ag
   const cr = row.change_request || {};
   if (cr.verification !== "confirmed" || cr.write_outcome !== "confirmed") return true;
   const blocking = Array.isArray(all) ? all.filter((r: Obj) => !staleAgent(r)) : all;
-  if (blocking?.length !== 1 || !matchingChangeRequest({ changeRequestReviews: blocking }, cr)) return true;
+  if (blocking?.length !== 1) return true;
+  const mine = matchingChangeRequest({ ...live, changeRequestReviews: blocking }, cr, undefined, selves);
+  // Even a legacy receipt with no recoverable ID must not strand a new head.
+  // This allows re-review, not confirmation of the prior write.
+  if (!mine) return !!cr.review_node_id || sameValue(cr.head_sha, live.headRefOid) ||
+    !cr.head_sha || blocking[0].commit !== cr.head_sha || !selves.has(blocking[0].login?.toLowerCase());
   if (sameValue(cr.head_sha, live.headRefOid)) {
     // Same head: only a re-review recorded after my request, with mine the sole blocker, supersedes it.
     let submitted = NaN;
@@ -902,13 +937,18 @@ export function standingApproval(row: Obj, selves = reviewLogins()): Obj | undef
 
 export const selfApprovedHead = (row: Obj, selves?: Set<string>): boolean => !!standingApproval(row, selves);
 
-export function standingReviewMatches(approval: Obj, live: Obj): boolean {
-  if (!approval.standing_login) return false;
+function approvalReview(approval: Obj, live: Obj, selves = reviewLogins()): Obj | undefined {
   const reviews = live.latestReviews?.nodes ?? live.latestReviews ?? [];
-  const current = standingApproval({ live: { ...live, latestReviews: reviews } }, new Set([approval.standing_login]));
-  const id = approval.review_node_id ?? approval.review_id;
-  return !!id && current?.id === id && live.reviewDecision !== "CHANGES_REQUESTED" &&
-    !reviews.some((r: Obj) => r.state === "CHANGES_REQUESTED");
+  if (live.reviewDecision === "CHANGES_REQUESTED" || reviews.some((r: Obj) => r.state === "CHANGES_REQUESTED")) return;
+  const login = approval.standing_login;
+  const current = standingApproval({ live: { ...live, latestReviews: reviews } }, login ? new Set([login]) : selves);
+  if (!current?.id || approval.head_sha !== live.headRefOid) return;
+  if (login) return current.id === (approval.review_node_id ?? approval.review_id) ? current : undefined;
+  if (receiptTime(approval, approval.approved_at, current.submittedAt, current.fullDatabaseId ?? current.databaseId ?? current.url?.split('#pullrequestreview-')[1])) return current;
+}
+
+export function standingReviewMatches(approval: Obj, live: Obj): boolean {
+  return !!approvalReview(approval, live);
 }
 
 /** Rows and frozen artifacts predating request generations belong to generation zero. */
@@ -1134,6 +1174,7 @@ export function applyLive(
   opts: { now?: Micros; root?: string } = {},
 ): Event[] {
   validateLive(row, live);
+  if (live.state === "OPEN") bindLegacyReviews(row, live);
   const previous: Obj = row.live || {};
   const previousStatus = row.status;
   const previousDecision = row.decision?.action ?? null;
