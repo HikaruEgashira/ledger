@@ -41,7 +41,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
 - 文章の規則
   - pstack: `unslop`、`technical-writing`
   - ledger: user 側の `communication` skill に「文章の規則（Slack 以外の文章全般）」の節として日本語向けに翻案して追加した。3 skill の返信、note、PR 本文、コミットメッセージ、レビュー文面から参照する
-  - 境界: Slack 投稿の文体と下書き運用は `communication` の既存の規則が優先する。worker の自動返信には下書き運用を適用しない
+  - 境界: Slack の下書きの扱いは [Slack コネクタ](../skills/sources/slack/SOURCE.md#act) に従う。非公開チャンネル、DM、グループ DM への返信は下書きに留める
   - 外した部分: 英語固有の規則（冠詞、"-ing"、em dash、sentence case の見出し）
   - 注意: `communication` は ledger の repo の外（`~/.claude/skills/communication`）にある
 
