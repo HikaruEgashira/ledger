@@ -115,4 +115,18 @@ theorem stuck_only_done (s : St) (h : ∀ e, apply e s = none) : s.ball = .done 
   · obtain ⟨e, t, he⟩ := human_has_step s hb; simp [h e] at he
   · rfl
 
+/-- A primary check evaluates each due linked question once. The exit probe never counts.
+Here done ends the question only. Group.canClose still checks review and reply debts. -/
+def checkMember (read due : Bool) (s : St) : Option St :=
+  if read && due then apply .recheckKeep s else some s
+
+theorem linked_first_read (s : St) (h : s.ball = .human) (z : s.rechecks = 0) :
+    checkMember true true s = some { s with rechecks := 1 } ∧
+    checkMember false true s = some s ∧ checkMember true false s = some s := by
+  simp [checkMember, apply, h, z, STALE_EVALS]
+
+theorem linked_bound :
+    (((checkMember true true ⟨.human, 0⟩).bind (apply .quiet)).bind (apply .quiet)).bind
+      (apply .staleGaveUp) = some ⟨.done, STALE_EVALS⟩ := by decide
+
 end Formal.Task

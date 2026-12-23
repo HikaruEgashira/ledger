@@ -365,6 +365,10 @@ export function ghView(url: string, timeoutSec = 60): Obj {
   // Keep just the decisive fields. latestReviews can omit the commit oid.
   payload.reviews = (payload.reviews ?? []).map(({ author, state, commit, submittedAt }: Obj) =>
     ({ author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
+  payload.lastDiscussionAt = [
+    ...(payload.comments ?? []).map((c: Obj) => c.updatedAt ?? c.createdAt),
+    ...payload.reviews.filter((r: Obj) => r.state !== "APPROVED").map((r: Obj) => r.submittedAt),
+  ].filter(Boolean).sort().at(-1) ?? null;
   delete payload.comments;
   return payload;
 }
@@ -1136,17 +1140,23 @@ export function applyLive(
   // GitHub can serve the pre-approval updatedAt during post-approval verification; the bump that then
   // arrives is this ledger's own approval, and anything up to it preceded that verification.
   // GitHub stamps that bump up to a few seconds after the review's submitted_at (observed: 1s).
+  const discussionChanged = !sameValue(previous.lastDiscussionAt, live.lastDiscussionAt) &&
+    (!isBlank(previous.lastDiscussionAt) || (!isBlank(live.lastDiscussionAt) && !isBlank(previous.updatedAt) &&
+      parseTime(live.lastDiscussionAt) >= parseTime(previous.updatedAt)));
   const ownApprovalUpdate =
     hasConfirmedApproval(row, live) &&
     !isBlank(live.updatedAt) &&
     !isBlank(row.approval?.approved_at) &&
+    !discussionChanged &&
+    sameValue(previous.authorRepliedAt, live.authorRepliedAt) &&
+    (!row.approval.verified_at || parseTime(live.updatedAt) <= parseTime(row.approval.verified_at)) &&
     parseTime(live.updatedAt) <= parseTime(row.approval.approved_at) + OWN_APPROVAL_SLACK;
   // Merging or closing bumps updatedAt; the verdict and its evidence are history now, not stale.
   if (
     live.state === "OPEN" &&
     !isBlank(previous) &&
     DECIDED.has(previousStatus) &&
-    !sameValue(previous.updatedAt, live.updatedAt) &&
+    (!sameValue(previous.updatedAt, live.updatedAt) || discussionChanged) &&
     !ownApprovalUpdate &&
     !baseChanged &&
     !headChanged

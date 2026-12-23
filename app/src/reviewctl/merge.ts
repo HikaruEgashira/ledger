@@ -15,13 +15,14 @@ export function mergeCandidate(row: Obj, live: Obj): string | null {
   if (live.state !== "OPEN") return `state ${live.state}`;
   if (live.isDraft) return "draft";
   if (!hasConfirmedApproval(row, live)) return "approval not verified for the live head";
+  if (live.updatedAt !== row.live?.updatedAt) return "PR activity changed since verification";
+  if (live.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
   return null;
 }
 
 export function mergeRows(rows: Obj[], viewer: View = (r, n) => mergeView(r, n), lander: Land = land): Obj[] {
   const out: Obj[] = [];
-  // A sync can drop a landed approval's row back to queued ("review evidence is missing") while the verified approval
-  // still matches the live head; the queue then never re-reviews it, so it would sit approved and unmerged.
+  // A queued row only qualifies while the verified evidence and PR activity still match.
   for (const row of rows.filter((r) => isRelevant(r) && (r.status === "approved" || (r.status === "queued" && r.approval)))) {
     try {
       const [repository, number] = parsePrUrl(row.url);

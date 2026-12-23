@@ -180,7 +180,7 @@ A task whose ball is already `human` with an unanswered `question` is rechecked 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
 - Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
-- Still open as asked and worth keeping: change nothing and run `check`; it records your evaluation and restarts the timer. Later unchanged intervals count toward `STALE_EVALS` with exponential backoff. The next deadline closes the unchanged task. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
+- Still open as asked and worth keeping: read every due question in the group before running `check <primary> --seen <version>`. This records one evaluation per due question and restarts each timer. Later unchanged intervals count toward `STALE_EVALS` with exponential backoff. The next deadline expires the unchanged question. Outstanding reviews and replies remain due. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 

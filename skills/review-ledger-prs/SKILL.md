@@ -300,6 +300,11 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    Run `gate` within 5 minutes of reading threads and writing the evidence;
    the limits are in `references/policy.md` (Evidence freshness).
 
+When a prior approval has lost its evidence, reread comments, reviews and threads
+since the approval, including omitted pages or truncated text, before recording a
+fresh verdict. Keep the frozen delivery plan. A successful `record` returning
+`approved` verifies the existing approval and needs no second post.
+
 ## Act on the decision
 
 - `approve`: immediately run the guarded command below. It re-syncs live state,
