@@ -97,8 +97,8 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     const k = key(job.url, job.kind);
     const mine = byUrl.get(k) ?? [];
     const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);
-    // A review waits for CI to settle, whoever asked: neither verdict can be written while a check is pending.
-    if (!job.kind && /\|ci:.*pending/.test(job.updated) && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
+    // ciKey lists failures first. Only pending checks without a failure warrant a CI hold.
+    if (!job.kind && job.updated.slice(job.updated.indexOf("|")) === "|ci:pending" && now - Date.parse(job.enqueued_at) < policy.pendingHoldMs) return "ci_pending";
     // A human event since the last start (mention, new request, reply, answer) jumps the brakes below: someone is waiting.
     if (job.trigger && (latest ? latest.trigger !== undefined && latest.trigger !== job.trigger : true)) return null;
     if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";

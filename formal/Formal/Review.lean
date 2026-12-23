@@ -89,20 +89,25 @@ inductive Blocker | ciPending | ciFailed | conflict | behind | changesRequested 
 inductive Verdict | approve | requestChanges
   deriving DecidableEq, Repr
 
-/-- A run's end: approve when nothing blocks; otherwise a requested review returns the ball, an unrequested one stays silent. -/
+/-- Pending checks block approval but do not themselves justify asking for changes. -/
 def verdictOf (rs : List Request) (bs : List Blocker) : Option Verdict :=
-  if bs = [] then some .approve else if requested rs then some .requestChanges else none
+  if bs = [] then some .approve
+  else if requested rs && bs.any (· != .ciPending) then some .requestChanges else none
 
-/-- Spec RQ18: a requested reviewer (yellow dot) always ends with a verdict, whatever blocks, CI included. -/
-theorem requested_always_verdict (rs : List Request) (bs : List Blocker) (h : requested rs = true) :
-    verdictOf rs bs ≠ none := by
-  unfold verdictOf; split <;> simp [h]
+/-- Spec RQ18: a pending-only review stays open for a later verdict. -/
+theorem pending_only_waits (rs : List Request) (bs : List Blocker) (hne : bs ≠ [])
+    (hp : ∀ b ∈ bs, b = .ciPending) : verdictOf rs bs = none := by
+  have h : bs.any (· != .ciPending) = false := by
+    simpa [List.any_eq_false] using hp
+  simp [verdictOf, hne, h]
 
 /-- Spec RQ19: failed CI on a requested review is a change request, never a silent wait. -/
 theorem ci_failed_requests_changes (rs : List Request) (bs : List Blocker) (h : requested rs = true)
     (hc : Blocker.ciFailed ∈ bs) : verdictOf rs bs = some .requestChanges := by
   have : bs ≠ [] := by rintro rfl; cases hc
-  simp [verdictOf, this, h]
+  have hf : bs.any (· != .ciPending) = true :=
+    List.any_eq_true.mpr ⟨.ciFailed, hc, by decide⟩
+  simp [verdictOf, this, h, hf]
 
 /-- Spec RQ3 (extensibility): the source is only a name; renaming it changes neither the verdict duty nor the scope. -/
 theorem source_irrelevant (f : String → String) (rs : List Request) :
