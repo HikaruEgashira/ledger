@@ -33,7 +33,7 @@ const nodes: Node[] = [
 ];
 
 const edges: Edge[] = [
-  { from: START, to: "candidate", label: "新しい行", detail: "reviewctl/core.ts newRow: 直接の依頼、poller、却下された自分のレビュー" },
+  { from: START, to: "candidate", label: "新しい行", detail: "reviewctl/core.ts newRow: 本人指定の URL、GitHub の直接依頼、poller、却下された自分のレビュー" },
   { from: START, to: "queued", bend: -46, label: "webhook・task", detail: "core review.ts applyReview の review_requested と scope、task-reviews.ts の引き渡し" },
   { from: "candidate", to: "dismissed", label: "judge dismissed", detail: "commands.ts commandJudge" },
   { from: "queued", to: "dismissed", bend: 26, label: "judge dismissed", detail: "commands.ts commandJudge: relevance のない queued" },

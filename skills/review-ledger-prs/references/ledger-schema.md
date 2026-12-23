@@ -1,8 +1,6 @@
 # Ledger intake schema
 
-The `pull_requests` table in `review-factory.db` (read and write it only through `reviewctl`) holds one row per in-scope PR. Trusted sync
-intake (review-poller or direct requests), separate from direct ledger editing, adds rows in this minimal
-form:
+The `pull_requests` table in `review-factory.db` holds one row per in-scope PR. Trusted intake creates a row with `newRow` in this minimal form before `applyLive` evaluates it (often moving it to `queued`):
 
 ```json
 {
@@ -10,7 +8,7 @@ form:
   "repository": "example-org/example",
   "pr_number": 123,
   "url": "https://github.com/<org>/example/pull/123",
-  "status": "queued",
+  "status": "candidate",
   "priority": 50,
   "added_at": "2026-07-24T04:00:00Z"
 }
@@ -23,7 +21,7 @@ must be unique.
 The review CLI owns all other fields, including `live`, `last_synced_at`,
 `evidence_path`, `evidence_sha256`, `decision`, `approval`, and `last_error`.
 Intake must not pre-populate review evidence or approval state. Review agents
-must not add, delete, or retarget rows.
+use the intake CLI and do not directly edit, delete, or retarget rows.
 
 The trusted direct-request sync adds only open <org> PRs whose live
 `reviewRequests` contains the authenticated login as a `User`. It records:
@@ -59,8 +57,12 @@ reviews posted outside the ledger still get re-reviewed. These rows use
 `intake.mode: "dismissed-own-review"` and carry no `review_request`.
 
 Review-poller intake records `intake.mode: "trusted-exact-url"` with the
-required `intake.source: "review-poller"` and `intake.scope`. Manual intake is
-disabled: `intakectl add` rejects any call without the poller source and scope.
+required `intake.source: "review-poller"` and `intake.scope`.
+
+For an explicit review request from the user, `intakectl add <URL> --source user --reason "<reason>" --execute`
+records the same mode with `intake.source: "user"`, a nonempty reason, and no poller scope.
+Only the supplied open, non-draft PR in the configured org is eligible. No search is performed.
+An active, required `user` entry in `review_requests` marks it as direct. Repeated URLs are ignored.
 
 Poller intake sets `intake.source` (e.g. `review-poller`) and
 `intake.scope` (a `[[scopes]]` name in `config/config.toml`); consumers must key on

@@ -33,6 +33,18 @@ def scopeOf : List Request → Option String
   | [] => none
   | r :: rs => if r.active && r.scope.isSome then r.scope else scopeOf rs
 
+/-- A user-supplied review URL contributes one direct request only when it is new, open and ready. -/
+def userIntake (supplied inOrg openPr draft listed : Bool) : List Request :=
+  if supplied && inOrg && openPr && !draft && !listed then
+    [{ source := "user", scope := none, strength := .required, active := true }]
+  else []
+
+theorem user_intake_exact (s o p d l : Bool) :
+    requested (userIntake s o p d l) = (s && o && p && !d && !l) ∧
+    scopeOf (userIntake s o p d l) = none := by
+  unfold userIntake
+  split <;> simp_all [requested, isRequired, scopeOf]
+
 /-- What other reviewers did, abstracted to the facts the ownership rule reads. -/
 structure Peers where
   reviewed : Bool

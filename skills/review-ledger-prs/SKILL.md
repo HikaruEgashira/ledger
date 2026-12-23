@@ -18,8 +18,10 @@ CI blockers are only the checks `reviewctl gate` reports; never ask an author to
 [references/policy.md](references/policy.md) before making a decision and
 [references/artifact-schema.md](references/artifact-schema.md) before writing
 evidence. Read [references/ledger-schema.md](references/ledger-schema.md) only
-when validating the trusted intake format; review agents never edit scope
-and never add PRs manually; rows enter only via review-poller or direct-request sync. Read
+when validating the trusted intake format. When the user explicitly asks for review of an exact PR URL,
+run `bun app/src/intakectl.ts add <URL> --source user --reason "<why the user requested review>" --execute`
+for that URL only. Do not infer URLs from mentions, search for other candidates, or edit scope.
+This records the request and leaves judgment and approval to the usual gates. Read
 [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
 acting on a merged PR. Merge is not a completion state.
 
@@ -139,7 +141,7 @@ or security findings, or any other approval gate in the policy.
 
 ## Requested vs unrequested
 
-The queue prompt says which one applies. `targets` in `app/src/queue.ts` treats an active required request from GitHub, a task or another tool, or an owned review scope, as requested.
+The queue prompt says which one applies. `targets` in `app/src/queue.ts` treats an active required request from the user, GitHub, a task or another tool, or an owned review scope, as requested.
 
 - Unrequested (scope intake): approve when every gate passes; otherwise write nothing to the PR and `record` the verdict with what blocks it. A run that ends with only `review evidence is missing` left has not reviewed, and is resumed once.
 - Requested (I am a requested reviewer): the run ends in `approve` or `request-changes`, never in a silent `review` or `wait_ci` hold. A yellow dot beside me under Reviewers means the ball is mine: every blocker, `CI failed` included, becomes a change request that lists each blocker and the action that clears it (e.g. fix the failing check), including `thread action required` on a thread that "Unresolved threads" leaves blocking. A still-pending check is never one: `request-changes` refuses it (`wait_ci`), and the queue retries the run once CI settles. The queue retries a requested run that exits with the row still `queued`.
