@@ -524,30 +524,60 @@ export function park(path: string, url: string, note: string, hold = false): Par
   return p[url]!;
 }
 
-/** Reviewers who answered without approving and are not requested again: the PR is out of their queue until they are. */
-export const awaitingReRequest = (row: AuthoredRow): string[] =>
-  row.responded_reviewers.map((r) => r.split(":")).filter(([, state]) => state !== "APPROVED").map(([login]) => login!);
+/** A review alone is not evidence of a request. Team requests do not authorize individual notifications. */
+export function awaitingReRequest(row: AuthoredRow, run = gh): string[] {
+  const candidates = row.responded_reviewers.map((r) => r.split(":")).filter(([, state]) => state !== "APPROVED").map(([login]) => login!);
+  if (!candidates.length) return [];
+  try {
+    const pages = JSON.parse(run(["api", "--paginate", "--slurp", `repos/${row.repository}/issues/${row.pr_number}/events?per_page=100`]));
+    const prior = new Set(pages.flat().filter((e: any) => e.event === "review_requested").map((e: any) => e.requested_reviewer?.login));
+    return candidates.filter((login) => prior.has(login));
+  } catch {
+    console.warn(`review request history unavailable; no requests sent\t${row.url}`);
+    return [];
+  }
+}
 
-/** After their feedback is handled, puts the PR back in those reviewers' queue; no message is sent to anyone. */
+const REQUEST_FAILED = "Review request failed; recheck GitHub before retrying";
+/** GitHub notifies reviewers when they are requested again. */
 export function reRequest(path: string, url: string, run = gh, view?: typeof mergeView): void {
   check(path, url, true, run);
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
-  const logins = awaitingReRequest(row);
+  const logins = awaitingReRequest(row, run);
   if (!logins.length) return console.log(`nobody-to-re-request\t${url}`);
-  assertLiveAuthored(row, view);
-  run(["api", "-X", "POST", `repos/${row.repository}/pulls/${row.pr_number}/requested_reviewers`, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])]);
+  const current = (view ?? mergeView)(row.repository, row.pr_number);
+  assertLiveAuthored(row, () => current);
+  const fresh = toRow(current.live, "", readCiSuppressed(path));
+  if (activityKey(fresh) !== activityKey(row) || fresh.commented_at !== row.commented_at)
+    throw new Error("review activity changed; check again before requesting review");
+  try {
+    run(["api", "-X", "POST", `repos/${row.repository}/pulls/${row.pr_number}/requested_reviewers`, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])]);
+  } catch (error) {
+    // A timeout may have happened after delivery. Reconcile before scheduling another attempt.
+    check(path, url, true, run);
+    const latest = readAuthored(path).find((r) => r.url === url);
+    if (latest?.reason !== "re_request" || latest.head_sha !== row.head_sha ||
+        activityKey(latest) !== activityKey(row) || latest.commented_at !== row.commented_at) throw error;
+    park(path, url, REQUEST_FAILED);
+    console.warn(`re-request failed; parked\t${url}\t${(error as Error).message}`);
+    return;
+  }
   console.log(`re-requested\t${url}\t${logins.join(",")}`);
   check(path, url, true, run);
 }
 
-const APPROVAL_WAIT = /\bapprovals?\b|\bre-?review\b|承認|再レビュー|レビュー待ち/i;
+const APPROVAL_WAIT = /^(?:waits?:\s*)?(?:approvals?|承認待ち)$|\b(?:PR|pull request|reviewer|code review) approvals?\b|\bre-?review\b|(?:PR|プルリク|レビュー)の?承認待ち|再レビュー|レビュー待ち/i;
 /** A worker's park. Waiting for an approval nobody is asked for never ends, so it is refused until the reviewers are requested again. */
 export function workerPark(path: string, url: string, note: string, run = gh): Park {
   check(path, url, true, run);
   const row = readAuthored(path).find((r) => r.url === url);
-  if (row?.reason === "re_request" && APPROVAL_WAIT.test(note))
-    throw new Error(`${awaitingReRequest(row).join(", ")} reviewed and is not requested again: handle the feedback, then run re-request ${url}`);
+  if (row?.reason === "re_request" && APPROVAL_WAIT.test(note.trim())) {
+    const parked = readParked(path);
+    if (parked[url]?.note === REQUEST_FAILED && isParked(row, parked)) return parked[url]!;
+    const pending = awaitingReRequest(row, run);
+    if (pending.length) throw new Error(`${pending.join(", ")} reviewed and is not requested again: handle the feedback, then run re-request ${url}`);
+  }
   return park(path, url, note);
 }
 
@@ -695,7 +725,8 @@ function readFailed(ledger: string): Record<string, EnableFailure> {
 
 function gh(args: string[]): string {
   let r = exec(["gh", ...args], { timeoutMs: 120_000 });
-  for (let i = 0; args[0] === "api" && r.code !== 0 && i < 3 && (r.timedOut || /HTTP 5\d\d|timeout/i.test(r.stderr)); i++) {
+  // A timed-out review request may already have notified its recipients.
+  for (let i = 0; args[0] === "api" && !args.includes("POST") && r.code !== 0 && i < 3 && (r.timedOut || /HTTP 5\d\d|timeout/i.test(r.stderr)); i++) {
     Bun.sleepSync(2 ** i * 1000);
     r = exec(["gh", ...args], { timeoutMs: 120_000 });
   }
