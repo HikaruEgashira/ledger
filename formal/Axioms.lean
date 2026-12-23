@@ -38,6 +38,7 @@ import Formal
 #print axioms Formal.Review.required_admitted
 #print axioms Formal.Review.required_needs_verdict
 #print axioms Formal.Review.pending_only_waits
+#print axioms Formal.Review.task_settled_iff
 #print axioms Formal.Review.ci_failed_requests_changes
 #print axioms Formal.Review.source_irrelevant
 #print axioms Formal.Review.inactive_or_optional_not_requested

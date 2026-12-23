@@ -517,4 +517,14 @@ theorem requested_reviewed (rs : List Request) (p : Peers) (f : TargetFacts) (hq
     (hj : f.relevant = true) (hs : settled f = false) : targetKind f = some .review := by
   rw [review_iff]; exact ⟨hq, he, hd, hj, by simp [ha, admitted, hr], hs⟩
 
+/-- Each input is a verified verdict or a terminal PR. Missing and unresolved rows are false. -/
+def taskSettled (pendingIntake : Bool) (results : List Bool) : Bool :=
+  !pendingIntake && !results.isEmpty && results.all id
+
+/-- Spec RQ24: every linked PR must have settled before returning the task. -/
+theorem task_settled_iff (pendingIntake : Bool) (results : List Bool) :
+    taskSettled pendingIntake results = true ↔
+      pendingIntake = false ∧ results ≠ [] ∧ ∀ b ∈ results, b = true := by
+  cases results <;> simp [taskSettled, List.all_eq_true]
+
 end Formal.Review

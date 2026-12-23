@@ -232,6 +232,8 @@ export function newer(next: string, prev: string): boolean {
 /** A thread stays keyword-only until any non-keyword search sees it; a keyword hit never marks a thread that involves me. */
 export const keepVia = (old: TaskRow, i: Incoming): "keyword" | undefined => (old.via === "keyword" && i.via === "keyword" ? "keyword" : undefined);
 
+const awaitingReviews = (r: TaskRow) => !!r.review_asks?.length || (r.ball === "theirs" && !!r.reviews?.length);
+
 export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { rows: TaskRow[]; changed: string[] } {
   const by = new Map(rows.map((r) => [r.id, r]));
   const changed: string[] = [];
@@ -242,6 +244,8 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
     if (!old) {
       by.set(i.id, { ...i, ...follow, intake_at: now, synced_at: now });
       changed.push(i.id);
+    } else if (i.ball === "done" && awaitingReviews(old)) {
+      by.set(i.id, { ...old, title: i.title, synced_at: now });
     } else if (newer(i.activity, old.activity) && old.ball === "human" && !old.answer) {
       // A pending question waits for the human; new activity is context for the answer, not a reason to act alone.
       by.set(i.id, { ...old, activity: i.activity, title: i.title, via: keepVia(old, i), synced_at: now });
@@ -585,7 +589,7 @@ function groupLatest(rows: TaskRow[]): (id: string) => number {
 export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
   if (!days) return [];
   const latest = groupLatest(rows);
-  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !r.wait_for && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !awaitingReviews(r) && !r.wait_for && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
 }
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
 const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
@@ -660,7 +664,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
 export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[], now: string): string[] {
   const out: string[] = [];
   for (const r of rows) {
-    if (r.ball !== "theirs" || !r.reviews?.length) continue;
+    if (r.ball !== "theirs" || !r.reviews?.length || r.review_asks?.length) continue;
     const verdict = reviewVerdict(r.reviews, ledgerRows);
     if (!verdict) continue;
     if (!r.review_asked_by) {
@@ -725,8 +729,10 @@ function settleFromLedger(path: string): void {
   const ledger = withLedgerLock(DEFAULT_LEDGER, () => readLedger(DEFAULT_LEDGER));
   withLedgerLock(path, () => {
     const rows = readTasks(path);
+    const waiting = rows.filter(awaitingReviews);
     const done = settleReviews(rows, ledger, new Date().toISOString());
-    if (done.length) writeTasks(path, rows);
+    // A silent settlement changes the row too, but has no worker notification.
+    if (waiting.some((r) => !awaitingReviews(r))) writeTasks(path, rows);
     for (const id of done) console.log(`review-settled\t${id}`);
   });
 }
@@ -790,7 +796,7 @@ export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: 
   const ms = new Set(g.members);
   const follow = new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString();
   return rows.map((r) => {
-    if (!ms.has(r.id) || r.ball === "done") return r;
+    if (!ms.has(r.id) || r.ball === "done" || awaitingReviews(r)) return r;
     const base = { ...r, question: undefined, options: undefined };
     return owesReply(r, asked)
       ? { ...base, ball: "theirs" as Ball, owes: r.owes ?? { to: id, since: now }, follow_up_at: follow, note: `grouped into ${id}: 結果が出たらこのスレッドへ返信` }
@@ -800,7 +806,7 @@ export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: 
 /** Reply debts recorded in threads where nobody asked me: dropped, and a member that only waited to reply closes. */
 export function releaseUnasked(rows: TaskRow[], asked: Asked): { rows: TaskRow[]; released: string[] } {
   const released = rows.filter((r) => r.owes && asked(r.id) === false).map((r) => r.id), ids = new Set(released);
-  const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
+  const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" && !awaitingReviews(r) ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
   return { rows: next, released };
 }
 function settleGroup(path: string, id: string): void {
@@ -810,6 +816,7 @@ function settleGroup(path: string, id: string): void {
 /** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
 export function closeBlocker(rows: TaskRow[], id: string): string | null {
   const r = rows.find((x) => x.id === id);
+  if (r && awaitingReviews(r)) return `${id} is awaiting review ledger verdicts`;
   if (r?.owes) return `${id} owes a reply in its thread: use \`reply ${id} --url <permalink> (--pr <merged PR> | --note <resolution evidence>)\``;
   const g = groups(rows).get(id);
   const owed = g && g.primary === id ? g.members.filter((m) => rows.find((x) => x.id === m)?.owes) : [];
@@ -818,6 +825,7 @@ export function closeBlocker(rows: TaskRow[], id: string): string | null {
 /** Group.lean `reply`: the permalink is in the member's own thread and every PR that answered it is merged (GitHub, read live). */
 export function applyReply(r: TaskRow, url: string, input: string[], merged: (pr: string) => boolean, now: string, note?: string): TaskRow {
   if (!r.owes) throw new Error(`${r.id} owes no reply`);
+  if (awaitingReviews(r)) throw new Error(`${r.id} is awaiting review ledger verdicts`);
   if (idFromUrl(url) !== r.id) throw new Error(`--url must be a message in ${r.id}'s thread: ${url}`);
   const prs = prUrls(input);
   if (input.some((pr) => !prUrls([pr]).length)) throw new Error("--pr must be a GitHub pull request URL");
