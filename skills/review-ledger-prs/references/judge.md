@@ -19,4 +19,4 @@ bun app/src/reviewctl/cli.ts judge <URL> --verdict relevant --reason "<who asked
 bun app/src/reviewctl/cli.ts judge <URL> --verdict dismissed --reason "<whose review it is>"
 ```
 
-Then exit. A `relevant` row is reviewed by a later run under the review skill.
+If a dismissal is rejected because a user request arrived during judgment, reread the row and cite that request in the judgment. Then exit. A `relevant` row is reviewed by a later run under the review skill.

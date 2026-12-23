@@ -6,6 +6,21 @@
 
 図は `app/src/diagrams/review-states.ts` から d3 で生成します。各辺の `detail` に、遷移を起こすコードを書いています。遷移を変えたらそこを直して `cd app && bun run diagram` を実行してください。`ALL_STATUSES` との食い違いと SVG の更新漏れは `app/src/diagrams/diagrams.test.ts` が検出します。
 
+## 本人の URL 指定
+
+組織内の同一 URL が open・非 draft であることを再確認し、元の登録情報・判定・証跡を保ったまま本人の依頼を更新します。同じ依頼日時の再送や古い依頼は無視します。日時がないとき、担当外判定後を除き、同じ理由の有効な依頼は重複とみなします。
+
+| 受け付け前 | 新しい依頼の扱い |
+| --- | --- |
+| 未登録・`candidate` | `candidate` で担当判定 |
+| `dismissed` | 判定後の依頼だけ `candidate` に戻す |
+| `queued` | 未判定なら担当判定、判定済みならレビュー |
+| `reviewing`・`waiting_ci`・`ready_to_approve` | 状態を保ってレビュー対象に戻す。実行中の担当と CI・承認条件は維持 |
+| `changes_requested`・`escalation` | 再依頼として `queued` に戻す |
+| `approval_pending_verification`・`error` | 依頼を記録し、承認照合・障害復旧を優先 |
+| `approved`・`closed`・`completed`・`delivery_abandoned` | 変更なし |
+| `merged_waiting_release`・`release_in_progress`・`post_release_monitoring`・`recovering`・`recovered_monitoring` | 変更なし |
+
 ## 補足
 
 - 本人がレビューを依頼した正確な URL は `intakectl add --source user` で `candidate` を作成し、同じ処理で `applyLive` を実行します。担当外の行では判定と前回の本人依頼より新しい依頼に限り、同じ URL の open・非 draft を再検証し、理由と時刻を記録して `candidate` に戻します。

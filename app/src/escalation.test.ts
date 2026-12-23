@@ -10,10 +10,14 @@ const now = Date.parse("2026-12-03T00:00:00Z");
 const search: Event = { event: "search", id: "s1", at: "2026-12-02T23:30:00Z", query: "GuardDuty", hits: [] };
 const tmp = () => join(mkdtempSync(join(tmpdir(), "esc-")), "escalations");
 
+test.each([undefined, "", "other", "constructor"])("kind %s distinguishes reversible work from a required retry", (kind) => {
+  const p = tmp();
+  expect(() => gate("t1", "q", { kind, planSearch: "s1" }, [search], now, p))
+    .toThrow(/--kind.*該当する kind.*やり直す.*irreversible.*本人の承認.*どれにも当たらない可逆な判断.*人に上げず.*推奨案.*note に理由を 1 行/);
+  expect(readLog(p)).toMatchObject([{ event: "refused", why: expect.stringContaining("--kind") }]);
+});
+
 const incomplete: [string, Gate, string][] = [
-  ["missing kind", { planSearch: "s1" }, "--kind"],
-  ["unknown kind", { kind: "other", planSearch: "s1" }, "--kind"],
-  ["inherited key", { kind: "constructor", planSearch: "s1" }, "--kind"],
   ...[undefined, " ", "NaN", "Infinity", "-1"].map((monthlyUsd): [string, Gate, string] =>
     ["invalid estimate " + monthlyUsd, { kind: "cost", monthlyUsd, planSearch: "s1" }, "--monthly-usd"]),
   ["missing search", { kind: "irreversible" }, "--plan-search"],

@@ -55,7 +55,7 @@ export interface Gate {
   monthlyUsd?: string;
   planSearch?: string;
 }
-/** Only a verified cost at or below the threshold can redirect a dispatch to autonomous action. */
+/** Distinguish out-of-scope decisions from missing evidence for an in-scope dispatch. */
 export function gate(ref: string, reason: string, g: Gate, events = readLog(), now = Date.now(), path = LOG): string {
   // A usage limit lifts by itself, so neither a stronger model nor the human can answer it; the failed exit is retried.
   if (g.kind === "auth" && /rate.?limit|レート制限/i.test(reason)) {
@@ -67,7 +67,10 @@ export function gate(ref: string, reason: string, g: Gate, events = readLog(), n
     log({ event: "refused", at: new Date(now).toISOString(), ref, why }, path);
     throw new Error(`${why} ${guidance}`);
   };
-  if (!g.kind || !Object.hasOwn(KINDS, g.kind)) refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。`);
+  if (!g.kind || !Object.hasOwn(KINDS, g.kind)) {
+    refuse(`--kind は ${Object.keys(KINDS).join("|")} のどれか。`,
+      "該当する kind があればそれを付けてやり直す。不可逆な操作には irreversible を指定し、本人の承認を得る。どれにも当たらない可逆な判断は人に上げず、推奨案で進めて note に理由を 1 行残す。");
+  }
   const kind = g.kind as Kind;
   const usd = Number(g.monthlyUsd);
   if (kind === "cost" && (!g.monthlyUsd?.trim() || !Number.isFinite(usd) || usd < 0)) {
