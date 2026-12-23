@@ -1,13 +1,13 @@
 # スケジューリング
 
-ledger は人が書き込む時間帯に合わせて GitHub へのポーリング間隔を変える。`tasks.ts` の `taskTargets` は通常の会話では最後の発言から 10 分待つ。PR を名指ししたレビュー依頼、回答済みの質問、期限が来た follow-up などはこの待ち時間を設けず、worker の起動対象にする。
+ledger は人が書き込む時間帯に合わせて GitHub へのポーリング間隔を変える。`tasks.ts` の `taskTargets` は通常の会話では最後の発言から 1 分待つ。通常の取り込みは既定で 4 分間隔で、待ち時間は取り込み前に経過した分も含む。PR を名指ししたレビュー依頼、回答済みの質問、期限が来た follow-up などはこの待ち時間を設けず、worker の起動対象にする。
 
 ## ポーリング間隔
 
 - `app/src/lib/cadence.ts` は、同期したスレッドにある人のメッセージを、設定した `timezone`（既定は UTC）の時刻ごとに数える。平日と週末は分けて数え、`task_self_authors` の発言は除く。
-- 間隔は「base × ピーク時の頻度 ÷ 現在の時刻の頻度」で決まり、base（`--interval`、既定 60 秒）以上、30 分（`app/src/server.ts` の `MAX_LOOP_MS`）以下に収める。
+- 間隔は「base × ピーク時の頻度 ÷ 現在の時刻の頻度」で決まり、base（`--interval`、既定 60 秒）以上、5 分（`app/src/server.ts` の `MAX_LOOP_MS`）以下に収める。base 自体も上限を超えない。
 - 各時刻の頻度は前後の時刻と疑似イベント 1 件でならす。プロファイルは 1 時間ごとに作り直す。
-- この間隔に従うのは、authored PR の同期ループ、delivery の照合ループ、security・monitor・merge・deployment・nudge・ログ取り込みを回すループである。静かな時間帯は merge が最大 30 分遅れる。
+- この間隔に従うのは、authored PR の同期ループ、delivery の照合ループ、security・monitor・merge・deployment・nudge・ログ取り込みを回すループである。monitor は台帳の merge commit と GitHub の MERGED 記録が一致した配信追跡中の PR を再取得しない。リリース結果は delivery が引き続き照合する。間隔は次の巡回までの待ち時間で、処理時間や取得障害、起動枠の待ち時間は含まない。
 
 ## 定期ジョブ
 
@@ -16,7 +16,8 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | ジョブ | 間隔 |
 | --- | --- |
 | `direct-sync`、`mention-sync`、`team-poller`、`decide-gh` | 1 分 |
-| `request-sync`、`task-sync` | 10 分 |
+| `task-sync` | 4 分 |
+| `request-sync`（monitor とは別の全件同期） | 10 分 |
 | `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける） | 10 分 |
 | `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
 

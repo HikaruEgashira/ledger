@@ -1,6 +1,6 @@
 // Whether a ledger row is review work now: scope config, drafts, peer ownership, and an already-approved head.
 // Proved in formal/Formal/Review.lean (§ targets); formal/conformance/check-core.ts compares the two.
-import { admitted, asciiLower, DIRECT, isRequested, peers, reviewRequests, scopeOf } from "./review-request.js";
+import { admitted, asciiLower, DIRECT, isRequested, ownedReview, peers, reviewRequests, scopeOf } from "./review-request.js";
 
 type Row = Record<string, any>;
 
@@ -78,7 +78,7 @@ export interface TargetFacts {
   status: "candidate" | "queued" | "approval_pending_verification" | "other";
   excluded: boolean;
   draft: boolean;
-  /** Lean `admitted`: requested, or no peer owns it. */
+  /** Lean `admitted`: requested, owned, or no peer owns it. */
   admitted: boolean;
   /** An approval exists for the current head. */
   approvedSame: boolean;
@@ -117,7 +117,7 @@ export function targetFacts(r: Row, excluded: (url: string, scope: string, updat
     status: r.status === "candidate" || r.status === "queued" || r.status === "approval_pending_verification" ? r.status : "other",
     excluded: requestedExcluded(isRequested(reqs), excluded(r.url, scopeOf(reqs), r.live?.updatedAt)),
     draft: !!r.live?.isDraft,
-    admitted: admitted(reqs, peers(r.live ?? {}, selves)),
+    admitted: admitted(reqs, peers(r.live ?? {}, selves), ownedReview(r)),
     approvedSame: !!approvedHead && approvedHead === head,
     evidence: !!(r.evidence_sha256 ?? null),
     verification: verificationOf(r.approval?.verification),

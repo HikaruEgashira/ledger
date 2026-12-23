@@ -167,6 +167,34 @@ describe("poll", () => {
     expect(owned).toEqual([url(1)]);
   });
 
+  it("retries unfinished owned judgments even after intake has persisted", () => {
+    const root = workspace(), path = join(root, "pull_requests");
+    const cfg = { scopes: [{ name: "everyone", all: true, owned: true }] };
+    const run = (success: boolean) => poll({ root, orgName: ORG, config: structuredClone(cfg),
+      gh: fakeGh([{ a: [[url(1), "h"]] }]).gh,
+      enqueue: () => { store.setRows(path, [{ url: url(1), status: "candidate" }]); return true; }, own: () => success });
+    expect(JSON.parse(run(false)).queued).toEqual([]);
+    expect(store.map(join(root, "poller_heads"))).toEqual({});
+    expect(store.hasDoc(join(root, "poller_last_poll"))).toBe(false);
+    expect(JSON.parse(run(true)).queued).toEqual([url(1)]);
+    expect(store.map(join(root, "poller_heads"))).toEqual({ [url(1)]: "h" });
+  });
+
+  it.each([true, false])("reopens a listed owned URL at the same head (full=%s) without judging it twice", full => {
+    const root = workspace(), path = join(root, "pull_requests");
+    const row = { url: url(1), status: "closed", relevance: { verdict: "relevant" } };
+    store.setRows(path, [row]);
+    store.setMap(join(root, "poller_heads"), { [url(1)]: "h" });
+    for (const key of ["poller_last_poll", "poller_last_full_sweep"]) store.setDoc(join(root, key), new Date().toISOString());
+    const run = (owned: boolean) => JSON.parse(poll({ root, orgName: ORG, full,
+      config: { scopes: [{ name: "s", all: true, owned }] }, gh: fakeGh([{ a: [[url(1), "h"]] }]).gh,
+      enqueue: () => { store.setRows(path, [{ ...row, status: "queued" }]); return true; },
+      own: () => { throw Error("already judged"); } }));
+    expect(run(false).queued).toEqual([]);
+    expect(run(true)).toMatchObject({ full, queued: [url(1)] });
+    expect(run(true).queued).toEqual([]);
+  });
+
   it("dry-run reports changes without writing state", () => {
     const root = workspace();
     const { gh, calls } = fakeGh([{ a: [[url(1), "h1"]] }]);

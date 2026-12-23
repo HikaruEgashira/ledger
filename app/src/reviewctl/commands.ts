@@ -12,7 +12,7 @@ import { reviewRequests } from "../../../packages/core/src/review-request.ts";
 import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { handOff } from "../escalation.ts";
-import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
+import { cachedViewer, needsMonitor, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
   hasConfirmedApproval,
@@ -1033,7 +1033,7 @@ export function monitorTick(ledger: string): Event[] {
   const viewed: Cache = {};
   let apply: (rows: Obj[]) => Event[] = () => [];
   if (outageProbeDue(prior, now)) {
-    const snapshot = readLedger(ledger);
+    const snapshot = readLedger(ledger).filter(needsMonitor);
     const viewer = cachedViewer(readCache(cachePath), viewed, snapshot.map((r) => r.url), (url) => ghView(url, 15), undefined, now);
     apply = prefetchSync(snapshot, viewer);
     // Only rows viewed this tick stay cached, so finished rows drop out.

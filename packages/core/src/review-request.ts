@@ -131,11 +131,15 @@ export function peers(live: Row, selves: Set<string>): Peers {
   };
 }
 
-/** Lean `takenByOther`: a peer owns the PR, unless it is bot-authored or GitHub still wants one more approval. */
-export const takenByOther = (p: Peers): boolean => p.reviewed && !p.botAuthor && !(p.reviewRequired && p.approved);
+/** The poller records this judgment for every PR in an owned scope. It does not create a direct request. */
+export const OWNED_REASON = "owned review scope";
+export const ownedReview = (row: Row): boolean => String(row.relevance?.reason ?? "").startsWith(OWNED_REASON + " ");
+
+/** Lean `takenByOther`: peer reviews only displace optional work outside owned scopes. */
+export const takenByOther = (p: Peers, owned = false): boolean => !owned && p.reviewed && !p.botAuthor && !(p.reviewRequired && p.approved);
 
 /** Lean `admitted`: a queued PR stays in my queue when someone asked me, or no peer owns it. */
-export const admitted = (reqs: ReviewRequest[], p: Peers): boolean => isRequested(reqs) || !takenByOther(p);
+export const admitted = (reqs: ReviewRequest[], p: Peers, owned = false): boolean => isRequested(reqs) || !takenByOther(p, owned);
 
 /** Lean `holdSettles`: a clean exit settles a run as done only when it owes no verdict (requested, or a bot PR it must fix). */
 export const holdSettles = (owesVerdict: boolean, clean: boolean): boolean => clean && !owesVerdict;

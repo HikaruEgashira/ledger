@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { QUIET_MS } from "./tasks.ts";
 import { due, jobs, sameProcess } from "./scheduler.ts";
 
 const at = (iso: string) => Date.parse(iso);
@@ -11,6 +12,9 @@ describe("jobs", () => {
     expect(js.find((j) => j.name === "task-sync")!.everyMs).toBe(300_000);
     expect(js.some((j) => j.name === "tiers" || j.name === "decide-gh")).toBe(false);
     expect(js.find((j) => j.name === "mine")).toMatchObject({ everyMs: 120_000, log: "job-mine" });
+  });
+  it("fits ordinary conversation detection and quiet time within five minutes", () => {
+    expect(jobs({}).find(j => j.name === "task-sync")!.everyMs! + QUIET_MS).toBeLessThanOrEqual(5 * 60_000);
   });
   it("drops an addition with no schedule", () => {
     expect(jobs({ jobs: { bare: { cmd: ["x"] } } }).some((j) => j.name === "bare")).toBe(false);

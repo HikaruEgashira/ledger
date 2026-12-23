@@ -53,10 +53,13 @@ structure Peers where
   reviewRequired : Bool
   deriving DecidableEq, Repr
 
-def takenByOther (p : Peers) : Bool := p.reviewed && !p.botAuthor && !(p.reviewRequired && p.approved)
+def takenByOther (p : Peers) (owned : Bool := false) : Bool := !owned && p.reviewed && !p.botAuthor && !(p.reviewRequired && p.approved)
 
-/-- A queued PR stays in my queue when someone asked me, or no peer owns it. -/
-def admitted (rs : List Request) (p : Peers) : Bool := requested rs || !takenByOther p
+/-- A queued PR stays in my queue when configured as owned, someone asked me, or no peer owns it. -/
+def admitted (rs : List Request) (p : Peers) (owned : Bool := false) : Bool := requested rs || !takenByOther p owned
+
+theorem owned_admitted (rs : List Request) (p : Peers) : admitted rs p true = true := by
+  simp [admitted, takenByOther]
 
 /-- A silent hold (no verdict written) is an acceptable end of a run only when nobody asked me. -/
 def silentHoldOk (rs : List Request) : Bool := !requested rs
@@ -190,7 +193,7 @@ theorem scopeOf_some_mem (rs : List Request) (s : String) (h : scopeOf rs = some
       obtain ⟨r, hr, hra⟩ := ih h
       exact ⟨r, List.mem_cons_of_mem _ hr, hra⟩
 
-/-- Spec RQ11: a PR leaves my queue exactly when nobody asked me, a peer reviewed it, it is not bot-authored, and
+/-- Spec RQ11: outside owned scopes a PR leaves my queue exactly when nobody asked me, a peer reviewed it, it is not bot-authored, and
 GitHub does not still want a second approval. -/
 theorem admitted_false_iff (rs : List Request) (p : Peers) :
     admitted rs p = false ↔ requested rs = false ∧ p.reviewed = true ∧ p.botAuthor = false ∧

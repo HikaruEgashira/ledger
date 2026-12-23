@@ -85,6 +85,10 @@ def peersTable : String := String.join <| REVIEW_LISTS.flatMap fun rv =>
     let p := Review.peersOf bot req rv
     b p.reviewed ++ b p.approved ++ b (Review.takenByOther p)
 
+def admissionTable : String := String.join <| [false, true].flatMap fun owned =>
+  [[], [(.human, .commented)], [(.human, .approved)]].map fun rv =>
+    b (Review.admitted [] (Review.peersOf false false rv) owned)
+
 def holdTable : String := String.join <| [false, true].flatMap fun o => [false, true].map fun c => b (Review.holdSettles o c)
 
 /-! Gates, stacks, logins, globs, scopes, targets. Every enumeration below is mirrored in conformance/check-core.ts. -/
@@ -215,6 +219,7 @@ def main : IO Unit := do
       q (if r.strength = .required then "required" else "optional") ++ ", \"active\": " ++ (if r.active then "true" else "false") ++ "}") ++ "]",
     "  \"review_table\": " ++ arr reviewTable,
     "  \"taken_table\": " ++ q takenTable,
+    "  \"admission_table\": " ++ q admissionTable,
     "  \"row_table\": " ++ arr rowTable,
     "  \"peers_table\": " ++ q peersTable,
     "  \"hold_table\": " ++ q holdTable,

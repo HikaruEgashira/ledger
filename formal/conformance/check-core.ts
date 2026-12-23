@@ -39,6 +39,12 @@ let taken = "";
 for (let m = 0; m < 16; m++)
   taken += takenByOther({ reviewed: !!(m & 1), approved: !!(m & 2), botAuthor: !!(m & 4), reviewRequired: !!(m & 8) }) ? "1" : "0";
 assert.equal(taken, model.taken_table, "takenByOther vs Review.takenByOther");
+const admission = [false, true].flatMap(owned => [null, "COMMENTED", "APPROVED"].map(state => {
+  const row = { relevance: { verdict: "relevant", reason: owned ? "owned review scope team" : "optional" },
+    live: { author: { login: "dev" }, latestReviews: state ? [{ author: { login: "peer" }, state }] : [] } };
+  return targetFacts(row, () => false, new Set()).admitted ? "1" : "0";
+})).join("");
+assert.equal(admission, model.admission_table, "owned and optional rows vs Review.admitted");
 // Legacy row fields: the same enumeration as Conformance.lean rowTable.
 const INTAKES = [{ source: "review-poller", scope: "s" }, { source: "review-poller" }, { reason: "team poller" }, {}];
 const EXTRA = [{ source: "gitlab-poller", from: null, scope: "u", strength: "optional", active: true },

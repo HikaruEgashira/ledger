@@ -48,10 +48,10 @@ if (!HOSTS.includes(args.host)) throw new Error(`--host must be one of ${HOSTS.j
 if (!(Number(args.interval) >= 30)) throw new Error("--interval must be at least 30 seconds");
 
 // GitHub-polling loops follow when humans write to me (cadence.ts); the queue loop keeps its pace so a mention still starts a worker at once.
-const MAX_LOOP_MS = 30 * 60_000;
+const MAX_LOOP_MS = 5 * 60_000;
 let cadence: { at: number; p: Profile; tz: string } | null = null;
 const loopMs = () => {
-  const base = Math.max(60, Number(args.interval)) * 1000;
+  const base = Math.min(MAX_LOOP_MS, Math.max(60, Number(args.interval)) * 1000);
   try {
     if (!cadence || Date.now() - cadence.at > 60 * 60_000) {
       const cfg = localConfig(join(ROOT, "config/config.toml"));

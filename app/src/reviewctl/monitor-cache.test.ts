@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGE_REFRESHES_PER_TICK, cachedViewer, MAX_AGE_MS, parseProbe, probeQuery, readCache, writeCache, type Cache } from "./monitor-cache.ts";
+import { AGE_REFRESHES_PER_TICK, cachedViewer, needsMonitor, MAX_AGE_MS, parseProbe, probeQuery, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 
 process.env.REVIEW_ORG ??= "example-org";
 const A = "https://github.com/example-org/a/pull/1";
@@ -24,6 +24,15 @@ function harness(prior: Cache, fps: Record<string, string>, now = T) {
   );
   return { viewer, views, probes, next };
 }
+
+it("only retires monitor probes once delivery and the live merge agree", () => {
+  const row = { status: "merged_waiting_release", live: { state: "MERGED", mergeCommit: { oid: "m" } }, delivery: { merge: { commit_sha: "m" } } };
+  expect(needsMonitor(row)).toBe(false);
+  expect(needsMonitor({ ...row, delivery: {} })).toBe(true);
+  expect(needsMonitor({ ...row, delivery: { merge: { commit_sha: "other" } } })).toBe(true);
+  expect(needsMonitor({ ...row, live: { state: "OPEN" } })).toBe(true);
+  expect(needsMonitor({ ...row, status: "approved" })).toBe(true);
+});
 
 describe("cachedViewer", () => {
   it("serves an unchanged row from the cache without a full view", () => {
