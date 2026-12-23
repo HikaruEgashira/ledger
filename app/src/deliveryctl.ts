@@ -1091,20 +1091,32 @@ const PRODUCTION_ACTION = "production-action";
 
 // The same incident can span several PRs. The request stays local to the ledger.
 // A later release or recovery changes its identity without deleting dispatch history.
-function productionContext(row: Obj, receipts: Obj[]) {
-  const cancelled = waiting(row.status) &&
-    /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery?.investigation);
+const pendingRelease = (receipts: Obj[]) =>
+  !receipts.some(r => (r.type === "release" || r.type === "recovery") && r.status === "succeeded") &&
+  waiting(deriveDeliveryStatus(receipts));
+
+function productionContext(row: Obj, receipts: Obj[], mode: string) {
   const release = latest(receipts.filter(r => r.type === "release"));
-  const adverse = latest(receipts.filter(ADVERSE));
   const restored = latest(receipts.filter(r => r.type === "recovery" && r.status === "succeeded"));
-  if (!cancelled && (row.status !== "recovering" || !adverse ||
+  if (waiting(row.status)) {
+    if (!pendingRelease(receipts)) return null;
+    const cancelled = mode === "github-actions" &&
+      /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery?.investigation);
+    if (cancelled) return { release_id: cancelled[2], attempt: Number(cancelled[3]), event: cancelled[0], recovered_at: null };
+    // Without an attempt, bind the request to this merge and the effective plan.
+    // The job verifies the need for an operation before recording the handoff.
+    const event = mode === "external" ? "外部リリースの実施・成功記録待ち" : timeoutReason(row);
+    if (!event) return null;
+    return { release_id: release?.release_id, attempt: release?.release_attempt, event, recovered_at: null,
+      release_mode: mode, plan_sha256: row.delivery?.plan_correction?.effective_delivery_plan_sha256 ?? row.approval?.delivery_plan_sha256 };
+  }
+  const adverse = latest(receipts.filter(ADVERSE));
+  if (row.status !== "recovering" || !adverse ||
       (restored && receiptTime(restored) > receiptTime(adverse)) ||
-      (release && receiptTime(release) > receiptTime(adverse)))) return null;
+      (release && receiptTime(release) > receiptTime(adverse))) return null;
   return {
-    release_id: cancelled ? cancelled[2] : release?.release_id,
-    attempt: cancelled ? Number(cancelled[3]) : release?.release_attempt,
-    event: cancelled ? cancelled[0] : receiptSummary(adverse!),
-    recovered_at: restored?.observed_at ?? null,
+    release_id: release?.release_id, attempt: release?.release_attempt,
+    event: receiptSummary(adverse), recovered_at: restored?.observed_at ?? null,
   };
 }
 
@@ -1112,9 +1124,9 @@ export function productionDispatch(row: Obj, workspace = root) {
   const p = plan(row, workspace);
   const [merge] = mergeInfo(row);
   const receipts = loadValidReceipts(row, p, workspace, true);
-  const context = productionContext(row, receipts);
+  const context = productionContext(row, receipts, p.release.mode);
   if (!context || p.release.mode === "not_applicable" ||
-      (waiting(row.status) ? p.release.mode !== "github-actions" : deriveDeliveryStatus(receipts) !== "recovering"))
+      (!waiting(row.status) && deriveDeliveryStatus(receipts) !== "recovering"))
     return fail("no current production action");
   const key = sha256(stableStringify([row.repository.toLowerCase(), p.release.identifier, p.release.environment,
     context.release_id ?? merge, context.attempt ?? null]));
@@ -1146,7 +1158,13 @@ export function productionActions(rows: Obj[]): ProductionAction[] {
     const d = row.delivery;
     const record = d?.dispatches?.findLast((e: Obj) => e.reason_code === PRODUCTION_ACTION && e.channel === "ledger" && e.delivered);
     if (!record) continue;
-    const context = productionContext(row, d.receipts ?? []);
+    const digest = d.plan_correction?.effective_delivery_plan_sha256 ?? row.approval?.delivery_plan_sha256;
+    if (record.detail.plan_sha256 && record.detail.plan_sha256 !== digest) continue;
+    // A newly started release is not proof of success. Keep the original reason
+    // and procedure visible while the dashboard shows the new receipt separately.
+    const context = record.detail.release_mode
+      ? (waiting(row.status) && pendingRelease(d.receipts ?? []) ? record.detail : null)
+      : productionContext(row, d.receipts ?? [], "github-actions");
     if (!context || context.release_id !== record.detail.release_id || context.attempt !== record.detail.attempt ||
         context.recovered_at !== record.detail.recovered_at || d.merge?.commit_sha !== record.detail.merge) continue;
     const group = groups.get(record.group) ?? { kind: "production_action", reason: "本番の操作が要る", members: [], details: [] };

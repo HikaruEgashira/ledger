@@ -715,6 +715,58 @@ describe("background recovery handoff", () => {
     expect(productionActions(readLedger(ledger))).toHaveLength(1);
   });
 
+  it.each(["external", "overdue", "missing"])("keeps the %s release handoff local until a successful receipt", kind => {
+    const merge = git("rev-parse", "HEAD~1"), head = git("rev-parse", "HEAD");
+    seed("github-actions", merge, "merged_waiting_release", kind === "external" ? 60 : 8 * 1440);
+    const [row] = readLedger(ledger);
+    if (kind === "external") row.approval.delivery_plan.release.mode = "external";
+    if (kind === "missing") row.delivery.missing_workflow = "deploy";
+    row.approval.delivery_plan_sha256 = deliveryPlanDigest(row.approval.delivery_plan);
+    writeLedger(ledger, [row]);
+    const spy = spyOn(util, "exec");
+    expect(dispatch(URL)).toBe(0);
+    expect(productionActions(readLedger(ledger))).toEqual([]);
+    expect(dispatch(URL, "--execute")).toBe(0);
+    expect(dispatch(URL, "--execute")).toBe(0);
+    const rows = readLedger(ledger);
+    expect(rows[0].delivery.dispatches).toHaveLength(1);
+    const actions = productionActions(rows);
+    expect(actions).toHaveLength(1);
+    expect(owedLedger(rows).get(URL)?.production_action).toEqual(actions[0]);
+    const summary = productionSummary(actions[0]!);
+    for (const text of [merge, kind === "external" ? "外部リリース" : "7 days", "revert", "check"]) expect(summary).toContain(text);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    rows[0].status = "release_in_progress";
+    rows[0].delivery.receipts = [{ type: "release", status: "started", release_id: "8", observed_at: ago(6) }];
+    expect(productionSummary(productionActions(rows)[0]!)).toContain("started");
+    rows[0].delivery.plan_correction = { effective_delivery_plan_sha256: "other" };
+    expect(productionActions(rows)).toEqual([]);
+    writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, databaseId: 8, headSha: head,
+      workflowName: "deploy", status: "completed", conclusion: "success", url: "u" }));
+    expect(run("record", URL, receipt("success.json", { type: "release", status: "succeeded", observed_at: ago(5),
+      merge_sha: merge, release_id: "8", release_attempt: 1, release_identifier: "deploy", environment: "production",
+      commit_sha: head, release_url: "u", evidence: ["release"] }))).toBe(0);
+    const finished = readLedger(ledger);
+    expect(finished[0].delivery.dispatches).toHaveLength(1);
+    expect(productionActions(finished)).toEqual([]);
+    expect(owedLedger(finished).get(URL)?.production_action).toBeUndefined();
+    expect(dispatch(URL)).toBe(1);
+    finished[0].status = "merged_waiting_release";
+    expect(productionActions(finished)).toEqual([]);
+  });
+
+  it("does not turn a premature timeout claim or exempt delivery into a production request", () => {
+    for (const mode of ["github-actions", "not_applicable"] as const) {
+      seed(mode, A, "merged_waiting_release", mode === "github-actions" ? 15 : 8 * 1440);
+      const [r] = readLedger(ledger);
+      r.delivery.investigation = "no successful release receipt within 7 days";
+      writeLedger(ledger, [r]);
+      expect(dispatch(URL, "--execute")).toBe(1);
+      expect(productionActions(readLedger(ledger))).toEqual([]);
+    }
+  });
+
   it("distinguishes successive cancelled attempts from an ordinary pending release", () => {
     seed("github-actions", A);
     expect(dispatch(URL)).toBe(1);

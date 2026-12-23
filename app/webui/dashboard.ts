@@ -27,8 +27,8 @@ export function productionSummary(action: ProductionAction): string {
   return action.details.map(({ url, detail: d }) => [
     url, d.environment + " · " + d.workflow + " · " + (d.release_id ?? d.merge) + (d.attempt ? "/" + d.attempt : ""),
     "マージ " + d.merge, d.release_commit && "リリース " + d.release_commit,
-    "発生時 " + describe(d.event), d.latest && describe(d.latest) !== describe(d.event) && "最新の証跡 " + describe(d.latest),
-    "承認済み手順 (" + d.recovery.preferred_strategy + ")", ...d.recovery.procedure,
+    (typeof d.event === "string" ? "理由 " : "発生時 ") + describe(d.event), d.latest && describe(d.latest) !== describe(d.event) && "最新の証跡 " + describe(d.latest),
+    "承認済み復旧手順 (" + d.recovery.preferred_strategy + ")", ...d.recovery.procedure,
     "検証", ...d.recovery.verification,
     d.recovery.human_boundaries.length && "本人の判断が必要な条件 " + d.recovery.human_boundaries.join(", "),
   ].filter(Boolean).join("\n")).join("\n\n");
