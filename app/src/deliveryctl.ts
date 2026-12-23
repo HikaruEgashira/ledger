@@ -2,6 +2,7 @@
 // Record and close merge-to-release delivery lifecycle receipts.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { localConfig } from "./lib/org.ts";
 import * as store from "./lib/store.ts";
 import { dirname, isAbsolute, join } from "node:path";
 import { type Program, runProgram } from "./lib/cli.ts";
@@ -459,7 +460,7 @@ const ordered = (rs: Obj[]) => [...rs].sort((a, b) => receiptTime(a) - receiptTi
 const latest = (rs: Obj[]): Obj | null =>
   rs.reduce<Obj | null>((m, r) => (m === null || receiptTime(r) > receiptTime(m) ? r : m), null);
 
-function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string): Obj[] {
+function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonitoring = false): Obj[] {
   const entries = (row.delivery || {}).receipts ?? [];
   if (!Array.isArray(entries)) fail("delivery receipts ledger field is invalid");
   const receipts: Obj[] = [];
@@ -471,7 +472,7 @@ function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string): Obj[] {
     const [, observed] = validateReceipt(receipt, row, p, snapshotRoot !== undefined);
     if (snapshotRoot !== undefined) {
       const recorded = time(entry.recorded_at);
-      if (recorded < observed || recorded > time(row.delivery.completed_at)) fail("invalid recording chronology");
+      if (recorded < observed || (!activeMonitoring && recorded > time(row.delivery.completed_at))) fail("invalid recording chronology");
       for (const [field, value] of Object.entries(receiptSummary(receipt)))
         if (entry[field] !== value) fail("delivery receipt summary mismatch");
     }
@@ -640,6 +641,31 @@ export function monitoringEnd(row: Obj, p: Obj): number | null {
   return Number.isFinite(at) ? at + Math.max(30, p?.monitoring?.window_minutes ?? 30) * 60_000 : null;
 }
 
+const READER_HOLD = "read access required for monitoring: ";
+
+// Only a missing observation may be held. A successful successor after a failure
+// still needs incident and recovery evidence, even in post_release_monitoring.
+export function observationHold(row: Obj, workspace = root): string | null {
+  if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status)) return null;
+  try {
+    const p = plan(row, workspace);
+    const readers = localConfig(join(workspace, "config/config.toml")).delivery_observation_readers?.[row.repository];
+    const missing = new Set<string>();
+    for (const { source } of p.monitoring.signals) {
+      const reader = readers?.[source];
+      if (source !== "direct" && source !== "github-actions" && !(typeof reader === "string" && reader.trim())) missing.add(source);
+    }
+    if (!missing.size) return null;
+    const receipts = loadValidReceipts(row, p, workspace, true);
+    const [gaps] = completionGaps(receipts, p);
+    return gaps.length === 1 && OBSERVATION_GAPS.has(gaps[0]!) ? READER_HOLD + [...missing].sort().join(", ") : null;
+  } catch (e) {
+    // A broken binding is itself actionable, not proof of a missing reader.
+    if (e instanceof ReviewCtlError) return null;
+    throw e;
+  }
+}
+
 const waiting = (status: string) => ["merged_waiting_release", "release_in_progress"].includes(status);
 
 function commandDueAuto(args: Args): void {
@@ -658,7 +684,9 @@ function commandDueAuto(args: Args): void {
       if (!legacy) abandon(args.ledger, row, "merged without an approved delivery plan");
       continue;
     }
-    if (Date.parse(row.delivery?.next_check_at) > Date.now() && !row.delivery?.investigation?.startsWith("no successor")) continue;
+    const previous = row.delivery?.investigation;
+    if (Date.parse(row.delivery?.next_check_at) > Date.now() && !previous?.startsWith("no successor") &&
+        (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
     if (legacy && historical++ >= 2) continue;
     const beforePlan = row.approval.delivery_plan;
     const beforeEnd = monitoringEnd(row, beforePlan);
@@ -706,7 +734,7 @@ function commandDueAuto(args: Args): void {
         continue;
       }
       // External release evidence has no automatic provider. Hand it off at merge.
-      reason ??= timeoutReason(current);
+      reason ??= observationHold(current) ?? timeoutReason(current);
       if (!waiting(current.status) || p.release.mode === "external") reason ??= current.status;
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
@@ -876,6 +904,10 @@ export function commandRecord(args: Args): void {
   if (done) printJson({ action: "recorded", receipt_type: done.type, url: done.url });
 }
 
+const RELEASE_OBSERVATION = "latest post-release observation is not healthy";
+const RECOVERY_OBSERVATION = "latest post-recovery observation is not healthy";
+const OBSERVATION_GAPS = new Set([RELEASE_OBSERVATION, RECOVERY_OBSERVATION]);
+
 export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   const gaps: string[] = [];
   if (p.release.mode === "not_applicable") {
@@ -903,7 +935,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
     const after = observations.filter((r) => receiptTime(r) >= releaseAt);
     const obs = latest(after);
     if (obs === null || obs.status !== "healthy" || obs.phase !== "post_release")
-      gaps.push("latest post-release observation is not healthy");
+      gaps.push(RELEASE_OBSERVATION);
     else if (time(obs.started_at) < releaseAt) gaps.push("post-release observation started before release success");
     return [gaps, [latestRelease, ...after.slice(-1)]];
   }
@@ -921,7 +953,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   const floor = Math.max(releaseAt, time(recovery.completed_at));
   const obs = latest(observations.filter((r) => receiptTime(r) >= floor));
   if (obs === null || obs.status !== "healthy" || obs.phase !== "post_recovery")
-    gaps.push("latest post-recovery observation is not healthy");
+    gaps.push(RECOVERY_OBSERVATION);
   else if (time(obs.started_at) < floor)
     gaps.push("post-recovery observation started before final recovery and release");
   if (incidents.length) {

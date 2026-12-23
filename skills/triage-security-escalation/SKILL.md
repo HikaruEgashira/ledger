@@ -38,6 +38,8 @@ gh issue view <URL> --comments
 
 ## Report
 
+Immediately before posting, run `bun app/src/security-escalations.ts authorize <URL> cycle:N` with the assigned cycle. Stop on failure. The command checks current scope, provenance, cycle, and any required hand-off label.
+
 Post exactly one comment on the Issue, in the Issue's language, starting with `<!-- ledger-security-triage:cycle:N -->`:
 
 - 判定 (verdict): `strong` / `weak` / `none`, and whether the Issue's closing condition is met.

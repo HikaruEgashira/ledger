@@ -500,7 +500,7 @@ it("replays frozen recovery offline and rejects altered sequence, digest or byte
   expect(check()).toBe(false);
 });
 
-it.each(["merged_waiting_release", "delivery_abandoned"])("reconciles a late success from %s, then queues only observation", (status) => {
+it.each(["merged_waiting_release", "delivery_abandoned"])("reconciles a late success from %s, then holds only the inaccessible observation", (status) => {
   const merge = git("rev-parse", "HEAD~1"), headSha = git("rev-parse", "HEAD");
   seed("github-actions", merge, status, 9 * 1440);
   expect(deliveryTargets(readLedger(ledger))).toEqual([]);
@@ -512,8 +512,14 @@ it.each(["merged_waiting_release", "delivery_abandoned"])("reconciles a late suc
   const [result] = readLedger(ledger);
   expect(result.status).toBe("post_release_monitoring");
   expect(result.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "succeeded"]);
+  expect(result.delivery.investigation).toBe("read access required for monitoring: siem");
   const jobs = deliveryTargets([result]);
-  expect(jobs).toHaveLength(1);
+  expect(jobs).toHaveLength(0);
+  // Rows written by the previous version carry only the ordinary investigation reason.
+  result.delivery.investigation = "post_release_monitoring";
+  expect(deliveryTargets([result])).toEqual([]);
+  expect(deliveryTargets([{ ...result, status: "recovering" }])).toHaveLength(1);
+  expect(deliveryTargets([{ ...result, delivery: { ...result.delivery, receipts: result.delivery.receipts.slice(1) } }])).toHaveLength(1);
   expect(run("due", "--auto")).toBe(0);
   expect(deliveryTargets(readLedger(ledger))).toEqual(jobs);
   expect(run("record", URL, receipt("obs.json", { type: "observation", merge_sha: merge, observed_at: ago(50),
@@ -625,6 +631,14 @@ it("waits for the SIEM window, dispatches once, then completes from observation 
   }
   setSystemTime(new Date(end + 2000));
   expect(run("due", "--auto")).toBe(0);
+  expect(jobs()).toEqual([]);
+  mkdirSync(join(root, "config"));
+  const config = join(root, "config/config.toml");
+  writeFileSync(config, 'delivery_observation_readers."other/repo".siem = "dashboard"');
+  expect(jobs()).toEqual([]);
+  writeFileSync(config, 'delivery_observation_readers."example-org/x".siem = "dashboard"');
+  expect(run("due", "--auto")).toBe(0);
+  expect(readLedger(ledger)[0].delivery.investigation).toBe("post_release_monitoring");
   const first = queuePlan({}, jobs(), Date.now(), () => false);
   expect(first.start).toHaveLength(1);
   first.start[0].exit_code = 0;

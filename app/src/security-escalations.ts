@@ -250,11 +250,27 @@ export interface SecurityTarget {
   updated: string;
   priority: number;
 }
+// A historical opened event is evidence of origin, not a continuing grant.
+// Keep only the current hand-offs, never Issue bodies or comments.
+type Active = Record<string, { policy: string; cycle: number; updatedAt: string }>;
+export const handoffPolicy = (c: Config) => JSON.stringify([c.repos, c.authors, c.label, c.marker, c.claim_label]);
+const repoOf = (url: string) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(url)?.[1];
+
+function eligible(e: Escalation, i: Issue, c: Config): boolean {
+  const s = classify(i, c);
+  return c.respond && e.trusted && e.status === "open" && !e.triaged &&
+    e.url === i.url && c.repos.includes(repoOf(e.url) ?? "") && i.state === "OPEN" &&
+    s.trusted && s.event === e.inbound;
+}
+
 /** Open trusted escalations not yet investigated in their current cycle; a reopen is a new cycle and a new job. */
-export function securityTargets(all: Escalation[] = fold(readEvents()), c: Config | null = config()): SecurityTarget[] {
+export function securityTargets(all: Escalation[] = fold(readEvents()), c: Config | null = config(),
+    active: Active = store.doc(SEEN + "_active", {})): SecurityTarget[] {
   if (!c?.respond) return [];
   return all
-    .filter((e) => e.trusted && e.status === "open" && !e.triaged)
+    .filter((e) => e.trusted && e.status === "open" && !e.triaged &&
+      c.repos.includes(repoOf(e.url) ?? "") && (!c.claim_label || e.claimed) &&
+      active[e.url]?.policy === handoffPolicy(c) && active[e.url]?.cycle === e.cycle)
     .map((e) => ({ url: e.url, origin: e.origin, kind: "security" as const, scope: "security" as const, head: `cycle:${e.cycle}`, updated: e.voided ?? "", priority: PRIORITY[e.severity] }));
 }
 
@@ -275,42 +291,70 @@ function gh(args: string[], app?: string | null): string {
 }
 
 const FIELDS = "number,url,title,state,stateReason,author,createdAt,updatedAt,labels,body";
+const view = (url: string, run: typeof gh): Issue => JSON.parse(run(["issue", "view", url, "--json", FIELDS]));
+const hasClaim = (i: Issue, c: Config) => !c.claim_label || i.labels.some(l => l.name === c.claim_label);
+
+/** The list may be stale by launch or report time. If the Issue moved, also rule out a close/reopen. */
+export function authorize(e: Escalation, c: Config | null, head: string, run = gh, seenPath = SEEN): boolean {
+  const active = store.doc<Active>(seenPath + "_active", {});
+  if (!c || head !== "cycle:" + e.cycle || !securityTargets([e], c, active).length) return false;
+  const i = view(e.url, run);
+  if (!eligible(e, i, c) || !hasClaim(i, c)) return false;
+  if (i.updatedAt === active[e.url]!.updatedAt) return true;
+  const history = moves(e.url, JSON.parse(run(["api", "repos/" + repoOf(e.url) + "/issues/" + i.number + "/timeline", "--paginate", "--slurp"])).flat());
+  return history.filter(m => m.event === "reopened").length + 1 === e.cycle && history.at(-1)?.event !== "closed";
+}
+
 /** One list call per repo; timelines only for Issues whose updatedAt moved since the last sync. */
 export function sync(c: Config, now = Date.now(), run = gh, path = EVENTS, seenPath = SEEN): { fresh: Event[]; claimed: string[] } {
+  const active: Active = {};
+  const current = new Map<string, Issue>();
   const seen = store.doc<Record<string, string>>(seenPath, {});
   const fresh: Event[] = [];
   const claimed: string[] = [];
-  for (const repo of c.repos) {
-    const issues: Issue[] = JSON.parse(run(["issue", "list", "--repo", repo, "--label", c.label, "--state", "all", "--limit", "1000", "--json", FIELDS]) || "[]");
-    for (const i of issues) {
-      const s = classify(i, c);
-      const origin = { checked_at: new Date(now).toISOString(), label: i.labels.some((label) => label.name === c.label),
-        author: !!i.author && c.authors.includes(login(i.author.login)), marker: s.trusted ? true : s.reason === "marker" ? false : null };
-      const ev: Event[] = [{ event: "opened", url: i.url, at: i.createdAt, title: i.title.slice(0, 200), trusted: s.trusted, origin, ...(s.reason ? { reason: s.reason } : {}), ...(s.event ? { inbound: s.event } : {}), severity: s.severity }];
-      if (seen[i.url] !== i.updatedAt) {
-        ev.push(...moves(i.url, JSON.parse(run(["api", `repos/${repo}/issues/${i.number}/timeline`, "--paginate", "--slurp"]) || "[]").flat()));
-        seen[i.url] = i.updatedAt;
+  try {
+    for (const repo of c.repos) {
+      const issues: Issue[] = JSON.parse(run(["issue", "list", "--repo", repo, "--label", c.label, "--state", "all", "--limit", "1000", "--json", FIELDS]) || "[]");
+      for (const i of issues) {
+        if (repoOf(i.url) !== repo) continue;
+        current.set(i.url, i);
+        const s = classify(i, c);
+        const origin = { checked_at: new Date(now).toISOString(), label: i.labels.some((label) => label.name === c.label),
+          author: !!i.author && c.authors.includes(login(i.author.login)), marker: s.trusted ? true : s.reason === "marker" ? false : null };
+        const ev: Event[] = [{ event: "opened", url: i.url, at: i.createdAt, title: i.title.slice(0, 200), trusted: s.trusted, origin, ...(s.reason ? { reason: s.reason } : {}), ...(s.event ? { inbound: s.event } : {}), severity: s.severity }];
+        if (seen[i.url] !== i.updatedAt) {
+          ev.push(...moves(i.url, JSON.parse(run(["api", `repos/${repo}/issues/${i.number}/timeline`, "--paginate", "--slurp"]) || "[]").flat()));
+          seen[i.url] = i.updatedAt;
+        }
+        fresh.push(...append(ev, path));
       }
-      fresh.push(...append(ev, path));
     }
-  }
-  store.setDoc(seenPath, seen);
-  // Hand-off claim: once per cycle, so a human removing the label to give the Issue back is respected.
-  if (c.respond && c.claim_label) {
+    store.setDoc(seenPath, seen);
+    // Never reclaim a label removed by a human during this cycle.
     for (const e of fold(readEvents(path), now)) {
-      if (!e.trusted || e.status !== "open" || e.claimed) continue;
-      const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(e.url);
-      if (!m) continue;
-      try {
-        run(["issue", "edit", m[2]!, "--repo", m[1]!, "--add-label", c.claim_label], c.claim_app);
-        fresh.push(...append([{ event: "claimed", url: e.url, at: new Date(now).toISOString(), cycle: e.cycle, label: c.claim_label }], path));
-        claimed.push(e.url);
-      } catch (err) {
-        console.error(`claim-failed\t${e.url}\t${(err as Error).message}`);
+      const i = current.get(e.url);
+      if (!i || !eligible(e, i, c)) continue;
+      if (c.claim_label && !e.claimed) {
+        try {
+          const live = view(e.url, run);
+          if (live.updatedAt !== i.updatedAt || !eligible(e, live, c)) continue;
+          if (!hasClaim(live, c)) run(["issue", "edit", String(live.number), "--repo", repoOf(e.url)!, "--add-label", c.claim_label], c.claim_app);
+          fresh.push(...append([{ event: "claimed", url: e.url, at: new Date(now).toISOString(), cycle: e.cycle, label: c.claim_label }], path));
+          claimed.push(e.url);
+          if (!hasClaim(live, c)) continue; // wait for a list confirming the hand-off
+        } catch (err) {
+          console.error(`claim-failed\t${e.url}\t${(err as Error).message}`);
+          continue;
+        }
       }
+      if (hasClaim(i, c)) active[e.url] = { policy: handoffPolicy(c), cycle: e.cycle, updatedAt: i.updatedAt };
     }
+    store.setDoc(seenPath + "_active", active);
+    return { fresh, claimed };
+  } catch (err) {
+    store.setDoc(seenPath + "_active", {});
+    throw err;
   }
-  return { fresh, claimed };
 }
 
 /** Per-status counts, unresolved ages and time to verified closure (trusted escalations only). */
@@ -390,6 +434,11 @@ if (import.meta.main) {
   if (!e) {
     console.error("usage: security-escalations.ts {sync|list [--json]|targets|stats|show URL|record URL --attribution strong|weak|none --note T [--comment URL] [--basis own-credential|named-issuance --issuance ID --record URL]|retriage URL --reason T|ask URL --reason T --kind K --plan-search ID|check URL}");
     process.exit(2);
+  }
+  if (["authorize", "record", "ask"].includes(cmd)) {
+    const head = process.env.QUEUE_SECURITY_HEAD ?? p[2] ?? "cycle:" + e.cycle;
+    if (!authorize(e, c, head)) throw new Error("security hand-off is no longer current");
+    if (cmd === "authorize") process.exit(0);
   }
   if (cmd === "show") {
     console.log(JSON.stringify({ ...e, events: readEvents().filter((x) => x.url === url) }, null, 1));
