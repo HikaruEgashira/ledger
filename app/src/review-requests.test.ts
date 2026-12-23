@@ -49,7 +49,8 @@ describe("statusOnRequest", () => {
   });
   it("reopens my verdicts and leaves finished rows alone", () => {
     expect(statusOnRequest(row("changes_requested", judged), judged)).toBe("queued");
-    for (const s of ["closed", "completed", "approved", "candidate"]) expect(statusOnRequest(row(s, judged), "2026-12-22T07:26:45Z")).toBe(s);
+    expect(statusOnRequest(row("approved", judged), judged)).toBe("queued");
+    for (const s of ["closed", "completed", "candidate"]) expect(statusOnRequest(row(s, judged), "2026-12-22T07:26:45Z")).toBe(s);
   });
 });
 

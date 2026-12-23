@@ -12,6 +12,8 @@ import {
 } from "./lib/util.ts";
 import {
   applyLive,
+  applyRequestedLive,
+  validateLive,
   DEFAULT_LEDGER,
   ghView,
   newRow,
@@ -79,7 +81,6 @@ export function intakeRecord(
     pr_updated_at: live.updatedAt,
   };
   if (source === "user") {
-    if (live.isDraft !== false) throw new ReviewCtlError(`user intake requires a non-draft PR: ${url}`);
     const request = { source, from: null, scope: DIRECT, strength: "required" as const, active: true, at: timestamp(requestedAt), reason };
     putReviewRequest(row, request);
   }
@@ -97,10 +98,10 @@ const real = (p: string) => {
   }
 };
 
-/** Validate against a fresh row so a changed head cannot erase evidence or bypass judgment. */
+/** Validate the live PR before starting a distinct review generation. */
 export function requestAgain(row: Obj, reason: string, now: Micros, requestedAt: Micros | null, view = ghView): boolean {
   const dismissed = row.status === "dismissed";
-  if (!dismissed && row.status !== "candidate" && (!PRE_MERGE.has(row.status) || row.status === "approved")) return false;
+  if (!dismissed && row.status !== "candidate" && row.status !== "closed" && !PRE_MERGE.has(row.status)) return false;
   const at = requestedAt ?? now;
   const previous = row.review_requests?.find((r: Obj) => r.source === "user" && r.from == null);
   if (previous?.at && at <= parseTime(previous.at)) return false;
@@ -108,11 +109,13 @@ export function requestAgain(row: Obj, reason: string, now: Micros, requestedAt:
   if (!dismissed && requestedAt === null && previous?.active && previous.reason === reason) return false;
   const status = rejudge(reopenOnRequest(row.status), dismissed && !!row.relevance?.at && at > parseTime(row.relevance.at));
   if (status === "dismissed") return false;
-  const checked = intakeRecord(row.url, row.priority, reason, view(row.url), now, "user", null, at);
-  putReviewRequest(row, checked.review_requests[0]);
-  // Recovery and approval verification must still see any ref change at their next sync.
-  if (status !== "error" && status !== "approval_pending_verification") row.live = checked.live;
-  row.status = status;
+  const live = view(row.url);
+  validateLive(row, live);
+  if (live.state !== "OPEN") return false;
+  const request = { source: "user", from: null, scope: DIRECT, strength: "required" as const, active: true, at: timestamp(at), reason };
+  putReviewRequest(row, request);
+  applyRequestedLive(row, live, now);
+  if (row.status === "queued" && status === "candidate") row.status = "candidate";
   return true;
 }
 

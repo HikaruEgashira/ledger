@@ -20,7 +20,7 @@ import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
 import { errorTargets, TRIAGE_PREFIX, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { approvalGatedChecks, evaluate, reviewAgents } from "./reviewctl/core.ts";
+import { approvalGatedChecks, evaluate, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
@@ -144,19 +144,7 @@ export const takenByOther = (row: Row, selves: Set<string>): boolean => !admitte
 
 const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>((cfg.exclude_authors ?? []).map((l: string) => l.toLowerCase()));
 
-/** My APPROVED review already sits on the current head (e.g. written straight to GitHub): another review cannot change the verdict. */
-// gh's latestReviews leaves commit.oid empty, so the head comes from the full review history; latestReviews only confirms it still stands.
-export function selfApprovedHead(r: Row, selves: Set<string>): boolean {
-  const head = r.live?.headRefOid;
-  if (!head) return false;
-  const mine = (v: Row) => selves.has(String(v?.author?.login ?? "").toLowerCase());
-  const latest = ((r.live?.latestReviews ?? []) as Row[]).filter(mine);
-  if (latest.some((v) => v?.state === "APPROVED" && v?.commit?.oid === head)) return true;
-  if (!latest.some((v) => v?.state === "APPROVED")) return false;
-  const verdicts = ((r.live?.reviews ?? []) as Row[]).filter((v) => mine(v) && v?.state !== "COMMENTED" && v?.state !== "PENDING");
-  const last = verdicts[verdicts.length - 1];
-  return last?.state === "APPROVED" && last?.commit?.oid === head;
-}
+export { selfApprovedHead } from "./reviewctl/core.ts";
 
 /** My confirmed change request still stands on the current head: until the author pushes, replies or re-requests, a run only reaches the same hold. */
 export function authorTurn(r: Row, selves: Set<string>): boolean {
@@ -181,15 +169,17 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     const resume = (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
       (r.status === "ready_to_approve" || r.status === "changes_requested" || (userAt && (r.status === "waiting_ci" || r.status === "reviewing")) ||
        (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
-    const kind = targetKind(targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves));
+    const facts = targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves);
+    if (isRequested(reqs) && !settledReview(r)) facts.evidence = false;
+    const kind = targetKind(facts);
     if (!kind) continue;
-    if (kind === "review" && selfApprovedHead(r, selves)) continue;
+    if (kind === "review" && !isRequested(reqs) && selfApprovedHead(r, selves)) continue;
     const scope = scopeOf(reqs);
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;
     const evidence = r.evidence_sha256 ?? null;
     const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
-    if (kind === "verify") { out.push(base); continue; }
+    if (kind === "verify") { out.push({ ...base, ...(isRequested(reqs) ? { requested: true, trigger: JSON.stringify(reqs) } : {}) }); continue; }
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
     const requested = isRequested(reqs) || String(r.relevance?.reason ?? "").startsWith(OWNED_REASON);

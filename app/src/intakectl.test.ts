@@ -25,8 +25,9 @@ test("a user URL records a required direct request and goes through judgment", (
   expect(polled.intake.scope).toBe("team");
 });
 
-test("exact user intake rejects drafts, closed or mismatched PRs", () => {
-  for (const change of [{ isDraft: true }, { isDraft: undefined }, { state: "CLOSED" }, { state: "MERGED" }, { url: URL + "2" }])
+test("exact user intake holds drafts and rejects closed or mismatched PRs", () => {
+  expect(targets([user({ isDraft: true })])).toEqual([]);
+  for (const change of [{ isDraft: undefined }, { state: "CLOSED" }, { state: "MERGED" }, { url: URL + "2" }])
     expect(() => user(change)).toThrow();
 });
 
@@ -42,7 +43,7 @@ test("intake requires an explicit source and only pollers supply scope", () => {
     expect(main(["add", URL, "--reason", "manual", ...args])).not.toBe(0);
 });
 
-test("a newer exact request reopens only the dismissal and keeps the poller evidence", () => {
+test("a newer exact request reopens a dismissal and invalidates prior evidence", () => {
   const now = nowMicros();
   const row = intakeRecord(URL, 8, "poll", live, now - 10, "review-poller", "team");
   const intake = row.intake;
@@ -50,11 +51,11 @@ test("a newer exact request reopens only the dismissal and keeps the poller evid
   Object.assign(row, { status: "dismissed", relevance, evidence_sha256: "kept", review_requests: [{ source: "task", from: "t" }] });
   const changed = { ...live, headRefOid: "c".repeat(40) };
   expect(requestAgain(row, "please review", now, now - 2, () => live)).toBe(false);
-  for (const bad of [{ state: "CLOSED" }, { isDraft: true }, { url: URL.replace("example-org", "other") }])
+  for (const bad of [{ isDraft: undefined }, { url: URL.replace("example-org", "other") }])
     expect(() => requestAgain(row, "please review", now, now - 1, () => ({ ...live, ...bad }))).toThrow();
   expect(row.status).toBe("dismissed");
   expect(requestAgain(row, "please review", now, now - 1, () => changed)).toBe(true);
-  expect(row).toMatchObject({ status: "candidate", priority: 8, intake, relevance, evidence_sha256: "kept" });
+  expect(row).toMatchObject({ status: "candidate", priority: 8, intake, relevance, evidence_sha256: null });
   expect(row.review_requests).toEqual([{ source: "task", from: "t" },
     { source: "user", from: null, scope: "direct", strength: "required", active: true, reason: "please review", at: timestamp(now - 1) }]);
   expect(targets([row], () => true, new Set())[0]).toMatchObject({ kind: "judge", requested: true, head: changed.headRefOid });
@@ -86,23 +87,23 @@ test.each([...ALL_STATUSES])("explicit user URL on %s", (status) => {
   const relevance = { verdict: status === "dismissed" ? "dismissed" : "relevant", at: timestamp(now - 5) };
   Object.assign(row, { status, relevance, evidence_sha256: "original" });
   const before = structuredClone(row);
-  const eligible = ["candidate", "dismissed", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "escalation", "approval_pending_verification", "error"];
+  const eligible = ["approved", "closed", "candidate", "dismissed", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "escalation", "approval_pending_verification", "error"];
   if (!eligible.includes(status)) {
     expect(requestAgain(row, "ask", now, now, () => { throw Error("unexpected fetch"); })).toBe(false);
     expect(row).toEqual(before);
     return;
   }
-  for (const bad of [{ state: "CLOSED" }, { isDraft: true }, { url: URL.replace("example-org", "other") }]) {
+  for (const bad of [{ isDraft: undefined }, { url: URL.replace("example-org", "other") }]) {
     expect(() => requestAgain(row, "ask", now, now, () => ({ ...peer, ...bad }))).toThrow();
     expect(row).toEqual(before);
   }
   expect(targets([row], () => true, new Set())).toEqual([]);
   expect(requestAgain(row, "ask", now, now, () => peer)).toBe(true);
-  expect(row).toMatchObject({ intake: before.intake, priority: 8, relevance, evidence_sha256: "original", approval: null });
+  expect(row).toMatchObject({ intake: before.intake, priority: 8, relevance, evidence_sha256: null, approval: null });
   expect(requestAgain(row, "repeat", now, now, () => peer)).toBe(false);
   expect(requestAgain(row, "old", now, now - 1, () => peer)).toBe(false);
   expect(row.review_requests).toHaveLength(1);
-  if (["error", "approval_pending_verification"].includes(status)) {
+  if (status === "approval_pending_verification") {
     expect(row.status).toBe(status);
     return;
   }
@@ -113,4 +114,79 @@ test.each([...ALL_STATUSES])("explicit user URL on %s", (status) => {
   const next = plan({ [URL]: spent }, [target!], Date.now(), () => false);
   expect(next.start).toHaveLength(1);
   expect(plan({ [URL]: { ...spent, trigger: target!.trigger } }, [target!], Date.now(), () => false).start).toHaveLength(0);
+});
+
+import { applyLive, requireCurrentEvidence } from "./reviewctl/core.ts";
+import { settledReview } from "./task-reviews.ts";
+import { verifiedStage } from "./reviewctl/deployments.ts";
+import { PRE_MERGE } from "../../packages/core/src/pr.ts";
+
+const states = ["candidate", "dismissed", "closed", ...PRE_MERGE];
+const cases = {
+  same: {}, pushed: { headRefOid: "c".repeat(40) }, rebased: { baseRefOid: "d".repeat(40) },
+  reopened: {}, draft: { isDraft: true },
+};
+for (const [scenario, change] of Object.entries(cases)) {
+  test.each(states)(scenario + " request on %s survives sync and the previous worker's exit", (status) => {
+    const now = nowMicros();
+    const row = newRow(URL, 50);
+    const refs = { base_sha: live.baseRefOid, head_sha: live.headRefOid };
+    const approval = { ...refs, verification: status === "approval_pending_verification" ? "pending" : "post-approval-threads-and-live-state",
+      verified_evidence_sha256: "old", review_id: 1 };
+    Object.assign(row, {
+      status, live: { ...live, state: status === "closed" || scenario === "reopened" ? "CLOSED" : "OPEN" },
+      relevance: { verdict: status === "dismissed" ? "dismissed" : status === "candidate" ? undefined : "relevant", at: timestamp(now - 5) },
+      approval, decision: { ...refs, action: "wait_ci", evidence_sha256: "old" }, evidence_sha256: "old", evidence_path: "old.json",
+      change_request: { ...refs, verification: "confirmed", write_outcome: "confirmed" },
+    });
+    const fresh = { ...live, ...change, latestReviews: [{ author: { login: "me" }, state: "APPROVED", commit: { oid: live.headRefOid } }] };
+    const jobs = () => targets([row], () => true, new Set(["me"]));
+    const assertPending = () => {
+      expect(row.request_generation).toBe(1);
+      expect(row.review_requests[0].at).toBe(timestamp(now));
+      expect(row.approval.review_id).toBe(1);
+      expect(row.evidence_sha256).toBeNull();
+      expect(row.evidence_path).toBeNull();
+      expect(row.decision?.action).not.toBe("wait_ci");
+      expect(settledReview(row)).toBeNull();
+      expect(verifiedStage(row, fresh)).toBeNull();
+      expect(jobs()).toHaveLength(row.live.isDraft ? 0 : 1);
+    };
+    expect(requestAgain(row, "review", now, now, () => fresh)).toBe(true);
+    assertPending();
+    applyLive(row, fresh);
+    assertPending();
+    expect(() => requireCurrentEvidence(row, {})).toThrow(/request changed/);
+    expect(() => requireCurrentEvidence(row, { request_generation: 1 })).not.toThrow();
+    const old = { url: URL, head: live.headRefOid, updated: "", state: "running" as const, attempts: 1,
+      scope: "direct", priority: 50, enqueued_at: timestamp(now - 10), exit_code: 0, trigger: "old" };
+    const next = plan({ [URL]: old }, jobs(), Date.now(), () => false);
+    expect(next.start).toHaveLength(fresh.isDraft ? 0 : 1);
+    assertPending();
+    if (fresh.isDraft) {
+      applyLive(row, { ...fresh, isDraft: false });
+      assertPending();
+    }
+    expect(requestAgain(row, "retry", now, now, () => fresh)).toBe(false);
+    expect(row.request_generation).toBe(1);
+    expect(settledReview({ ...row, status: "changes_requested" })).toBeNull();
+  });
+}
+
+test("closed and merged PRs stay terminal, including draft snapshots", () => {
+  for (const state of ["CLOSED", "MERGED"]) {
+    const row = { ...newRow(URL, 50), status: "closed" };
+    const before = structuredClone(row);
+    expect(requestAgain(row, "review", nowMicros(), null, () => ({ ...live, state, isDraft: true }))).toBe(false);
+    expect(row).toEqual(before);
+  }
+});
+
+test("a legacy decision or a different generation, digest or ref cannot open a deployment gate", () => {
+  const decision = { action: "wait_ci", base_sha: live.baseRefOid, head_sha: live.headRefOid, evidence_sha256: "digest" };
+  const row = { status: "waiting_ci", live, evidence_sha256: "digest", decision };
+  expect(verifiedStage(row, live)).toBe("reviewed");
+  expect(verifiedStage({ ...row, request_generation: 1 }, live)).toBeNull();
+  for (const d of [{ action: "wait_ci" }, { ...decision, head_sha: "other" }, { ...decision, base_sha: "other" }, { ...decision, evidence_sha256: "old" }])
+    expect(verifiedStage({ ...row, decision: d }, live)).toBeNull();
 });
