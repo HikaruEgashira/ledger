@@ -73,15 +73,12 @@ only test of write access. `ghtkn auth` has no `status`: it reads the word as an
   checks (labels, milestones, PR metadata) apply what the check asks for when the
   repository's own rules determine the value; otherwise dispatch.
   Approval-gated checks (config `approval_gated_checks`) are already excluded from `ci_failed`; never try to make them pass.
-  When the logs show a transient failure (runner loss, network error, timeout, rate limit, a test that
-  passes on the same commit), rerun only the failed jobs, once: `gh run rerun <run-id> --failed`. Do this only when
-  `gh run view <run-id> --json attempt` prints 1 and the failed jobs do not deploy, publish or apply. A pending rerun
-  is not on your side, so `check <URL>` and exit; a failure after it starts a new run, which no longer reruns it.
-  When the failure is not caused by this PR and a rerun cannot clear it (red on the base too, missing
-  infra credentials, or it failed again after that one rerun), do not
-  retry it. Run `bun app/src/authored-prs.ts check <URL>` and match the diagnosed check
-  to its `ci-failure` name and execution ID. Record only that execution with
-  `bun app/src/authored-prs.ts suppress-ci <URL> --check-id "<id>" --reason "<evidence>"`.
+  For transient failures, read the failed jobs and the latest attempt. Rerun only failed jobs
+  (`gh run rerun <run-id> --failed`) that do not deploy, publish or apply. After a failed retry,
+  look for evidence of recovery first, such as a successful run on the same runner pool after the outage.
+  If the cause persists or recovery is unknown, match the execution in `bun app/src/authored-prs.ts check <URL>`
+  and record the evidence with `bun app/src/authored-prs.ts suppress-ci <URL> --check-id "<id>" --reason "<evidence>"`.
+  The worker rechecks that execution after the usual follow-up interval. A new execution is visible immediately.
   Run `check <URL>` again. Investigate every other failure, including new runs on the same head.
   Park only when all remaining work waits on someone else. At the attempt limit the queue
   records `AUTHORED_RETRIES_FAILED` for diagnosis. Old retry notices are ignored.
@@ -102,7 +99,7 @@ only test of write access. `ghtkn auth` has no `status`: it reads the word as an
 
 Stack members are only PRs that are authored by the authenticated user and not draft. A PR authored by anyone else, or any draft (including your own), is never a stack member, even when this PR's base branch is its head: do not push to its branch, merge into it, comment on it, request reviews on it, or close it. Check `author.login` and `isDraft` with `gh pr view` before touching any PR other than the one in the prompt.
 
-Own stacked PRs (base→head chained in one repo) are approved first and merged together later. Pushing fixes and resolving threads on any member is in scope.
+Linear stacks merge together after approval. At a fork, the default-branch root lands independently once ready. Children wait for the root. Pushing fixes and resolving threads on any member is in scope.
 - `re_request`: a reviewer responded without an approval that counts. Handle
   every unresolved thread and review comment, then run
   `bun app/src/authored-prs.ts re-request <URL>`. GitHub notifies the reviewers. The command checks

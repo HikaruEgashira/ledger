@@ -16,6 +16,7 @@ import {
 import {
   ACTIVE_STATUSES,
   applyLive,
+  applyRequestedLive,
   beginReviewRequest,
   DEFAULT_LEDGER,
   ghView,
@@ -348,24 +349,26 @@ export function compactRequest(row: Obj): Obj {
   };
 }
 
-function syncDirectRequests(
+export function syncDirectRequests(
   current: Obj[],
   dismissed: Obj[],
   login: string,
+  ledger = DEFAULT_LEDGER,
+  view = ghView,
 ): [Obj[], number, string[]] {
   const observedAt = timestamp();
   const currentByUrl = new Map(current.map((r) => [r.url as string, r]));
   const dismissedUrls = dismissed.map((r) => r.url as string).filter((u) => !currentByUrl.has(u));
   const existing = withLedgerLock(
-    DEFAULT_LEDGER,
-    () => new Map(readLedger(DEFAULT_LEDGER).map((r) => [r.url as string, r])),
+    ledger,
+    () => new Map(readLedger(ledger).map((r) => [r.url as string, r])),
   );
   // The search already saw the push: refresh these rows now, else the queue reviews the old head and then the new one again.
   const refreshed = new Map<string, Obj>();
   for (const [url, request] of currentByUrl) {
-    if (!behindRequest(existing.get(url), request)) continue;
+    if (existing.get(url)?.status !== "closed" && !behindRequest(existing.get(url), request)) continue;
     try {
-      refreshed.set(url, ghView(url));
+      refreshed.set(url, view(url));
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e; // the full-ledger refresh retries it
     }
@@ -376,7 +379,7 @@ function syncDirectRequests(
   for (const url of candidates.filter((u) => !existing.has(u)).sort()) {
     let live: Obj;
     try {
-      live = ghView(url);
+      live = view(url);
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
       failures.push(`${url}: ${e.message}`);
@@ -388,10 +391,10 @@ function syncDirectRequests(
     }
     liveAdditions.set(url, live);
   }
-  return withLedgerLock(DEFAULT_LEDGER, () => {
+  return withLedgerLock(ledger, () => {
     const events: Obj[] = [];
     let added = 0;
-    const rows = readLedger(DEFAULT_LEDGER);
+    const rows = readLedger(ledger);
     const byUrl = new Map(rows.map((r) => [r.url as string, r]));
     const refresh = (row: Obj) => {
       const live = refreshed.get(row.url);
@@ -399,7 +402,16 @@ function syncDirectRequests(
     };
     for (const [url, request] of currentByUrl) {
       let row = byUrl.get(url);
-      if (row && beforeVerdict(row, request)) continue;
+      if (row && (beforeVerdict(row, request) || row.delivery?.merge || row.live?.state === "MERGED" || row.status === "merged")) continue;
+      const reopened = row?.status === "closed";
+      if (reopened && row) {
+        const live = refreshed.get(url);
+        if (live?.state !== "OPEN" || live.url !== url || live.headRefOid !== request.head_sha ||
+            live.baseRefOid !== request.base_sha || Date.parse(live.updatedAt) < Date.parse(row.live?.updatedAt ?? "") ||
+            !live.reviewRequests?.some((r: Obj) => r.login?.toLowerCase() === login.toLowerCase())) continue;
+        applyRequestedLive(row, live);
+        events.push({ event: "REOPENED", url });
+      }
       if (row && judgeDirect(row, login, observedAt)) events.push({ event: "JUDGED_DIRECT", url });
       let ledgerAction = "existing";
       if (!row) {
@@ -426,6 +438,7 @@ function syncDirectRequests(
       const meta = metadata(request, observedAt);
       let event: string;
       if (!!isBlank(previous) || !!isBlank(previous.active)) event = "REQUEST_ADDED";
+      else if (reopened || verdictSince(row, previous.observed_at)) event = "REQUEST_READDED";
       else if (
         ["reviewer", "base_sha", "head_sha", "pr_updated_at"].some(
           (f) => !sameValue(previous[f], meta[f]),
@@ -443,13 +456,14 @@ function syncDirectRequests(
       if (event === "REQUEST_UPDATED" && sameValue(previous.head_sha, meta.head_sha) && sameValue(previous.reviewer, meta.reviewer))
         meta.observed_at = previous.observed_at;
       // Still listed with no verdict of mine since the last sighting is the same request, not a new human event.
-      if (event === "REQUEST_READDED" && sameValue(previous.head_sha, meta.head_sha) && !verdictSince(row, previous.observed_at))
+      if (!reopened && event === "REQUEST_READDED" && sameValue(previous.head_sha, meta.head_sha) && !verdictSince(row, previous.observed_at))
         meta.observed_at = previous.observed_at;
       row.review_request = meta;
-      if (ledgerAction === "existing" && meta.observed_at !== previous?.observed_at && row.live?.state === "OPEN" && ACTIVE_STATUSES.has(row.status) && !row.delivery?.merge) {
+      if (!reopened && ledgerAction === "existing" && meta.observed_at !== previous?.observed_at && row.live?.state === "OPEN" && ACTIVE_STATUSES.has(row.status) && !row.delivery?.merge) {
         beginReviewRequest(row);
       }
       if (meta.observed_at !== previous?.observed_at) row.status = statusOnRequest(row, meta.observed_at);
+      if (judgeDirect(row, login, observedAt)) events.push({ event: "JUDGED_DIRECT", url });
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
       refresh(row);
     }
@@ -474,18 +488,20 @@ function syncDirectRequests(
     }
     for (const row of rows) {
       const previous = row.review_request;
-      if (!!isBlank(previous) || !!isBlank(previous.active) || currentByUrl.has(row.url)) continue;
+      if (row.status === "closed" || row.live?.state === "MERGED" || row.delivery?.merge || !!isBlank(previous) || !!isBlank(previous.active) || currentByUrl.has(row.url)) continue;
       row.review_request = { ...previous, active: false, observed_at: observedAt };
       events.push({ event: "REQUEST_REMOVED", ledger_action: "retained", ...compactRequest(row) });
     }
-    writeLedger(DEFAULT_LEDGER, rows);
+    writeLedger(ledger, rows);
     return [events, added, failures] as [Obj[], number, string[]];
   });
 }
 
+export const directRequestsEnabled = (cfg = localConfig()) => cfg.direct_requests !== false;
+
 function syncDirect(): string[] {
   // direct_requests = false: another reviewer (e.g. a remote ledger) owns this login's direct requests.
-  if (localConfig().direct_requests === false) {
+  if (!directRequestsEnabled()) {
     printJson({ event: "SYNC_COMPLETE", direct_requests: "disabled", observed_at: timestamp(), source: "direct_review_requests" });
     return [];
   }
