@@ -97,6 +97,30 @@ repository so it contains both commits; the recorder runs
 External releases use the same plan-bound identifier, environment, commit, URL,
 and evidence fields, but omit `release_attempt`.
 
+#### Failure before the deploy job started
+
+A `failed` GitHub Actions receipt may carry `"deploy_not_started": true`. It
+means that no job deploying to the plan's environment started in that
+`release_id` and `release_attempt`. It says nothing about other attempts.
+Reconciliation adds the field when the evidence below holds, and `record`
+repeats the check and rejects a claim it cannot prove:
+
+- The workflow file is read at the run's head SHA. The deploy jobs are those
+  whose `environment` equals the plan's environment. Jobs that call a reusable
+  workflow or compute `environment` from an expression could also deploy, so
+  they must meet the same condition.
+- Every such job is in the complete job list of that attempt with the
+  conclusion `skipped`. A failed or cancelled job may have run, so it proves
+  nothing.
+
+If the workflow or job results cannot be read, no job declares the environment,
+or the run comes from a pull request event, the field is omitted. A receipt
+without the field, including every older one, means that not reaching production
+is unproven, not that production was reached. The only valid value is `true`.
+A job that changes production without declaring the environment is not detected,
+so declare `environment` on every deploy job. The completion gate does not use
+this field.
+
 ### Observation
 
 When only observation is missing and the plan needs a source outside direct checks and GitHub Actions, the queue holds the investigation until evidence arrives or a matching read-only method is available in `delivery_observation_readers` in config/config.toml. Doctor reports the missing source. This setting documents an existing reader and grants no privileges. The automatic investigator has no AWS access. A pending incident, recovery, postmortem or unknown release still needs investigation.
