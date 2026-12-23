@@ -21,8 +21,9 @@ export function classify(n: { isDraft: boolean; mergeable: string; mergeStateSta
   // The legacy re_request reason means the author owes a response to a non-approval.
   const counted = rv.responded.filter((r) => r.state === "APPROVED" && r.canPush);
   if (rv.responded.some((r) => r.state !== "APPROVED")) return "re_request";
-  if (!rv.pending.length && !counted.length) return "needs_reviewer";
+  // Running CI is the wait whether or not a review is requested; needs_reviewer is judged after CI settles.
   if (n.checks === "PENDING" || n.checks === "EXPECTED") return "waiting_ci";
+  if (!rv.pending.length && !counted.length) return "needs_reviewer";
   if (n.mergeStateStatus === "BEHIND") return "behind";
   if (n.mergeStateStatus === "BLOCKED" && n.unresolvedThreads) return "unresolved_threads";
   if (rv.pending.length) return "review_requested";

@@ -18,6 +18,10 @@ test("classify by PR state", () => {
 test("classify by reviewer state", () => {
   expect(classify(base, rv(["a", "team:x"]))).toBe("review_requested");
   expect(classify({ ...base, checks: "PENDING" }, rv(["a"]))).toBe("waiting_ci");
+  expect(classify({ ...base, checks: "PENDING" }, rv([]))).toBe("waiting_ci");
+  expect(classify({ ...base, checks: "EXPECTED" }, rv([]))).toBe("waiting_ci");
+  expect(classify({ ...base, checks: "PENDING" }, rv([], [["b", "APPROVED", false]]))).toBe("waiting_ci");
+  expect(classify({ ...base, checks: "PENDING" }, rv([], [["b", "COMMENTED"]]))).toBe("re_request");
   expect(classify(base, rv(["a"], [["b", "COMMENTED"]]))).toBe("re_request");
   expect(classify(base, rv([], [["b", "DISMISSED"]]))).toBe("re_request");
   expect(classify(base, rv([], [["b", "CHANGES_REQUESTED"]]))).toBe("re_request");

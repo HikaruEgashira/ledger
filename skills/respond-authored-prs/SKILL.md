@@ -111,7 +111,8 @@ Linear stacks merge together after approval. At a fork, the default-branch root 
   A failed request with unchanged feedback parks for a later check. Recheck GitHub before retrying.
 - `behind`: recheck the base and head, then bring the base into the PR using the same stack boundaries as for conflicts.
 - `unresolved_threads`: inspect all unresolved discussions including bot comments. Apply the review-comment procedure below. If another protection rule is the remaining blocker, park with its actual reason.
-- `needs_reviewer`: nobody is pending and no approval counts. When approval is
+- `needs_reviewer`: CI has settled, nobody is pending and no approval counts. While CI
+  still runs the reason is `waiting_ci`, with or without a review request. When approval is
   required, `park <URL> --note "waits: approval"`.
 
 The owner asked on 2026-11-29 to stop messaging people for reviews: reminders, nudges and request messages
