@@ -47,6 +47,7 @@ import {
   repeatsChangeRequest,
   unreadReply,
   rejectedWriteStatus,
+  requireReleaseWorkflow,
   resolveArtifactPath,
   STATUS_FOR_ACTION,
   syncRows,
@@ -341,6 +342,17 @@ export function commandApprove(args: Args): void {
       writeLedger(args.ledger, rows);
       printJson({ action, reasons, url: row.url });
       throw new ExitCode(2);
+    }
+    // Before the dry-run answer and before any approval write. A confirmed approval posts nothing, so it is not rechecked.
+    if (!hasConfirmedApproval(row, row.live)) {
+      const evidence = loadArtifact(row);
+      if (evidence === null) throw new Error("AssertionError");
+      try {
+        requireReleaseWorkflow(row, evidence.delivery);
+      } catch (e) {
+        if (e instanceof ReviewCtlError) writeLedger(args.ledger, rows);
+        throw e;
+      }
     }
     if (!args.execute) {
       writeLedger(args.ledger, rows);

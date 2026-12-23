@@ -684,6 +684,80 @@ export function validateDeliveryPlan(delivery: unknown): void {
 export const deliveryPlanDigest = (delivery: Obj): string =>
   sha256(stableStringify(delivery));
 
+const WORKFLOW_DIR = ".github/workflows";
+const WORKFLOWS_QUERY =
+  "query($owner:String!,$name:String!,$expression:String!){repository(owner:$owner,name:$name){object(expression:$expression){__typename ... on Tree{entries{name type object{... on Blob{text isTruncated isBinary}}}}}}}";
+
+export type GhRunner = typeof runGh;
+
+/** The name GitHub reports for a workflow file (`gh run view --json workflowName`): its `name:`, or its path when unset. */
+function workflowName(path: string, entry: Obj): string {
+  const blob = entry.object;
+  if (!isObj(blob) || typeof blob.text !== "string" || blob.isBinary === true)
+    throw new ReviewCtlError(`cannot read ${path}: GitHub returned no text for it`);
+  if (blob.isTruncated !== false) throw new ReviewCtlError(`cannot read ${path}: GitHub truncated its content`);
+  let workflow: unknown;
+  try {
+    workflow = Bun.YAML.parse(blob.text);
+  } catch {
+    throw new ReviewCtlError(`cannot read ${path}: it is not valid YAML`);
+  }
+  if (!isObj(workflow)) throw new ReviewCtlError(`cannot read ${path}: it is not a YAML mapping`);
+  const name = workflow.name;
+  if (name === undefined || name === null || name === "") return path;
+  if (typeof name !== "string") throw new ReviewCtlError(`cannot read ${path}: its name is not a string`);
+  return name;
+}
+
+/** Workflow names defined at headSha, read in one GraphQL call. Throws with the reason when any of them cannot be read. */
+export function ghWorkflowNames(repository: string, headSha: string, run: GhRunner = runGh): string[] {
+  if (!isSha(headSha)) throw new ReviewCtlError("head SHA is invalid");
+  const [owner, name] = repository.split("/");
+  const result = run(
+    ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `expression=${headSha}:${WORKFLOW_DIR}`, "-f", `query=${WORKFLOWS_QUERY}`],
+    { timeoutSec: 30 },
+  );
+  if (result === "timeout") throw new ReviewCtlError("workflow lookup timed out");
+  if (result.returncode)
+    throw new ReviewCtlError("workflow lookup failed: " + failureMessage(result, "gh api graphql failed"));
+  let payload: unknown;
+  try {
+    payload = JSON.parse(result.stdout);
+  } catch {
+    throw new ReviewCtlError("workflow lookup returned invalid JSON");
+  }
+  if (!isObj(payload) || payload.errors || !isObj(payload.data) || !isObj(payload.data.repository))
+    throw new ReviewCtlError("workflow lookup returned no repository data");
+  const tree = payload.data.repository.object;
+  if (tree === null || tree === undefined)
+    throw new ReviewCtlError(`${WORKFLOW_DIR} does not exist at ${headSha}`);
+  if (!isObj(tree) || tree.__typename !== "Tree" || !Array.isArray(tree.entries))
+    throw new ReviewCtlError(`${WORKFLOW_DIR} is not a directory at ${headSha}`);
+  const files = tree.entries.filter((e: unknown) => isObj(e) && e.type === "blob" && /\.ya?ml$/.test(String(e.name)));
+  if (!files.length) throw new ReviewCtlError(`${WORKFLOW_DIR} has no workflow files at ${headSha}`);
+  return files.map((e: Obj) => workflowName(`${WORKFLOW_DIR}/${e.name}`, e));
+}
+
+/** A github-actions release identifier must be the exact name of a workflow at the PR head. deliveryctl later compares
+ * it with the run's workflowName byte for byte, so a near miss (terraform / Terraform) would stall the delivery after merge. */
+export function requireReleaseWorkflow(row: Obj, delivery: Obj, run: GhRunner = runGh): void {
+  const release = delivery.release;
+  if (release.mode !== "github-actions") return;
+  const headSha: string = row.live.headRefOid;
+  let names: string[];
+  try {
+    names = ghWorkflowNames(parsePrUrl(row.url)[0], headSha, run);
+  } catch (e) {
+    if (!(e instanceof ReviewCtlError)) throw e;
+    throw new ReviewCtlError("cannot verify delivery.release.identifier against the workflows at the PR head: " + e.message);
+  }
+  if (names.includes(release.identifier)) return;
+  const candidates = [...new Set(names)].sort(compareStrings).map((n) => JSON.stringify(n)).join(", ");
+  throw new ReviewCtlError(
+    `delivery.release.identifier ${JSON.stringify(release.identifier)} is not a workflow name at ${headSha}; workflow names there: ${candidates}`,
+  );
+}
+
 export function validateArtifact(
   artifact: unknown,
   expectedUrl?: string | null,
