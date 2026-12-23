@@ -21,6 +21,8 @@ bun app/src/tasks.ts show <ID>
 
 After reading the items in `show`, pass its top-level `version` as `--seen <version>` on every `record`, `dispatch`, `review`, `reply` and explicit `check` below. The version covers the work state of the primary and its members. After each write, run `show` again before the next command and use the new version. If they change or you link a new thread, run `show` again and read the new activity before recording an outcome. Reuse any reply already posted. The queue's `check --verify-only` only reads the result and cannot cover a member or restart a timer.
 
+Every `record --ball done` needs a fresh `--note` with resolution evidence or a reasoned decision to end the task. A linked CI, apply or merge wait stays open until its own evidence is recorded. Include the evidence in `--note` when changing or clearing the wait. Record a human answer before using `review`.
+
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list. When the runner has no TaskCreate, go straight to the work.
@@ -45,7 +47,7 @@ bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --p
 bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --note "<evidence of resolution without a PR>"
 ```
 
-`reply` checks the thread permalink and verifies every supplied PR on GitHub, even when a note is present. Neither the member (`record --ball done`, stale close) nor the primary can be closed while a reply is owed.
+`reply` checks the thread permalink and verifies every supplied PR on GitHub, even when a note is present. Neither the member (`record --ball done`) nor the primary can be closed while a reply is owed.
 
 ## Done condition
 
@@ -180,7 +182,7 @@ A task whose ball is already `human` with an unanswered `question` is rechecked 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
 - Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
-- Still open as asked and worth keeping: read every due question in the group before running `check <primary> --seen <version>`. This records one evaluation per due question and restarts each timer. Later unchanged intervals count toward `STALE_EVALS` with exponential backoff. The next deadline expires the unchanged question. Outstanding reviews and replies remain due. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
+- Still open as asked and worth keeping: read every due question in the group before running `check <primary> --seen <version>`. This records one evaluation per due question and restarts each timer. Unchanged intervals double up to 16 days without a notification or another worker. The unanswered question remains open. Outstanding reviews and replies remain due. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 

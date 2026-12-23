@@ -73,8 +73,6 @@ launchd_label_prefix = "com.example"
 # task_self_authors = ["alice [bot]"]
 # Unanswered questions with no source activity for this many days leave the inbox until the next activity.
 # task_stale_days = 7
-# Waits on them with no source activity for this many days close as done at each sync; new activity reopens them.
-# task_theirs_done_days = 30
 # Time zone for at_hour jobs and the poll cadence; default UTC.
 # timezone = "Asia/Tokyo"
 # Optional: tell enrolled authors what to do on PRs waiting on them (conflicts, red CI, change requests, open threads).

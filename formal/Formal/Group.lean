@@ -1,5 +1,5 @@
 /-
-One request living in several places: app/src/tasks.ts `groups`, `settleMembers`, `merge`, `staleDone`, `record`,
+One request living in several places: app/src/tasks.ts `groups`, `settleMembers`, `merge`, `record`,
 `reply`. A primary (a system of record such as a Jira ticket) leads the group; a member is the same request in a
 conversation (a Slack thread). A request can be resolved by merged PRs or by work that needs no PR. The worker of the primary does the work; the person who asked in the conversation is owed
 a reply there, and only a posted reply discharges that.
@@ -37,7 +37,7 @@ inductive Event (n : Nat)
   | settle (i : Fin n) (evidence : Resolution)
   /-- `reply`: the reply is posted in the member's thread. -/
   | reply (i : Fin n)
-  /-- Any other way a member becomes done: `record --ball done`, `staleDone`, a sync reporting done. -/
+  /-- Any other way a member becomes done: `record --ball done`, a sync reporting done. -/
   | close (i : Fin n)
   /-- `record <primary> --ball done`. -/
   | primaryDone
@@ -200,11 +200,11 @@ theorem run_discharge {n : Nat} (s s' : State n) (es : List (Event n)) (i : Fin 
     · exact List.mem_cons_of_mem _ (ih t hto hr)
 
 /-- Completion checks the observed version and obligations before and after grouping. -/
-def canClose (sameVersion waitingBefore waitingAfter memberDecision owes : Bool) : Bool :=
-  sameVersion && !waitingBefore && !waitingAfter && !memberDecision && !owes
+def canClose (sameVersion waitingBefore waitingAfter memberDecision owes deliveryPending : Bool) : Bool :=
+  sameVersion && !waitingBefore && !waitingAfter && !memberDecision && !owes && !deliveryPending
 
-theorem close_requires_clear_group (v b a d o : Bool) :
-    canClose v b a d o = true ↔ v = true ∧ b = false ∧ a = false ∧ d = false ∧ o = false := by
+theorem close_requires_clear_group (v b a d o p : Bool) :
+    canClose v b a d o p = true ↔ v = true ∧ b = false ∧ a = false ∧ d = false ∧ o = false ∧ p = false := by
   simp [canClose, and_assoc]
 
 end Formal.Group
