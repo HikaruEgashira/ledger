@@ -21,7 +21,7 @@ const PR_FIELDS = `
   autoMergeRequest { enabledAt }
   reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
-  latestReviews(first: 100) { nodes { id url commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
+  latestReviews(first: 100) { nodes { id url commit { oid } state submittedAt body comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { id createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
@@ -142,11 +142,11 @@ export function checksState(rollup: any, gated: string[] = approvalGatedChecks()
 export const awaitingApproval = (rollup: any, gated: string[] = approvalGatedChecks()): string[] =>
   (rollup?.contexts?.nodes ?? []).filter((c: any) => c?.status === "WAITING" && !approvalGated(c.name, gated)).map((c: any) => c.name);
 
-/** Machine accounts often comment as plain users (acme-bot, acmebot), so the login suffix decides too. */
+/** Only an approval with neither a review body nor inline feedback is silent. */
 function humanComments(n: any): Pick<AuthoredRow, "commented_at" | "comment_ids"> {
-  const reviews = (n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.comments?.totalCount));
+  const reviews = (n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.body?.trim() || r.comments?.totalCount));
   const events = [...(n.comments?.nodes ?? []), ...reviews.map((r: any) => ({ ...r, createdAt: r.submittedAt }))]
-    .filter(c => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) && !/bot$/i.test(c.author.login) &&
+    .filter(c => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) &&
       c.author.login !== n.author?.login && Number.isFinite(Date.parse(c.createdAt)))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const at = events[0]?.createdAt;
@@ -442,7 +442,8 @@ export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDi
 // Human answers to dispatched questions; an answer at the current head re-queues the worker with it.
 export interface Decision {
   /** Persisted with the answer before the first network call. Only the claimant may send it. */
-  closing?: { question_id: string; row: AuthoredRow; pid?: number };
+  closing?: { question_id: string; row: AuthoredRow; pid?: number; options?: string[] };
+  close_failure?: { attempts: number; error: string; at: string };
   head: string;
   question: string;
   choice: string;
@@ -492,6 +493,12 @@ export interface PendingDecision {
   held: boolean;
 }
 const closing = (r: AuthoredRow, decisions: Decisions) => !!decisions[r.url]?.closing && decisions[r.url]!.head === r.head_sha;
+export function closeFailure(row: AuthoredRow, decisions: Decisions) {
+  const a = decisions[row.url];
+  if (!a?.close_failure || a.head !== row.head_sha) return null;
+  return { kind: "close_failed", item: row.url, ...a.close_failure, retrying: !!a.closing };
+}
+
 const canClose = () => {
   const app = localConfig().authored_auto_merge_app;
   return typeof app === "string" && !!app.trim();
@@ -506,7 +513,7 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
     .map((r) => {
       const q = d[r.url];
       const a = dec[r.url];
-      const answered = a?.head === r.head_sha && a.at >= q.at;
+      const answered = a?.head === r.head_sha && !a.close_failure && a.at >= q.at;
       return { r, q, answered, held: answered && a.choice === HOLD };
     })
     .filter((x) => !x.answered || x.held)
@@ -528,10 +535,10 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
 
 function closeAuthored(row: AuthoredRow, at: string): void {
   const app = localConfig().authored_auto_merge_app;
-  if (typeof app !== "string" || !app) throw new Error("authored_auto_merge_app is not set");
+  if (typeof app !== "string" || !app.trim()) throw new Error("authored_auto_merge_app is not set");
   const run = (args: string[]) => {
     const r = exec(["gh", ...args], { env: { ...process.env, GHTKN_APP: app }, timeoutMs: 120_000 });
-    if (r.code) throw new Error("gh " + args[0] + " failed: " + r.stderr.trim());
+    if (r.code) throw new Error("gh " + args[0] + " failed: " + (r.timedOut ? "timeout" : r.stderr.trim() || `exit ${r.code}`));
     return r.stdout;
   };
   closeIfOpen(row, at, run);
@@ -554,21 +561,41 @@ export function closeIfOpen(row: AuthoredRow, at: string, run: typeof gh): void 
 class SupersededClose extends Error {}
 type Close = (row: AuthoredRow, at: string) => void;
 
+// A transport failure may hide a successful write. Only a definite refusal returns the choice to the user.
+function closeRefused(message: string): boolean {
+  if (/rate.?limit|too many requests|abuse detection|retry.after|timed? ?out/i.test(message)) return false;
+  return /HTTP (?:400|401|403|404|410|422)\b|resource not accessible|permission denied|not authorized|not permitted|forbidden|insufficient permissions|does not have permission|bad credentials|authored_auto_merge_app is not set|not a current open non-draft PR authored by the viewer/i.test(message);
+}
+
 function finishClose(path: string, answer: Decision, close: Close): void {
   const { row, question_id } = answer.closing!;
-  let done = false;
+  let failure: string | undefined;
   try {
     close(row, answer.at);
-    done = true;
   } catch (error) {
-    done = error instanceof SupersededClose;
+    if (!(error instanceof SupersededClose)) failure = error instanceof Error ? error.message : String(error);
     throw error;
   } finally {
     store.updateMap<Decision>(decisionPath(path), decisions => {
       const current = decisions[row.url];
       if (current?.closing?.question_id === question_id) {
-        if (done) delete current.closing;
-        else delete current.closing.pid;
+        if (failure === undefined) {
+          delete current.closing;
+          delete current.close_failure;
+        } else {
+          const at = new Date().toISOString();
+          current.close_failure = { attempts: (current.close_failure?.attempts ?? 0) + 1, error: failure, at };
+          if (closeRefused(failure)) {
+            const { options } = current.closing;
+            delete current.closing;
+            // Commit a fresh question together with releasing the claim. A stale button cannot close again.
+            store.updateMap<Dispatch>(dispatchPath(path), d => {
+              d[row.url] ??= { head: row.head_sha, reason: current.question, options, at,
+                comment_ids: row.comment_ids, question_id: crypto.randomUUID() };
+              return d;
+            });
+          } else delete current.closing.pid;
+        }
       }
       return decisions;
     });
@@ -623,9 +650,9 @@ export function decide(path: string, url: string, head: string, choice: string, 
   choice = choice.trim();
   if (custom ? !choice || choice.length > 2000 : !allowed.includes(choice)) throw new Error(`invalid choice: ${choice.slice(0, 80)}`);
   const dec = readDecisions(path);
-  if (dec[url]?.closing) throw new Error("close is pending");
+  if (dec[url]?.head === head && dec[url]?.closing) throw new Error("close is pending");
   const a: Decision = { head, question: q.reason, choice, at: new Date().toISOString(), by };
-  dec[url] = intent ? { ...a, closing: intent } : a;
+  dec[url] = intent ? { ...a, closing: { ...intent, options: q.options } } : a;
   writeMap(decisionPath(path), dec);
   store.append(historyPath(path), { ...a, url, options: allowed });
   delete d[url];
@@ -768,7 +795,7 @@ function dispatch(path: string, url: string, question: string, options: string[]
   if (humanHold(row, readParked(path))) throw new Error("PR is on Hold");
   const reason = gate(url, question, scope);
   store.updateMap<Dispatch>(dispatchPath(path), (d) => {
-    if (readDecisions(path)[url]?.closing) throw new Error("close is pending");
+    if (closing(row, readDecisions(path))) throw new Error("close is pending");
     d[url] = { comment_ids: row.comment_ids, question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
     return d;
   });
