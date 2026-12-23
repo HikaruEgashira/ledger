@@ -61,15 +61,33 @@ export interface Args {
 const RECEIPT_TYPES = new Set(["release", "observation", "incident", "recovery", "postmortem"]);
 const RECOVERY_STRATEGIES = new Set(["rollback", "feature-flag", "hotfix", "compatibility", "redeploy"]);
 const POST_MERGE_DISPATCH_STATUSES = new Set([...POST_MERGE_STATUSES].filter((s) => s !== "completed"));
-/** Deliveries merged longer ago than this are no longer worth agent monitoring time. */
-export const DELIVERY_GIVE_UP_MS = 3 * 24 * 60 * 60_000;
-const GAVE_UP = "delivery monitoring gave up: merged more than 3 days ago";
-// Recovery never times out: an open incident stays agent work until it is recovered.
-const givenUp = (row: Obj) => {
-  if (row.status === "recovering") return false;
-  const at = Date.parse((row.delivery || {}).merge?.merged_at ?? "");
-  return Number.isFinite(at) && Date.now() - at > DELIVERY_GIVE_UP_MS;
-};
+const DAY_MS = 24 * 60 * 60_000;
+const RELEASE_WAIT_MS = 7 * DAY_MS;
+const EVIDENCE_GRACE_MS = 3 * DAY_MS;
+
+// A successful release or recovery starts its own observation window. Neither a
+// later sync nor a repeated blocker moves the deadline.
+export function timeoutReason(row: Obj, now = Date.now()): string | null {
+  if (row.status === "recovering") return null;
+  const d = row.delivery ?? {};
+  const p = row.approval?.delivery_plan;
+  const entries: Obj[] = Array.isArray(d.receipts) ? d.receipts : [];
+  const times = (values: unknown[]) => values.map((v) => Date.parse(String(v))).filter(Number.isFinite);
+  const successes = entries.filter((e) => (e?.type === "release" || e?.type === "recovery") && e.status === "succeeded");
+  const anchor = Math.max(...times(successes.flatMap((e) => [e.observed_at, e.recorded_at])));
+  if (Number.isFinite(anchor)) {
+    const minutes = p?.monitoring?.window_minutes;
+    const window = Number.isInteger(minutes) && minutes >= 30 && minutes <= 10080 ? minutes : 10080;
+    return now > anchor + window * 60_000 + EVIDENCE_GRACE_MS
+      ? "delivery evidence incomplete 3 days after the release or recovery monitoring window" : null;
+  }
+  const start = Math.max(...times([d.merge?.merged_at, d.plan_correction?.recorded_at,
+    ...entries.filter((e) => e?.type === "release" && e.status === "started").map((e) => e.observed_at)]));
+  const waitingSince = Number.isFinite(start) ? start : Date.parse(d.merge?.detected_at ?? row.added_at);
+  if (now <= waitingSince + RELEASE_WAIT_MS) return null;
+  return d.missing_workflow ? "release workflow still missing after 7 days without correction"
+    : "no successful release receipt within 7 days";
+}
 const ADVERSE = (r: Obj) =>
   (r.type === "release" && r.status === "failed") ||
   (r.type === "observation" && r.status === "degraded") ||
@@ -463,7 +481,7 @@ const dueLine = (row: Obj) => ({ status: row.status, url: row.url, merge: (row.d
 export function commandDue(args: Args): void {
   if (args.auto) return commandDueAuto(args);
   for (const row of readLedger(args.ledger))
-    if (POST_MERGE_DISPATCH_STATUSES.has(row.status) && !givenUp(row)) printJson(dueLine(row));
+    if (POST_MERGE_DISPATCH_STATUSES.has(row.status) && !timeoutReason(row)) printJson(dueLine(row));
 }
 
 type ReleaseRunCache = Map<string, Obj[] | ReviewCtlError>;
@@ -593,12 +611,12 @@ function commandDueAuto(args: Args): void {
     let mode: string | null = null;
     // Merges we never approved (or approved before delivery plans existed) have nothing to deliver against.
     if (!isObj(row.approval?.delivery_plan)) {
-      abandon(args.ledger, row.url, "merged without an approved delivery plan");
+      abandon(args.ledger, row, "merged without an approved delivery plan");
       continue;
     }
-    // Checked before plan() so a row whose plan can no longer be read still leaves the funnel.
-    if (givenUp(row)) {
-      abandon(args.ledger, row.url, GAVE_UP);
+    const expired = timeoutReason(row);
+    if (expired && row.approval.delivery_plan.release?.mode !== "not_applicable") {
+      abandon(args.ledger, row, expired);
       continue;
     }
     try {
@@ -608,6 +626,7 @@ function commandDueAuto(args: Args): void {
         commandComplete({ ledger: args.ledger, url: row.url } as Args);
         continue;
       }
+      if (mode === "github-actions" && row.delivery?.missing_workflow === p.release.identifier) continue;
       if (
         mode === "github-actions" &&
         (row.status === "merged_waiting_release" || row.status === "release_in_progress") &&
@@ -616,9 +635,14 @@ function commandDueAuto(args: Args): void {
         continue;
     } catch (e) {
       if (e instanceof ReviewCtlError) {
-        // GitHub never lists runs for a workflow name the repository does not have; retrying cannot help.
+        if (expired) {
+          abandon(args.ledger, row, expired + ": " + e.message);
+          continue;
+        }
         if (mode === "github-actions" && /could not find any workflows named/.test(e.message)) {
-          abandon(args.ledger, row.url, MISSING_WORKFLOW);
+          if (row.status === "merged_waiting_release" && !row.delivery?.plan_correction && !row.delivery?.receipts?.length)
+            markMissingWorkflow(args.ledger, row);
+          else abandon(args.ledger, row, MISSING_WORKFLOW + "; correction unavailable");
           continue;
         }
         if (blockerUnchanged(args.ledger, row.url, e.message)) continue;
@@ -636,15 +660,34 @@ function commandDueAuto(args: Args): void {
 
 const MISSING_WORKFLOW = "release workflow named in the delivery plan does not exist";
 
-function abandon(ledger: string, url: string, reason: string): void {
-  withLedgerLock(ledger, () => {
+// A receipt, correction or completion may have landed during a GitHub lookup.
+function updateDelivery(ledger: string, before: Obj, change: (row: Obj) => void): boolean {
+  return withLedgerLock(ledger, () => {
     const rows = readLedger(ledger);
-    const row = findRow(rows, url);
-    row.status = "delivery_abandoned";
-    (row.delivery ??= {}).abandoned = { reason, at: timestamp() };
+    const row = findRow(rows, before.url);
+    if (row.status !== before.status || stableStringify(row.delivery) !== stableStringify(before.delivery) ||
+        row.approval?.delivery_plan_sha256 !== before.approval?.delivery_plan_sha256) return false;
+    change(row);
     writeLedger(ledger, rows);
+    return true;
   });
-  printJson({ action: "abandoned", url, reason });
+}
+
+function markMissingWorkflow(ledger: string, before: Obj): void {
+  const identifier = before.approval.delivery_plan.release.identifier;
+  const message = MISSING_WORKFLOW + ": " + identifier + " (verify the release path and replan)";
+  if (updateDelivery(ledger, before, (row) => {
+    (row.delivery ??= {}).missing_workflow = identifier;
+    row.last_error = message;
+  })) printJson({ status: before.status, url: before.url, blocker: message });
+}
+
+function abandon(ledger: string, before: Obj, reason: string): void {
+  if (updateDelivery(ledger, before, (row) => {
+    row.status = "delivery_abandoned";
+    row.last_error = reason;
+    (row.delivery ??= {}).abandoned = { reason, at: timestamp() };
+  })) printJson({ action: "abandoned", url: before.url, reason });
 }
 
 function blockerUnchanged(ledger: string, url: string, message: string): boolean {
@@ -691,6 +734,10 @@ export function commandReplan(args: Args): void {
     if (!Array.isArray(receipts)) fail("delivery receipts ledger field is invalid");
     if (receipts.length) fail("delivery plan cannot be corrected after recording a receipt");
     const effective = validatePlanCorrection(correction, row, previous);
+    if (delivery.missing_workflow && effective.release.mode === "github-actions" &&
+        effective.release.identifier === delivery.missing_workflow)
+      fail("delivery plan correction must replace the missing workflow");
+    delete delivery.missing_workflow;
     delivery.plan_correction = {
       path: rel,
       sha256: digest,
@@ -731,6 +778,7 @@ export function commandRecord(args: Args): void {
       ...receiptSummary(receipt as Obj),
     });
     row.status = deriveDeliveryStatus([...existing, receipt]);
+    delete delivery.missing_workflow;
     delete delivery.completed_at;
     delete delivery.completion_sha256;
     delete delivery.completion_sequence;

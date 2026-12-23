@@ -1136,7 +1136,7 @@ export function applyLive(
   if (live.mergeable === "CONFLICTING") row.conflict_head = live.headRefOid;
   else if (live.mergeable === "MERGEABLE") delete row.conflict_head;
   row.last_synced_at = timestamp(opts.now);
-  row.last_error = null;
+  if (!row.delivery?.missing_workflow && !row.delivery?.abandoned) row.last_error = null;
   // Merging is the author's call; a merge-ready PR counts as merged for flow (scripts/flow-efficiency.ts).
   if (live.state === "OPEN" && isMergeReady(live) && !row.mergeable_at) row.mergeable_at = timestamp(opts.now);
   if (live.state === "MERGED") {

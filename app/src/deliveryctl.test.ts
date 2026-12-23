@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn, setDefaultTimeout } from "bun:test";
-import { completionGaps, main, removePartialPacks, setRoot } from "./deliveryctl.ts";
+import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { completionGaps, timeoutReason, main, removePartialPacks, setRoot } from "./deliveryctl.ts";
 import {
   MINUTE,
   nowMicros,
@@ -131,31 +132,94 @@ exit 1
     expect(out).toEqual([]);
   });
 
-  it("abandons a delivery whose planned workflow does not exist", () => {
+  it("routes a missing workflow to triage once and queries only the corrected path", () => {
     seed("github-actions", A);
+    const calls = join(root, "lookups");
     writeFileSync(join(root, "gh"), `#!/bin/sh
+echo "$*" >> "${calls}"
 echo 'could not find any workflows named deploy' >&2
 exit 1
 `);
     expect(run("due", "--auto")).toBe(0);
     const row = readLedger(ledger)[0];
-    expect(row.status).toBe("delivery_abandoned");
-    expect(row.delivery.abandoned.reason).toContain("does not exist");
+    expect(row.status).toBe("merged_waiting_release");
+    expect(row.last_error).toContain("replan");
+    const jobs = errorTargets([row]);
+    expect(jobs).toHaveLength(1);
+    expect(triagePrompt(jobs[0]!)).toContain("deliveryctl.ts replan");
+    expect(jobs[0]!.members).toEqual([URL]);
+    expect(run("due", "--auto")).toBe(0);
+    expect(readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(1);
+    const corrected = plan("github-actions");
+    corrected.release.identifier = "publish";
+    const correction = {
+      type: "delivery_plan_correction", observed_at: ago(1), merge_sha: A,
+      approval_base_sha: A, approval_head_sha: B, previous_delivery_plan_sha256: row.approval.delivery_plan_sha256,
+      reason_code: "incorrect-release-path", evidence: ["workflow renamed"], delivery_plan: corrected,
+    };
+    expect(run("replan", URL, receipt("plan.json", correction))).toBe(0);
+    expect(errorTargets(readLedger(ledger))).toEqual([]);
+    expect(run("replan", URL, receipt("other.json", { ...correction, evidence: ["another correction"] }))).not.toBe(0);
+    expect(run("due", "--auto")).toBe(0);
+    expect(readFileSync(calls, "utf8").trim().split("\n")[1]).toContain("--workflow publish");
+    const closed = readLedger(ledger)[0];
+    expect(closed.status).toBe("delivery_abandoned");
+    expect(closed.last_error).toContain("correction unavailable");
   });
 
-  it("abandons deliveries merged more than 3 days ago", () => {
-    seed("github-actions", A, "post_release_monitoring", 4 * 24 * 60);
+  it("keeps late releases, seven-day plans and recovery verification due", () => {
+    for (const [status, type, age] of [
+      ["post_release_monitoring", "release", 6 * 1440],
+      ["recovered_monitoring", "recovery", 1],
+    ] as const) {
+      seed("github-actions", A, status, 11 * 1440);
+      const row = readLedger(ledger)[0];
+      row.approval.delivery_plan.monitoring.window_minutes = 10080;
+      row.approval.delivery_plan_sha256 = deliveryPlanDigest(row.approval.delivery_plan);
+      row.delivery.receipts = [{ type: "release", status: "succeeded", observed_at: ago(10 * 1440) },
+        { type, status: "succeeded", observed_at: ago(age) }];
+      writeLedger(ledger, [row]);
+      for (const args of [["due"], ["due", "--auto"]]) {
+        expect(run(...args)).toBe(0);
+        expect(lastJson().status).toBe(status);
+      }
+      expect(readLedger(ledger)[0].status).toBe(status);
+      const end = Date.parse(row.delivery.receipts[1].observed_at) + 10 * 86400000;
+      expect(timeoutReason(row, end)).toBeNull();
+      expect(timeoutReason(row, end + 1)).toContain("evidence incomplete");
+    }
+  });
+
+  it("waits past day three for release, then records the timeout and stops dispatch", () => {
+    seed("github-actions", A, "merged_waiting_release", 4 * 1440);
+    writeFileSync(join(root, "runs.json"), "[]");
     expect(run("due", "--auto")).toBe(0);
     const row = readLedger(ledger)[0];
-    expect(row.status).toBe("delivery_abandoned");
-    expect(row.delivery.abandoned.reason).toContain("gave up");
+    expect(row.status).toBe("merged_waiting_release");
+    row.delivery.merge.merged_at = ago(8 * 1440);
+    writeLedger(ledger, [row]);
+    expect(run("due", "--auto")).toBe(0);
+    const stopped = readLedger(ledger)[0];
+    expect(stopped.status).toBe("delivery_abandoned");
+    expect(stopped.delivery.abandoned.reason).toContain("7 days");
+    expect(stopped.last_error).toBe(stopped.delivery.abandoned.reason);
     out.length = 0;
     expect(run("due")).toBe(0);
     expect(out).toEqual([]);
   });
 
-  it("abandons an old delivery whose plan correction file is gone", () => {
-    seed("github-actions", A, "post_release_monitoring", 4 * 24 * 60);
+  it("expires an uncorrected workflow without another lookup", () => {
+    seed("github-actions", A, "merged_waiting_release", 8 * 1440);
+    const row = readLedger(ledger)[0];
+    row.delivery.missing_workflow = "deploy";
+    writeLedger(ledger, [row]);
+    expect(run("due", "--auto")).toBe(0);
+    expect(lastJson().reason).toContain("without correction");
+    expect(errorTargets(readLedger(ledger))).toEqual([]);
+  });
+
+  it("bounds a delivery whose plan correction file is gone", () => {
+    seed("github-actions", A, "post_release_monitoring", 8 * 1440);
     const rows = readLedger(ledger);
     rows[0].delivery.plan_correction = { path: "delivery-artifacts/missing.json", sha256: "0".repeat(64) };
     writeLedger(ledger, rows);
@@ -164,7 +228,7 @@ exit 1
   });
 
   it("keeps dispatching an old recovering delivery to the agent", () => {
-    seed("github-actions", A, "recovering", 4 * 24 * 60);
+    seed("github-actions", A, "recovering", 20 * 24 * 60);
     expect(run("due", "--auto")).toBe(0);
     const row = readLedger(ledger)[0];
     expect(row.status).toBe("recovering");

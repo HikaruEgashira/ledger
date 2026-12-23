@@ -26,7 +26,7 @@ const nodes: Node[] = [
   { id: "merged_waiting_release", col: 2, row: 7, phase: "delivery" },
   { id: "release_in_progress", col: 3, row: 7, phase: "delivery" },
   { id: "post_release_monitoring", col: 4, row: 6, phase: "delivery" },
-  { id: "recovering", col: 4, row: 8, phase: "delivery", note: "3 日で諦めない" },
+  { id: "recovering", col: 4, row: 8, phase: "delivery", note: "復旧中は期限なし" },
   { id: "recovered_monitoring", col: 5, row: 8, phase: "delivery" },
   { id: "completed", col: 6, row: 7, phase: "terminal" },
   { id: "delivery_abandoned", col: 2, row: 9, phase: "terminal" },
@@ -61,7 +61,7 @@ const edges: Edge[] = [
   { from: "post_release_monitoring", to: "completed", label: "complete", detail: "deliveryctl.ts commandComplete: 証跡がそろった" },
   { from: "recovered_monitoring", to: "completed", label: "complete", detail: "deliveryctl.ts commandComplete" },
   { from: "release_in_progress", to: "completed", label: "deploy webhook", detail: "core review.ts applyRelease: deploy 成功が merge commit を含む" },
-  { from: POST, to: "delivery_abandoned", label: "plan なし・3 日経過", detail: "deliveryctl.ts abandon: 承認済みの delivery plan がない、merge から 3 日、release workflow がない" },
+  { from: POST, to: "delivery_abandoned", label: "計画なし・期限切れ等", detail: "deliveryctl.ts abandon: 計画なし、リリース待ち 7 日超、監視期限後 3 日超、workflow 訂正不可。訂正可能なら merged_waiting_release で triage" },
 ];
 
 export const reviewStates: Spec = {

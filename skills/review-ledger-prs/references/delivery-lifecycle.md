@@ -14,6 +14,14 @@ approved
                           -> completed
 ```
 
+## Deadlines and blockers
+
+Release waits expire seven days after the latest merge, correction or release start.
+A missing workflow suspends lookups for that identifier and goes to triage while correction is possible.
+A successful release or recovery starts the approved monitoring window at the later of observation and recording.
+There are three further days to supply evidence. Active recovery has no timeout.
+`delivery_abandoned` records a reason and time and does not establish successful delivery.
+
 ## Required receipts
 
 Write receipts under `delivery-artifacts/` and record each with

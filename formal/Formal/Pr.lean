@@ -23,6 +23,24 @@ def RELEASE_WAITING : List String := ["merged_waiting_release", "release_in_prog
 /-- scripts/review-sweep.ts RELEASE_TIMEOUT_HOURS -/
 def RELEASE_TIMEOUT_HOURS : Nat := 24
 
+/-- Local deliveryctl deadlines in minutes. Release success and recovery success
+both start a fresh observation window. Active recovery has no deadline. -/
+def deliveryExpired (recovering : Bool) (elapsed : Nat) (window : Option Nat) : Bool :=
+  !recovering && decide (elapsed > match window with
+    | none => 7 * 1440
+    | some minutes => minutes + 3 * 1440)
+
+theorem delivery_window (elapsed minutes : Nat) (h : elapsed ≤ minutes) :
+    deliveryExpired false elapsed (some minutes) = false := by
+  simp [deliveryExpired]; omega
+
+theorem delivery_bounded (elapsed : Nat) (h : elapsed > 7 * 1440) :
+    deliveryExpired false elapsed none = true := by
+  simp [deliveryExpired]; omega
+
+theorem recovery_active (elapsed : Nat) (window : Option Nat) :
+    deliveryExpired true elapsed window = false := by simp [deliveryExpired]
+
 /-- Spec P1: active and terminal statuses are disjoint, so a completed / closed / abandoned row is never worked on. -/
 theorem terminal_not_active : ∀ s ∈ TERMINAL_STATUSES, s ∉ ACTIVE_STATUSES := by decide
 
