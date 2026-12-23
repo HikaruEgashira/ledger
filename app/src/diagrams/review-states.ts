@@ -64,7 +64,7 @@ const edges: Edge[] = [
   { from: "release_in_progress", to: "completed", label: "deploy webhook", detail: "core review.ts applyRelease: deploy 成功が merge commit を含む" },
   { from: POST, to: "delivery_abandoned", label: "承認済み計画なし", detail: "deliveryctl.ts abandon: 計画のある行は期限超過でも調査を継続" },
   { from: "delivery_abandoned", to: POST, bend: 40, label: "旧行の照合", detail: "deliveryctl.ts commandDueAuto: 承認済みの計画と照合できた結果から追跡を再開" },
-  { from: "recovering", to: "post_release_monitoring", bend: -48, label: "後続のリリース成功", detail: "以前の失敗は保持。完了には復旧の証跡も必要" },
+  { from: "recovering", to: "post_release_monitoring", bend: -48, label: "後続のリリース成功", detail: "以前の失敗は保持。本番未到達の証拠がなければ、完了には復旧の証跡も必要" },
 ];
 
 export const reviewStates: Spec = {
