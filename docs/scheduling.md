@@ -17,11 +17,14 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | --- | --- |
 | `direct-sync`、`mention-sync`、`team-poller`、`decide-gh` | 1 分 |
 | `task-sync` | 4 分 |
+| `issue-sync`（GitHub Issue を指す task を、Issue の close に合わせて agent なしで `done` にする。connector のない source の未完了 task も `logs/review-issue-sync.error.log` に出す） | 10 分 |
 | `request-sync`（monitor とは別の全件同期） | 10 分 |
 | `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける） | 10 分 |
 | `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
 
 `config/config.toml` の `[jobs.<name>]` で `every_seconds`、`at_hour`（`timezone` で毎日その時刻に 1 回）、`every_runs`、`enabled` を上書きできる。
+
+`issue-sync` は `task-sync` を無効にしても動く。返信義務、レビュー待ち、`wait_for`、未処理の回答が残る task は閉じず、理由をログに出す。Issue の状態を読めないときも閉じない。connector のない source の未完了 task は Dashboard のカードにエラーとして表示し、doctor の `scan` は `task_source_missing` として報告する。
 
 ## follow-up のタイマー
 

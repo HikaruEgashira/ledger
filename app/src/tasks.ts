@@ -11,7 +11,7 @@ import { localConfig } from "./lib/org.ts";
 import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib/sources.ts";
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
-import { stableStringify, withLedgerLock } from "./lib/util.ts";
+import { exec, stableStringify, withLedgerLock } from "./lib/util.ts";
 import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
 
@@ -963,6 +963,48 @@ export function applyReply(r: TaskRow, url: string, input: string[], merged: (pr
   if (open.length) throw new Error(`not merged yet: ${open.join(",")}`);
   return { ...r, ball: "done", owes: undefined, wait_for: undefined, follow_up_at: undefined, replied: { url, at: now, prs, ...(evidence ? { note: evidence } : {}) }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
 }
+/** Canonical API path of a GitHub Issue URL; null for PRs and anything else. */
+export function issuePath(url: string): string | null {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#]|$)/.exec(url);
+  return m ? `repos/${m[1]}/${m[2]}/issues/${m[3]}` : null;
+}
+/** Open tasks no sync can update: their source has no connector. Host alerts are kept current by host-health. */
+export function unsourcedTasks(rows: TaskRow[], sources = sourceNames()): TaskRow[] {
+  return rows.filter((r) => r.ball !== "done" && r.source !== "host-resource" && !sources.includes(r.source));
+}
+/** Close every task whose GitHub Issue is closed. The usual closing guards hold; an answer a worker has not consumed stays with it. */
+export function closeIssueTasks(rows: TaskRow[], closed: Set<string>, now: string): { rows: TaskRow[]; done: string[]; held: { id: string; why: string }[] } {
+  const next = [...rows], done: string[] = [];
+  const candidates = () => next.filter((r) => r.ball !== "done" && closed.has(issuePath(r.url) ?? ""));
+  const blocker = (r: TaskRow) => (answeredQuestion(r) ? r.id + " has an answer to act on" : closeBlocker(next, r.id));
+  // Closing a linked member can release its primary, so repeat until nothing moves.
+  for (let r: TaskRow | undefined; (r = candidates().find((x) => !blocker(x))); ) {
+    next[next.indexOf(r)] = { ...r, ball: "done", blocked_on: undefined, follow_up_at: undefined, question: undefined, question_id: undefined, options: undefined, answer: undefined, note: `元の Issue が close 済み: ${r.url}`, synced_at: now };
+    done.push(r.id);
+  }
+  return { rows: next, done, held: candidates().map((r) => ({ id: r.id, why: blocker(r)! })) };
+}
+/** Live Issue state; null when it cannot be read, which never closes a task. */
+const ghIssueState = (path: string): string | null => {
+  const x = exec([localConfig().gh_path ?? "gh", "api", path, "--jq", ".state"], { timeoutMs: 30_000 });
+  if (x.code !== 0) console.error(`issue-unreadable\t${path}\t${x.stderr.trim()}`);
+  return x.code === 0 ? x.stdout.trim() : null;
+};
+/** Agent-free sync (the issue-sync job): follow Issue closes and report tasks whose source has no connector. */
+export function syncIssues(path: string, state: (path: string) => string | null = ghIssueState): number {
+  const open = readTasks(path).filter((r) => r.ball !== "done");
+  const states = new Map([...new Set(open.flatMap((r) => issuePath(r.url) ?? []))].map((p) => [p, state(p)]));
+  const closed = new Set([...states].filter(([, s]) => s === "closed").map(([p]) => p));
+  if (closed.size) withLedgerLock(path, () => {
+    const { rows, done, held } = closeIssueTasks(readTasks(path), closed, new Date().toISOString());
+    if (done.length) writeTasks(path, rows);
+    for (const id of done) console.log(`issue-closed\t${id}`);
+    for (const h of held) console.error(`issue-close-held\t${h.id}\t${h.why}`);
+  });
+  for (const r of unsourcedTasks(readTasks(path))) console.error(`source-missing\t${r.id}\t${r.source}\t${r.synced_at}`);
+  return [...states.values()].includes(null) ? 1 : 0;
+}
+
 const ghMerged = (pr: string): boolean => {
   const x = Bun.spawnSync(["gh", "pr", "view", pr, "--json", "state", "-q", ".state"], { stdout: "pipe", stderr: "inherit" });
   return x.exitCode === 0 && x.stdout.toString().trim() === "MERGED";
@@ -1015,12 +1057,13 @@ if (import.meta.main) {
   const path = v.ledger!;
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
-  if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
+  if (!["sync", "sync-issues", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
+    console.error("usage: tasks.ts {sync|sync-issues|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
   if (v["verify-only"] && cmd !== "check") throw new Error("--verify-only requires check");
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
+  if (cmd === "sync-issues") process.exit(syncIssues(path));
   if (cmd === "upsert") {
     const now = new Date().toISOString();
     const lines = (await Bun.stdin.text()).split("\n").filter((l) => l.trim());
@@ -1214,7 +1257,7 @@ export function taskCard(r: TaskRow) {
     title: r.title,
     author: null,
     action: [r.for ? `for ${r.for}` : null, r.counterpart, r.follow_up_at && r.ball === "theirs" ? `follow-up ${r.follow_up_at.slice(5, 16)}` : null].filter(Boolean).join(" · ") || null,
-    last_error: null,
+    last_error: unsourcedTasks([r]).length ? `connector がないため同期されません: ${r.source}` : null,
     updated_at: r.synced_at,
     added_at: r.intake_at,
     approved_at: null,
