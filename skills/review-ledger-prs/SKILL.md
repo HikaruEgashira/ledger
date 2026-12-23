@@ -1,6 +1,6 @@
 ---
 name: review-ledger-prs
-description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the `pull_requests` table). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or keeps recurring ledger monitoring alive in the current Codex session with a sleep interval.
+description: Strictly review, approve, request changes on, withdraw an erroneous current change request, minimally dispatch, and operate the full merge-to-release lifecycle for <org> pull requests listed in the agent's ledger (the `pull_requests` table). Use whenever an agent processes the review queue, corrects its current review, re-reviews a changed PR, monitors CI or review transitions, follows a merge into release, performs post-release health monitoring, recovers a regression, closes the delivery with verified receipts, or runs one monitoring pass on a recurring automation tick.
 ---
 
 
