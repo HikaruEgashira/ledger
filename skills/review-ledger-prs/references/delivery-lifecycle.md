@@ -182,6 +182,16 @@ ordered, after merge, and not in the future.
 
 ### Recovery
 
+When recovery requires a production change or workflow rerun, the background
+worker verifies the current state and checks for a successful successor.
+For an unresolved incident or a cancelled or skipped run without a successor,
+run `bun app/src/deliveryctl.ts handoff <PR_URL> --execute` for each affected PR.
+Omit `--execute` to preview the Issue. The command posts the approved procedure,
+verification and current evidence to the affected repository. PRs in the same
+release attempt share an Issue. Retries also check closed Issues by marker.
+The owner or an interactive agent performs the production action. The handoff
+does not satisfy a recovery receipt or a human-only decision.
+
 ```json
 {
   "schema_version": 1,
@@ -269,7 +279,7 @@ release and recovery `not_applicable`; merge can then complete the lifecycle.
 
 ## Human-only recovery boundaries
 
-The agent performs documented reversible actions. Dispatch only when recovery
+The owner or an interactive agent performs documented reversible actions. Dispatch only when recovery
 requires irreversible data loss acceptance, legal/privacy/customer
 notification, human-only production authentication, or an unresolved business
 tradeoff. Continue containment and evidence collection while that decision is

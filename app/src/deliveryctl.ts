@@ -1087,6 +1087,77 @@ const requireWorkspace = (args: Args, message: string) => {
   if (args.execute && resolveReal(args.ledger) !== resolveReal(defaultLedger)) fail(message);
 };
 
+/** One issue per affected release, including when several PRs share a rollout.
+ * A subsequent successful recovery ends that incident even on the same revision. */
+export function recoveryHandoff(row: Obj, workspace?: string) {
+  const p = plan(row, workspace);
+  const [merge] = mergeInfo(row);
+  const receipts = loadValidReceipts(row, p, workspace, true);
+  const release = latest(receipts.filter(r => r.type === "release"));
+  const adverse = latest(receipts.filter(ADVERSE));
+  const restored = latest(receipts.filter(r => r.type === "recovery" && r.status === "succeeded"));
+  const cancelled = waiting(row.status) && p.release.mode === "github-actions" &&
+    /^no successor after (cancelled|skipped) run (\d+)\/(\d+)$/.exec(row.delivery.investigation);
+  if (p.release.mode === "not_applicable" || (!cancelled &&
+      (row.status !== "recovering" || deriveDeliveryStatus(receipts) !== "recovering" || !adverse ||
+       (restored && receiptTime(restored) > receiptTime(adverse)) ||
+       (release && receiptTime(release) > receiptTime(adverse)))))
+    return fail("no current recovery handoff");
+  const id = cancelled ? cancelled[2] : release?.release_id;
+  const attempt = cancelled ? Number(cancelled[3]) : release?.release_attempt;
+  const key = sha256(stableStringify([row.repository.toLowerCase(), p.release.identifier, p.release.environment,
+    id ?? merge, attempt ?? null, restored?.completed_at ?? null]));
+  const marker = "<!-- ledger-recovery-" + key + " -->";
+  const event = cancelled ? cancelled[0] : receiptSummary(adverse!);
+  const details = {
+    environment: p.release.environment, workflow: p.release.identifier, release_id: id, attempt,
+    release_commit: cancelled ? undefined : release?.commit_sha, event,
+    latest: receipts.length ? receiptSummary(receipts.at(-1)!) : undefined,
+    recovery: {
+      preferred_strategy: p.recovery.preferred_strategy, procedure: p.recovery.procedure,
+      verification: p.recovery.verification, human_boundaries: p.recovery.human_boundaries ?? [],
+    },
+  };
+  const body = [
+    marker, "Recovery handoff for " + row.url + " (merge " + merge + ").",
+    "The owner or an interactive agent should verify current production state before acting. " +
+      "Background workers must not roll back, redeploy, rerun workflows or change production.",
+    "Last verified state and approved recovery plan", "~~~json\n" + JSON.stringify(details, null, 2) + "\n~~~",
+  ].join("\n\n");
+  return { key, marker, body, title: "Recovery needed for " + (id ? "release " + id + (attempt ? "/" + attempt : "") : merge) };
+}
+
+export function commandHandoff(args: Args): void {
+  requireWorkspace(args, "executed recovery handoff requires the workspace ledger");
+  const row = findRow(readLedger(args.ledger), args.url);
+  const { key, marker, body, title } = recoveryHandoff(row);
+  if (!args.execute) return printJson({ action: "recovery_handoff", execute: false, title, body });
+  const issues = join(dirname(args.ledger), "delivery_issues");
+  // Serialize only this incident. Never hold the PR ledger lock during GitHub I/O.
+  withLedgerLock(issues + "-" + key, () => {
+    const saved = store.map<string>(issues)[key];
+    if (saved) return printJson({ action: "already_handed_off", issue: saved });
+    // Direct listing includes closed issues and avoids search-index lag after a lost write response.
+    const since = new Date(Date.parse(row.delivery.merge.merged_at) - 1000).toISOString();
+    const list = runGh(["api", "--paginate", "repos/" + row.repository + "/issues?state=all&per_page=100&since=" + since,
+      "--jq", '.[] | select(.pull_request == null and ((.body // "") | startswith("' + marker + '"))) | .html_url']);
+    if (list === "timeout" || list.returncode) return fail("cannot check existing recovery issues");
+    let issue = list.stdout.trim().split(/\s+/)[0];
+    const existing = !!issue;
+    if (!issue) {
+      const current = findRow(readLedger(args.ledger), args.url);
+      if (recoveryHandoff(current, root).body !== body) return fail("delivery changed before recovery handoff");
+      const result = ghWrite(["issue", "create", "--repo", row.repository, "--title", title, "--body-file", "-"], body);
+      if (result.returncode) return fail(result.stderr.trim() || "recovery issue creation failed");
+      issue = result.stdout.trim();
+    }
+    const prefix = "https://github.com/" + row.repository + "/issues/";
+    if (!issue.toLowerCase().startsWith(prefix.toLowerCase()) || !/^[1-9]\d*$/.test(issue.slice(prefix.length))) return fail("invalid recovery issue URL");
+    store.updateMap<string>(issues, m => ({ ...m, [key]: issue }));
+    printJson({ action: existing ? "already_handed_off" : "recovery_handed_off", issue });
+  });
+}
+
 export function commandReconcileDispatch(args: Args): void {
   if (!/^[0-9a-f]{64}$/.test(args.dispatch_sha256)) fail("dispatch_sha256 must be a 64-hex SHA-256");
   const evidence = nonempty(args.evidence, "reconciliation evidence");
@@ -1225,6 +1296,7 @@ export const PROGRAM: Program<Args> = {
     replan: { positionals: [{ name: "url" }, { name: "correction" }], run: commandReplan },
     record: { positionals: [{ name: "url" }, { name: "receipt" }], run: commandRecord },
     complete: { positionals: [{ name: "url" }], run: commandComplete },
+    handoff: { positionals: [{ name: "url" }], options: { execute: { kind: "flag" } }, run: commandHandoff },
     dispatch: {
       positionals: [{ name: "url" }],
       options: {

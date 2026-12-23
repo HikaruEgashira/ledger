@@ -100,8 +100,11 @@ infrastructure state says nothing about the change and is not one. Direct checks
 only read: never generate load or change data. For monitoring by logs, SIEM is
 the source.
 
-The agent owns release observation, routine rollback/redeploy, feature-flag
-containment, hotfix delivery, and recovery verification. Human dispatch during
+The owner or an interactive agent performs routine rollback, redeployment,
+feature-flag containment and hotfix delivery. The background delivery worker
+observes the release, verifies recovery and hands production actions to them
+through the target repository's [recovery Issue](delivery-lifecycle.md#recovery).
+It never changes production or reruns workflows. Human dispatch during
 recovery is limited to irreversible data-loss acceptance, legal/privacy or
 customer notification, human-only production authentication, and unresolved
 business tradeoffs.

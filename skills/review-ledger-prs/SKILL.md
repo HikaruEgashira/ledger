@@ -427,7 +427,9 @@ For every `merged_waiting_release` row:
    Record `healthy` only when no relevant problem was found; otherwise record
    `degraded` with the detected issues.
 5. On degradation record impact and observed evidence. The automatic worker
-   may open an Issue or corrective PR. Leave rollback, production changes,
+   hands production actions to the owner or interactive agent via
+   `bun app/src/deliveryctl.ts handoff <PR_URL> --execute` from the ledger
+   checkout. It may open a corrective PR. Leave rollback, production changes,
    merging and workflow reruns outside the job. Verify any observed recovery
    and record its evidence, post-recovery observation and postmortem.
    When a forward fix is safer than a revert, follow the forward-fix PR flow in

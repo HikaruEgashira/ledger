@@ -620,6 +620,119 @@ it("uses the normal start budget, a single delivery slot and slow unchanged retr
   expect(deliveryArgs(["claude", "-p", "x"], URL)).toContain("Bash(gh pr merge:*)");
 });
 
+describe("background recovery handoff", () => {
+  const issue = "https://github.com/example-org/x/issues/3";
+  const second = URL.replace("/1", "/2");
+  function failedRelease() {
+    seed("github-actions", A);
+    const [first] = readLedger(ledger);
+    writeLedger(ledger, [first, { ...first, url: second, pr_number: 2 }]);
+    writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, databaseId: 7, headSha: B,
+      workflowName: "deploy", status: "completed", conclusion: "failure", url: "u" }));
+    for (const url of [URL, second]) {
+      const release = { url, type: "release", merge_sha: A, release_id: "7", release_attempt: 1, release_identifier: "deploy",
+        environment: "production", commit_sha: B, release_url: "u", evidence: ["run"] };
+      expect(run("record", url, receipt(url.slice(-1) + ".json", { ...release, status: "failed", observed_at: ago(60) }))).toBe(0);
+    }
+  }
+
+  function github(...modes: ("create" | "lost" | "unavailable" | "closed")[]) {
+    const requests: string[] = [];
+    const exec = util.exec;
+    spyOn(util, "exec").mockImplementation((cmd, opts) => {
+      if (cmd[0] !== process.env.REVIEWCTL_GH || cmd[1] === "run") return exec(cmd, opts);
+      requests.push(cmd.slice(1).join(" "));
+      const list = cmd[1] === "api", mode = modes[0];
+      if (!list) requests.push(String(opts?.input));
+      if (modes.length > 1 && (!list || mode === "unavailable")) modes.shift();
+      return { timedOut: false, code: (list ? mode === "unavailable" : mode === "lost") ? 1 : 0,
+        stdout: list && mode !== "closed" ? "" : issue, stderr: "" };
+    });
+    return requests;
+  }
+
+  it("shares a single issue across old rows, retries and a restart without completing recovery", () => {
+    failedRelease();
+    const before = readLedger(ledger);
+    const calls = github("create");
+    expect(run("handoff", URL)).toBe(0);
+    expect(lastJson().body).toContain("revert");
+    expect(calls).toEqual([]);
+    for (const url of [URL, URL, second]) {
+      expect(run("handoff", url, "--execute")).toBe(0);
+      expect(lastJson().issue).toBe(issue);
+    }
+    // The fake gh executable in a new process only supports release lookups, never Issue writes.
+    const resumed = execFileSync(process.execPath, ["-e",
+      'import { main, setRoot } from "./deliveryctl.ts"; setRoot(process.argv[1]); process.exitCode = main(process.argv.slice(2));',
+      root, "--ledger", ledger, "handoff", second, "--execute"],
+      { cwd: import.meta.dir, env: { ...process.env, REVIEW_ORG: "example-org" }, encoding: "utf8" });
+    expect(JSON.parse(resumed)).toEqual({ action: "already_handed_off", issue });
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toContain("--paginate repos/example-org/x/issues?state=all");
+    expect(calls[1]).toContain("issue create --repo example-org/x");
+    for (const text of ["ledger-recovery-", URL, B, "failed", "rollback", "revert", "check", "irreversible-data-loss"])
+      expect(calls[2]).toContain(text);
+    expect(readLedger(ledger)).toEqual(before);
+    expect(deliveryArgs(["claude", "-p", "x"], URL, [URL, second])?.join(" ")).toContain("handoff <PR_URL> --execute");
+  });
+
+  it("reconciles an ambiguous write against closed issues and never writes on a failed lookup", () => {
+    failedRelease();
+    const calls = github("unavailable", "lost", "closed");
+    expect(run("handoff", URL, "--execute")).toBe(1);
+    expect(out.at(-1)).toContain("cannot check existing");
+    expect(calls).toHaveLength(1);
+    expect(run("handoff", URL, "--execute")).toBe(1);
+    expect(calls[2]).toContain("issue create");
+    expect(run("handoff", second, "--execute")).toBe(0);
+    expect(lastJson()).toEqual({ action: "already_handed_off", issue });
+    expect(calls).toHaveLength(5);
+    expect(calls[4]).toContain(calls[3]!.split("\n")[0]!);
+  });
+
+  it("requires current evidence and rejects stale or unbound recovery plans", () => {
+    failedRelease();
+    const rows = readLedger(ledger);
+    rows[0].status = "recovered_monitoring";
+    rows[1].approval.delivery_plan.recovery.procedure = ["changed"];
+    writeLedger(ledger, rows);
+    const calls = github("create");
+    for (const url of [URL, second]) expect(run("handoff", url, "--execute")).toBe(1);
+    expect(calls).toEqual([]);
+  });
+
+  it("hands off an incident without a release and stops on recorded recovery", () => {
+    seed("github-actions", A);
+    const incident = { type: "incident", impact: "degradation", severity: "SEV2", suspected_release: true,
+      merge_sha: A, signals: ["errors"], containment_actions: ["paused"] };
+    expect(run("record", URL, receipt("impact.json", { ...incident, observed_at: ago(90) }))).toBe(0);
+    const calls = github("create");
+    expect(run("handoff", URL, "--execute")).toBe(0);
+    expect(calls[2]).toContain("SEV2");
+    expect(run("record", URL, receipt("recovered.json", { type: "recovery", status: "succeeded", merge_sha: A,
+      strategy: "rollback", started_at: ago(80), completed_at: ago(70), observed_at: ago(65),
+      actions: ["rollback"], evidence: ["revision"], verification: ["healthy"] }))).toBe(0);
+    expect(run("handoff", URL, "--execute")).toBe(1);
+    expect(run("record", URL, receipt("new.json", { ...incident, observed_at: ago(30) }))).toBe(0);
+    expect(run("handoff", URL, "--execute")).toBe(0);
+    expect(calls.filter(c => c.startsWith("issue create"))).toHaveLength(2);
+  });
+
+  it("distinguishes successive cancelled attempts from an ordinary pending release", () => {
+    seed("github-actions", A);
+    expect(run("handoff", URL)).toBe(1);
+    const calls = github("create");
+    for (const attempt of [1, 1, 2]) {
+      const rows = readLedger(ledger);
+      rows[0].delivery.investigation = "no successor after cancelled run 77/" + attempt;
+      writeLedger(ledger, rows);
+      expect(run("handoff", URL, "--execute")).toBe(0);
+    }
+    expect(calls.filter(c => c.startsWith("issue create"))).toHaveLength(2);
+  });
+});
+
 it("reconciles a subsequent green workflow before dispatch, keeping the previous failure and recovery gates", () => {
   const headSha = git("rev-parse", "HEAD");
   seed("github-actions", headSha);
@@ -632,6 +745,8 @@ it("reconciles a subsequent green workflow before dispatch, keeping the previous
   expect(run("due", "--auto")).toBe(0);
   const [r] = readLedger(ledger);
   expect(r.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "failed", "started", "succeeded"]);
+  expect(run("handoff", URL, "--execute")).toBe(1);
+  expect(out.at(-1)).toContain("no current recovery handoff");
   expect(r.delivery.recovery_candidate).toMatchObject({ release_id: "8", release_attempt: 1, sha256: r.delivery.receipts[3].sha256 });
   expect(deliveryTargets([r])).toHaveLength(1);
   expect(run("complete", URL)).toBe(2);
