@@ -5,6 +5,12 @@
   },
   "ledger": [
     {
+      "code": "app/src/intakectl.ts",
+      "symbols": ["commandAdd", "intakeRecord"],
+      "lean": "Formal/Review.lean",
+      "theorems": ["user_intake_exact"]
+    },
+    {
       "code": "packages/core/src/stage.ts",
       "symbols": [
         "issueStage",

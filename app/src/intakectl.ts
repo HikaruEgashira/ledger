@@ -19,7 +19,7 @@ import {
   readLedger,
   writeLedger,
 } from "./reviewctl/core.ts";
-import { POLLER_SOURCE } from "./queue.ts";
+import { DIRECT, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -35,13 +35,14 @@ interface Args {
 
 export function canonicalUrls(values: string[]): string[] {
   const seen = new Set<string>();
-  return values.map((value) => {
+  for (const value of values) {
     const [repository, number] = parsePrUrl(value);
     const url = `https://github.com/${repository}/pull/${number}`;
-    if (seen.has(url)) throw new ReviewCtlError(`duplicate input URL: ${url}`);
+    if (!Number.isSafeInteger(number) || !/^[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+$/.test(repository))
+      throw new ReviewCtlError(`invalid GitHub pull request URL: ${value}`);
     seen.add(url);
-    return url;
-  });
+  }
+  return [...seen];
 }
 
 export function validateReason(value: string): string {
@@ -72,6 +73,10 @@ export function intakeRecord(
     head_sha: live.headRefOid,
     pr_updated_at: live.updatedAt,
   };
+  if (source === "user") {
+    if (live.isDraft !== false) throw new ReviewCtlError(`user intake requires a non-draft PR: ${url}`);
+    putReviewRequest(row, { source, from: null, scope: DIRECT, strength: "required", active: true, at: row.intake.observed_at });
+  }
   if (source) row.intake.source = source;
   if (scope) row.intake.scope = scope;
   applyLive(row, live, { now });
@@ -87,11 +92,8 @@ const real = (p: string) => {
 };
 
 function commandAdd(args: Args): void {
-  // Manual intake hides why the automatic paths missed a PR; only the poller and review-requests sync may add rows.
-  if (args.source !== POLLER_SOURCE || !args.scope)
-    throw new ReviewCtlError(
-      "manual intake is disabled: PRs enter the ledger only via review-poller scopes or direct review requests",
-    );
+  if (args.source === "user" ? args.scope !== null : args.source !== POLLER_SOURCE || !args.scope?.trim())
+    throw new ReviewCtlError("use --source user for an explicit user request or --source review-poller with --scope");
   if (!(args.priority >= 0 && args.priority <= 100))
     throw new ReviewCtlError("priority must be from 0 to 100");
   if (args.execute && real(args.ledger) !== real(DEFAULT_LEDGER))

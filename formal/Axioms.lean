@@ -1,4 +1,5 @@
 import Formal
+#print axioms Formal.Review.user_intake_exact
 -- CI fails if any theorem below depends on an axiom other than Lean's propext, Classical.choice, Quot.sound.
 #print axioms Formal.issueStage_terminal_iff
 #print axioms Formal.done_label_verifying
