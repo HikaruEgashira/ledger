@@ -117,6 +117,13 @@ export function blockedSource(text: string | undefined, own: Source, sources: st
   const near = text!.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40).toLowerCase();
   return sources.find((s) => near.includes(s.toLowerCase())) ?? own;
 }
+// A connector outage suspends an answered question. Keeping its human ball also
+// protects this generation from an incoming "done" until a worker records the outcome.
+function resumeState(r: TaskRow): Partial<TaskRow> {
+  return r.ball === "human" && r.answer ? {} :
+    { ball: "mine", question: undefined, question_id: undefined, options: undefined, answer: undefined };
+}
+
 /** Tasks blocked on `source` (recorded, or legacy notes that say so) go back to the worker once that source answered a sync. */
 /** A tool without a connector here (a document viewer) answers no sync, so any sync resends its tasks once a day. */
 /** A task blocked again on the same activity may lack a tool no sync can prove (a linked document's connector): one resend per day. */
@@ -126,12 +133,12 @@ const resendMs = (r: TaskRow, unsynced: boolean) => (unsynced ? RESEND_MS * 2 **
 export function releaseBlocked(rows: TaskRow[], source: Source, sources: string[], now = Date.now()): string[] {
   const out: string[] = [];
   for (const r of rows) {
-    if (r.ball === "done") continue;
+    if (r.ball === "done" || (!r.blocked_on && r.answer?.choice === HOLD)) continue;
     const on = r.blocked_on?.source ?? blockedSource(r.note ?? r.question, r.source, sources);
     const unsynced = !!r.blocked_on && !sources.includes(on!);
     if (unsynced ? now - Date.parse(r.blocked_on!.since) < RESEND_MS : on !== source) continue;
     if (r.released && r.released.activity === r.activity && now - Date.parse(r.released.at) < resendMs(r, unsynced)) continue;
-    Object.assign(r, { ball: "mine", blocked_on: undefined, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: unsynced ? `${on} 待ちから1日経過で再送` : `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity, count: r.released && r.released.activity === r.activity ? (r.released.count ?? 1) + 1 : 1 } });
+    Object.assign(r, { ...resumeState(r), blocked_on: undefined, follow_up_at: undefined, note: unsynced ? `${on} 待ちから1日経過で再送` : `${source} の接続復旧で再送`, released: { at: new Date(now).toISOString(), activity: r.activity, count: r.released && r.released.activity === r.activity ? (r.released.count ?? 1) + 1 : 1 } });
     out.push(r.id);
   }
   return out;
@@ -143,7 +150,7 @@ function blockedPatch(r: TaskRow, text: string | undefined, explicit?: string): 
   const sources = sourceNames(), named = blockedSource(text, r.source, sources);
   // The task's own source given for a missing viewer of a linked document would be resent by that source's next sync.
   const src = explicit && !(explicit === r.source && named && !sources.includes(named)) ? explicit : named;
-  return src ? { ball: "mine", blocked_on: { source: src, since: new Date().toISOString() }, question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, note: text } : null;
+  return src ? { ...resumeState(r), blocked_on: { source: src, since: new Date().toISOString() }, follow_up_at: undefined, note: text } : null;
 }
 
 
@@ -413,7 +420,9 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       // Watched people's tasks only ever get read and dispatched, so they route as their own scope.
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
-      head: activity,
+      // Recovery is fresh work even if the blocked worker exits in the same
+      // tick. It is not a new human trigger and still counts toward the burst cap.
+      head: answered && r.released ? activity + "|" + r.released.at : activity,
       updated: [r.ball, due ? r.follow_up_at : "", answered?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : reads.length ? JSON.stringify(reads) : ""].join("|"),
       priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
       trigger: [activity, answered?.at ?? ""].join("|"),
@@ -1104,7 +1113,7 @@ if (import.meta.main) {
       if (r.wait_for && r.wait_for !== wait && !v.note?.trim()) throw new Error("--note must document " + r.wait_for + " evidence");
       return { ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
       wait_for: wait, ...(ball === "theirs" && !wait ? backoffFollowUp(r, fu!) : { follow_up_at: fu, followed_activity: undefined, follow_ups: undefined }),
-      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() };
+      note: v.note ?? r.note, question: undefined, question_id: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() };
     }, { seen: v.seen, cover: true, closing: ball === "done" });
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);

@@ -22,7 +22,7 @@ const PR_FIELDS = `
   reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 100) { nodes { id url commit { oid } state submittedAt body comments { totalCount } authorCanPushToRepository author { __typename login } } }
-  comments(last: 20) { nodes { id createdAt author { __typename login } } }
+  comments(last: 20) { nodes { id createdAt author { __typename login } } pageInfo { hasPreviousPage startCursor } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
@@ -142,12 +142,17 @@ export function checksState(rollup: any, gated: string[] = approvalGatedChecks()
 export const awaitingApproval = (rollup: any, gated: string[] = approvalGatedChecks()): string[] =>
   (rollup?.contexts?.nodes ?? []).filter((c: any) => c?.status === "WAITING" && !approvalGated(c.name, gated)).map((c: any) => c.name);
 
+function machineAccounts(config = localConfig()): Set<string> {
+  const logins: string[] = config.authored_machine_accounts ?? [];
+  return new Set(logins.map(login => login.toLowerCase()));
+}
+
 /** Only an approval with neither a review body nor inline feedback is silent. */
-function humanComments(n: any): Pick<AuthoredRow, "commented_at" | "comment_ids"> {
+function humanComments(n: any, machines: Set<string>): Pick<AuthoredRow, "commented_at" | "comment_ids"> {
   const reviews = (n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.body?.trim() || r.comments?.totalCount));
   const events = [...(n.comments?.nodes ?? []), ...reviews.map((r: any) => ({ ...r, createdAt: r.submittedAt }))]
     .filter(c => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) &&
-      c.author.login !== n.author?.login && Number.isFinite(Date.parse(c.createdAt)))
+      !machines.has(c.author.login.toLowerCase()) && c.author.login !== n.author?.login && Number.isFinite(Date.parse(c.createdAt)))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const at = events[0]?.createdAt;
   return {
@@ -161,7 +166,7 @@ export function keepConflict(n: any, prev?: AuthoredRow): any {
   return n.mergeable === "UNKNOWN" && prev?.mergeable === "CONFLICTING" && prev.head_sha === n.headRefOid ? { ...n, mergeable: "CONFLICTING" } : n;
 }
 
-export function toRow(n: any, now: string, suppressed: Suppressions = {}): AuthoredRow {
+export function toRow(n: any, now: string, suppressed: Suppressions = {}, machines = machineAccounts()): AuthoredRow {
   const rollup = n.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const gated = approvalGatedChecks();
   const summary = checkSummary(rollup, gated);
@@ -208,7 +213,7 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
     created_at: n.createdAt,
     updated_at: n.updatedAt,
     synced_at: now,
-    ...humanComments(n),
+    ...humanComments(n, machines),
     ...(awaiting.length ? { awaiting_approval: awaiting } : {}),
   };
 }
@@ -245,6 +250,35 @@ export function withThreadBlocker(n: any, run = gh): any {
     threads = pr.reviewThreads;
   }
   return { ...n, reviewThreads: threads };
+}
+
+// Look behind the normal 20 only for waits on this head. GitHub timestamps
+// are second-granular, so a page ending in the wait second may split its IDs.
+function withReplies(n: any, park: Park | undefined, question: Dispatch | undefined, machines: Set<string>, run = gh): any {
+  const waits = [park, question].filter((w): w is Park | Dispatch => !!w && w.head === n.headRefOid && Number.isFinite(Date.parse(w.at)));
+  if (!waits.length) return n;
+  const since = Math.floor(Math.min(...waits.map(w => Date.parse(w.at))) / 1000) * 1000;
+  const seen = new Set<string>();
+  let page = n.comments;
+  while (page?.pageInfo?.hasPreviousPage) {
+    const reply = humanComments(n, machines);
+    if (waits.every(w => responseAfter(reply, w)) || page.nodes.some((c: any) => Date.parse(c?.createdAt) < since)) break;
+    const cursor = page.pageInfo.startCursor;
+    if (!cursor || seen.has(cursor)) throw new Error("invalid comment cursor");
+    seen.add(cursor);
+    const [owner, repo] = n.repository.nameWithOwner.split("/");
+    const query = `query($owner:String!, $repo:String!, $n:Int!, $cursor:String!) {
+      repository(owner:$owner,name:$repo) { pullRequest(number:$n) { headRefOid
+        comments(last:100,before:$cursor) { nodes { id createdAt author { __typename login } } pageInfo { hasPreviousPage startCursor } }
+      } }
+    }`;
+    const pr = JSON.parse(run(["api", "graphql", "-f", "query=" + query, "-F", "owner=" + owner, "-F", "repo=" + repo,
+      "-F", "n=" + n.number, "-f", "cursor=" + cursor])).data.repository.pullRequest;
+    if (pr.headRefOid !== n.headRefOid) throw new Error("PR changed while reading comments");
+    page = pr.comments;
+    n = { ...n, comments: { nodes: [...page.nodes, ...n.comments.nodes] } };
+  }
+  return n;
 }
 
 // A failed page keeps the pages already read; newest first, so a later failure costs the least-active PRs.
@@ -295,13 +329,24 @@ function sync(path: string): AuthoredRow[] {
   const sup = readCiSuppressed(path);
   const { nodes, error } = fetchAll();
   const before = new Map(readAuthored(path).map((r) => [r.url, r]));
+  const parked = readParked(path), dispatched = readDispatched(path), machines = machineAccounts();
   const fresh = nodes.map((n) => {
+    const prev = before.get(n.url);
     try {
-      return toRow(keepConflict(withThreadBlocker(n), before.get(n.url)), now, sup);
+      n = withThreadBlocker(n);
     } catch (error) {
       console.warn(`thread lookup failed for ${n.url}: ${error}`);
-      return toRow(keepConflict(n, before.get(n.url)), now, sup);
     }
+    try {
+      n = withReplies(n, parked[n.url], dispatched[n.url], machines);
+    } catch (error) {
+      console.warn(`comment lookup failed for ${n.url}: ${error}`);
+      if (prev && prev.head_sha === n.headRefOid) {
+        const row = toRow(keepConflict(n, prev), now, sup, machines);
+        return { ...row, commented_at: prev.commented_at, comment_ids: prev.comment_ids };
+      }
+    }
+    return toRow(keepConflict(n, prev), now, sup, machines);
   }).sort((a, b) => a.url.localeCompare(b.url));
   if (error) {
     console.error(`warn: authored sync partial (${fresh.length} fresh): ${error}`);
@@ -364,7 +409,7 @@ const samePark = (row: AuthoredRow, k?: Park): k is Park =>
 // GitHub timestamps have second precision. Inside the same second, only a
 // previously unseen response ID can distinguish a reply from an earlier comment.
 // Legacy waits have no snapshot, so an ambiguous timestamp alone never ends them.
-function responseAfter(row: AuthoredRow, wait: { at: string; comment_ids?: string[] }): string | null {
+function responseAfter(row: Pick<AuthoredRow, "commented_at" | "comment_ids">, wait: { at: string; comment_ids?: string[] }): string | null {
   if (!row.commented_at) return null;
   const response = Date.parse(row.commented_at), start = Date.parse(wait.at);
   if (response > start) return row.commented_at;
@@ -677,7 +722,9 @@ export function check(path: string, url: string, strict = true, run = gh): numbe
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(keepConflict(withThreadBlocker(live, run), all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
+  const machines = machineAccounts(), parked = readParked(path), dispatched = readDispatched(path);
+  const current = withReplies(withThreadBlocker(live, run), parked[url], dispatched[url], machines, run);
+  const row = toRow(keepConflict(current, all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path), machines);
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.isDraft || humanHold(row, readParked(path)) || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
@@ -756,7 +803,8 @@ export function reRequest(path: string, url: string, run = gh, view?: typeof mer
   if (!logins.length) return console.log(`nobody-to-re-request\t${url}`);
   const current = (view ?? mergeView)(row.repository, row.pr_number);
   assertLiveAuthored(row, () => current);
-  const fresh = toRow(current.live, "", readCiSuppressed(path));
+  const machines = machineAccounts();
+  const fresh = toRow(withReplies(current.live, readParked(path)[url], readDispatched(path)[url], machines, run), "", readCiSuppressed(path), machines);
   if (activityKey(fresh) !== activityKey(row) || fresh.commented_at !== row.commented_at)
     throw new Error("review activity changed; check again before requesting review");
   try {

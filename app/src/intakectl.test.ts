@@ -202,3 +202,16 @@ test("a legacy decision or a different generation, digest or ref cannot open a d
   for (const d of [{ action: "wait_ci" }, { ...decision, head_sha: "other" }, { ...decision, base_sha: "other" }, { ...decision, evidence_sha256: "old" }])
     expect(verifiedStage({ ...row, decision: d }, live)).toBeNull();
 });
+
+test("only a judge worker records a scope that can later be superseded", () => {
+  const ledger = join(mkdtempSync(join(tmpdir(), "dismissal-")), "pull_requests");
+  const row = intakeRecord(URL, 50, "poll", live, nowMicros(), "review-poller", "team");
+  for (const automatic of [false, true]) {
+    writeLedger(ledger, [row]);
+    const env = { ...process.env, LEDGER_JOB: "1", QUEUE_URL: URL, QUEUE_JUDGE_SCOPE: automatic ? "team" : undefined };
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "reviewctl/cli.ts"), "--ledger", ledger,
+      "judge", URL, "--verdict", "dismissed", "--reason", "peer review"], { env });
+    expect(result.exitCode).toBe(0);
+    expect(readLedger(ledger)[0].relevance.judge_scope).toBe(automatic ? "team" : null);
+  }
+});

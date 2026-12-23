@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Poll open PRs in configured review scopes via GraphQL and trigger ledger review on new heads.
 import * as store from "./lib/store.ts";
+import { canRestoreScope } from "./intakectl.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CONFIG_TOML, escapeRe, localConfig, org } from "./lib/org.ts";
@@ -165,11 +166,13 @@ export function poll(opts: PollOpts = {}): string {
   const heads = (skip = new Set<string>()) =>
     Object.fromEntries([...current].filter(([u]) => !skip.has(u)).map(([u, [h]]) => [u, h]));
   const owned = new Set(scopes.filter((s) => s.owned).map((s) => s.name));
+  const everyone = new Set(scopes.filter(s => s.owned && s.all).map(s => s.name));
   const listed = new Map(store.rows<Listed>(join(root, "pull_requests")).map(r => [r.url, r]));
   // Reopening changes updatedAt, not necessarily the head. A crash between intake and
   // judgment also leaves a listed row that needs work even during a full sweep.
   const changed = [...current].filter(([u, [h, scope]]) => {
     const row = listed.get(u);
+    if (row?.status === "dismissed") return everyone.has(scope) && canRestoreScope(row, scope, root);
     if (owned.has(scope) && row && (row.status === "closed" || needsJudgment(row) ||
         (row.status === "queued" && row.intake?.source === SOURCE && row.intake.scope !== scope))) return true;
     return full ? !row : previous[u] !== h;
@@ -184,9 +187,9 @@ export function poll(opts: PollOpts = {}): string {
     if (!enqueue(u, scope)) return false;
     if (!owned.has(scope)) return true;
     // Reopening can restore a prior judgment or a settled approval.
-    const currentRow = row?.status === "closed"
+    const currentRow = row?.status === "closed" || row?.status === "dismissed"
       ? store.rows<Listed>(join(root, "pull_requests")).find(r => r.url === u) : row;
-    if (currentRow?.status === "closed") return false;
+    if (currentRow?.status === "closed" || currentRow?.status === "dismissed") return false;
     return !needsJudgment(currentRow) || own(u, scope);
   });
   // Failed intakes stay out of state so the next poll retries them.
