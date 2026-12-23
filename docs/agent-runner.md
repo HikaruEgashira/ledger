@@ -12,6 +12,7 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 - 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
 - Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
 - Codex は `shell_environment_policy` でコマンドに渡す環境変数を絞ることがある。引き継ぎの判定が worker を見分けられるように、`shellEnv` が `LEDGER_JOB`・`QUEUE_URL`・`QUEUE_ESCALATED` を `-c shell_environment_policy.set.*` で渡す。
+- push する job (authored・task・依存更新 bot の PR) には、`accessEnv` が常駐プロセスの `SSH_AUTH_SOCK` を実パスで渡す。macOS では socket のパスがログインごとに変わるため、Codex では `default_permissions` の profile にもその socket の許可を起動引数で足す。authored の job には `GHTKN_APP` として書き込み用のアプリ (`ghtkn_write_app`、未設定なら `<org>/write`) も渡す。
 - 新しい runner は adapter を 1 つ追加し、`RUNNERS` に登録する。
 
 ## 資格情報 (credential provider)
