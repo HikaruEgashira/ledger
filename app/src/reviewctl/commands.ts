@@ -113,7 +113,7 @@ function freezeArtifact(path: string, rel: string, payload: Buffer): [string, st
   return [frozen, frozenRel];
 }
 
-const syncFailed = (events: Event[]) => events.some((e) => e.event === "SYNC_FAILED");
+export const syncFailed = (events: Event[]) => events.some((e) => ["SYNC_FAILED", "SYNC_DEFERRED", "SYNC_UNAVAILABLE", "SYNC_ABORTED", "SYNC_HALTED"].includes(e.event));
 
 export function commandValidate(args: Args): void {
   const rows = readLedger(args.ledger);
@@ -670,9 +670,9 @@ export function commandWithdraw(args: Args): void {
       throw new ReviewCtlError("live refresh failed; review withdrawal is blocked");
     }
     const live = row.live;
-    if (live.baseRefOid !== args.base_sha || live.headRefOid !== args.head_sha) {
+    if (live.state !== "OPEN" || live.isDraft || live.baseRefOid !== args.base_sha || live.headRefOid !== args.head_sha) {
       writeLedger(args.ledger, rows);
-      throw new ReviewCtlError("live PR refs do not match the explicitly expected withdrawal refs");
+      throw new ReviewCtlError("withdrawal requires the expected refs on an open non-draft PR");
     }
     const expectedReviewUrl = `${row.url}#pullrequestreview-${reviewId}`;
     const previous: Obj = row.withdrawal || {};
@@ -698,7 +698,7 @@ export function commandWithdraw(args: Args): void {
     if (previous.write_outcome === "unknown") {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError(
-        "the guarded review withdrawal has an unknown outcome; verify it externally before retrying",
+        "the guarded review withdrawal has an unknown outcome; sync the exact review before retrying",
       );
     }
     const resume = same && previous.write_outcome === "confirmed";

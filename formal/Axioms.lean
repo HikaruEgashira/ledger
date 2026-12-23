@@ -70,6 +70,8 @@ import Formal
 #print axioms Formal.Pr.rejudge_only_stale_dismissal
 #print axioms Formal.Review.rerequest_reopens
 #print axioms Formal.Review.old_decision_invalid
+#print axioms Formal.Review.withdrawal_unknown_unless_exact
+#print axioms Formal.Review.withdrawal_standing_rejected
 #print axioms Formal.Review.rerequest_keeps_finished
 #print axioms Formal.Review.requested_exhausted_revives
 #print axioms Formal.Review.requested_not_excluded

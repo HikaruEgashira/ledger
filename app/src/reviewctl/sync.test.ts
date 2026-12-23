@@ -1,3 +1,4 @@
+import { syncFailed } from "./commands.ts";
 import { errorTargets } from "../error-triage.ts";
 import { describe, expect, it } from "bun:test";
 import {
@@ -265,7 +266,44 @@ describe("interrupted withdrawal", () => {
     expect(r.withdrawal.write_outcome).toBe("unknown");
     expect(r.last_error).toBe("new failure");
   });
-  it.each([{ id: 8 }, { commit_id: base }, { html_url: "elsewhere" }, { state: "CHANGES_REQUESTED" }])(
+  it("a still-standing exact review settles a missed write, including after a read failure", () => {
+    const r = interrupted();
+    const failure = syncRows([r], null, () => live, { readReview: () => { throw new ReviewCtlError("unreadable"); } });
+    expect(syncFailed(failure)).toBe(true);
+    expect(r.withdrawal.write_outcome).toBe("unknown");
+    expect(errorTargets([r])).toHaveLength(1);
+    const readReview = () => ({ ...receipt, state: "CHANGES_REQUESTED", node_id: undefined });
+    expect(syncFailed(syncRows([r], null, () => live, { readReview }))).toBe(false);
+    expect(r).toMatchObject({ status: "queued", last_error: null, withdrawal: { write_outcome: "rejected" },
+      change_request: { verification: "confirmed" } });
+  });
+  it.each(["MERGED", "CLOSED"])("applies %s before trying to reconcile a write", (state) => {
+    const r = interrupted();
+    syncRows([r], null, () => ({ ...live, isDraft: true, state }), { readReview: () => { throw Error("unexpected read"); } });
+    expect(r.status).toBe(state === "CLOSED" ? "closed" : "merged_waiting_release");
+    expect(r.withdrawal.write_outcome).toBe("unknown");
+  });
+  it("a missing repository does not starve later rows and recurs in triage", () => {
+    const rows = [row(1), row(2)];
+    let reads = 0;
+    const viewer = (u: string) => {
+      if (u === url) throw new ReviewCtlError("GraphQL: Could not resolve to a Repository with the name 'example-org/x'. (repository)");
+      reads++;
+      return { ...live, url: u };
+    };
+    for (let i = 1; i <= 3; i++) {
+      const events = prefetchSync(rows, viewer)(rows);
+      expect(events.some(e => e.event === "SYNC_HALTED")).toBe(false);
+      expect(reads).toBe(i);
+      expect(errorTargets(rows)).toHaveLength(i === 1 ? 0 : 1);
+      if (i === 3) expect(syncFailed(syncRows(rows, url, viewer))).toBe(true);
+    }
+    syncRows(rows, null, u => ({ ...live, url: u }));
+    expect(rows[0].status).toBe("queued");
+    expect(errorTargets(rows)).toEqual([]);
+  });
+  it.each([{ id: 8 }, { commit_id: base }, { html_url: "elsewhere" }, { state: "APPROVED" },
+    { id: 8, state: "CHANGES_REQUESTED" }, { commit_id: base, state: "CHANGES_REQUESTED" }, { html_url: "elsewhere", state: "CHANGES_REQUESTED" }])(
     "keeps an inconclusive write blocked and visible for triage (%j)", (patch) => {
       const r = interrupted();
       const readReview = () => ({ ...receipt, ...patch });
@@ -277,7 +315,11 @@ describe("interrupted withdrawal", () => {
   it("retries a read outage without clearing the unknown receipt", () => {
     const r = interrupted();
     const apply = prefetchSync([r], () => live, () => { throw new ReviewCtlError("HTTP 502"); });
-    expect(apply([r])[0].event).toBe("SYNC_UNAVAILABLE");
+    const events = apply([r]);
+    expect(events[0].event).toBe("SYNC_UNAVAILABLE");
+    expect(syncFailed(events)).toBe(true);
+    expect(syncFailed(syncRows([r], url, stall))).toBe(true);
+    r.last_error = WITHDRAWAL_STARTED;
     expect(r).toEqual(interrupted());
   });
 });

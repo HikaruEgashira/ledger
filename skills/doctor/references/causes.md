@@ -73,10 +73,10 @@
 - Confirm: `gh repo view <org>/<repo>` and `gh pr view URL` succeed; the repo is not deleted or renamed.
 - Cause: transient token-scope/auth glitch on the GitHub side.
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` (coderabbit#21 returned to a normal status).
-- Fix: sync retries these rows itself (`REPO_UNRESOLVED_RE`); `known-errors.ts` id `repo-unresolved-transient`.
+- Fix: sync continues with the next row and retries the repository on each pass. A repeated failure also goes to triage; `known-errors.ts` id `repo-unresolved-transient`.
 
 ## Guarded review withdrawal started; write outcome is not yet confirmed
 - Symptom: this exact marker appears as a ledger `error` while a guarded review withdrawal is in progress.
 - Cause: withdrawal persists the marker before calling GitHub, and the queue can observe that intermediate state before the command records its confirmed result.
 - Recovery: inspect the row's withdrawal receipt and live review state. If the dismissal is confirmed, the withdrawal command has recovered the row to `queued`; if the outcome is genuinely unknown or rejected, its more specific error remains available for triage.
-- Fix: Full sync reads the review by ID and checks its URL, commit and DISMISSED state against the saved request. An inconclusive read keeps the write blocked and exposes the error to triage.
+- Fix: Full sync reads the review by ID and checks its URL, commit against the saved request. DISMISSED confirms the withdrawal. CHANGES_REQUESTED confirms it did not land and restores normal evaluation. Closed and merged PRs transition first. An inconclusive read keeps the write blocked and exposes the error to triage.
