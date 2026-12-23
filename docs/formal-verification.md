@@ -46,7 +46,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | P6 | release 待ちの行は deploy が merge を含むか `RELEASE_TIMEOUT_HOURS` を過ぎれば必ず完了する | `Formal.Pr.release_completes` | `scripts/review-sweep.ts` `RELEASE_TIMEOUT_HOURS` |
 | P7 | deploy の signal が無ければ `RELEASE_TIMEOUT_HOURS` まで完了しない | `Formal.Pr.release_not_early` | 同上 |
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
-| URL1 | 本人が指定した組織内の open・非 draft の PR は、未登録か、担当外判定と前回の本人依頼より新しい再依頼の場合に直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
+| URL1 | 本人が指定した組織内の open・非 draft の PR は、未登録か、[受け付け対象の状態](review-state-machine.md) で前回の本人依頼（担当外なら判定も）より新しい依頼の場合に直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
 | RQ18 | CI 未完了だけなら承認も修正要求もせず、依頼を追跡する | `Formal.Review.pending_only_waits` | `SKILL.md` Requested vs unrequested、`lib/run-budget.ts` の `runGate` |
 | RQ19 | required の依頼で他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |

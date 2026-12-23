@@ -75,6 +75,15 @@ describe("runGate", () => {
     expect(gate({ ...job, trigger: "b", updated: "t|ci:pending", enqueued_at: ago(121) })).toBeNull();
     expect(runGate(runs.slice(0, 6), policy, NOW)({ ...job, trigger: "a" })).toBe("burst_cap");
   });
+  it("the first direct request after an unrequested run jumps a hold only once", () => {
+    for (const kind of [undefined, "judge"]) {
+      const previous = { ...start(2), kind };
+      const exit: RunRecord = { event: "exit", at: ago(1), url: "u", kind };
+      const request = { ...job, kind, requested: true, trigger: "user" };
+      expect(runGate([previous, exit], policy, NOW)(request)).toBeNull();
+      expect(runGate([{ ...previous, trigger: "user" }, exit], policy, NOW)(request)).toBe("debounce");
+    }
+  });
   it("a nudge resume is never held", () => {
     expect(runGate([start(1)], policy, NOW)({ ...job, nudge_session: "s" })).toBeNull();
   });
