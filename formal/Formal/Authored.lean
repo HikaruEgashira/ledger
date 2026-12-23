@@ -37,8 +37,8 @@ def classify (n : PrFacts) : Reason :=
   else if n.mergeable = .mergeable ∧ (n.state = .clean ∨ n.state = .hasHooks) then .mergeable
   else if n.checks = .failure ∨ n.checks = .error then .ciFailed
   else if n.responded.any (fun r => !r.approved) then .reRequest
-  else if n.pending = 0 ∧ !(n.responded.any fun r => r.approved && r.canPush) then .needsReviewer
   else if n.checks = .pending ∨ n.checks = .expected then .waitingCi
+  else if n.pending = 0 ∧ !(n.responded.any fun r => r.approved && r.canPush) then .needsReviewer
   else if n.state = .behind then .behind
   else if n.state = .blockedThreads then .unresolvedThreads
   else if n.pending ≠ 0 then .reviewRequested
@@ -90,13 +90,14 @@ theorem new_failure_visible (recorded : List Failure) (current : Failure)
   intro mem
   simpa using h current mem
 
-/-- Spec A4: with no outstanding request or counted approval and no earlier blocker,
-the classification is needsReviewer. This classification does not send a review request. -/
+/-- Spec A4: with no outstanding request or counted approval, no earlier blocker and no
+running CI, the classification is needsReviewer. Running CI is waitingCi whether or not a review is requested. This classification does not send a review request. -/
 theorem needs_reviewer (n : PrFacts) (hd : n.draft = false) (hm : ¬(n.mergeable = .mergeable ∧ (n.state = .clean ∨ n.state = .hasHooks)))
     (hc : ¬(n.mergeable = .conflicting ∨ n.state = .dirty)) (hci : ¬(n.checks = .failure ∨ n.checks = .error))
-    (hr : n.responded.any (fun r => !r.approved) = false) (hp : n.pending = 0)
+    (hr : n.responded.any (fun r => !r.approved) = false) (hw : ¬(n.checks = .pending ∨ n.checks = .expected))
+    (hp : n.pending = 0)
     (ha : n.responded.any (fun r => r.approved && r.canPush) = false) : classify n = .needsReviewer := by
-  simp [classify, hd, hm, hc, hci, hr, hp, ha]
+  simp [classify, hd, hm, hc, hci, hr, hw, hp, ha]
 
 /-- Spec A5: a stack with a draft member is never acted on (G7 with A1): every member must be mergeable. -/
 theorem draft_member_holds_stack (f : Gate.StackFacts) (ms : List PrFacts) (n : PrFacts) (hn : n ∈ ms)
