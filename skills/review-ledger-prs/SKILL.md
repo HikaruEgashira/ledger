@@ -8,7 +8,7 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 # Review ledger PRs
 
-Missing access (re-authentication, a permission or SSO refusal, a sandbox denial) is never posted to the PR or its author: dispatch it to the human and stop.
+Keep access failures (re-authentication, a permission or SSO refusal, a sandbox denial) off the PR and out of author messages. Report the access error in the worker result so the queue can retry. Do not dispatch a review to a human.
 
 Keep the `pull_requests` table as the sole action-scope boundary. It is a SQLite table, not a file: find a row with
 `bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a

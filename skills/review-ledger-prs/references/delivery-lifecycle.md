@@ -97,6 +97,8 @@ and evidence fields, but omit `release_attempt`.
 
 ### Observation
 
+When only observation is missing and the plan needs a source outside direct checks and GitHub Actions, the queue holds the investigation until evidence arrives or a matching read-only method is available in `delivery_observation_readers` in config/config.toml. Doctor reports the missing source. This setting documents an existing reader and grants no privileges. The automatic investigator has no AWS access. A pending incident, recovery, postmortem or unknown release still needs investigation.
+
 ```json
 {
   "schema_version": 1,

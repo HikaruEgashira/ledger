@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { observationHold } from "../../app/src/deliveryctl.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
@@ -26,7 +27,7 @@ const emit = (fact: unknown) => console.log(JSON.stringify(fact));
 function serviceState(label: string) {
   return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
 }
-interface Item { source: string; status: string; since: string | null; last_error?: string | null }
+interface Item { observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
 export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> {
   const items = new Map<string, Item>(), gs = groups(rows), by = new Map(rows.map(r => [r.id, r]));
   for (const { url: id } of taskTargets(rows, now)) {
@@ -52,7 +53,7 @@ function owed() {
   const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
   for (const [url,r] of ledger) {
     if (owedReview(r))
-      items.set(url,{ source:"ledger", status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
+      items.set(url,{ source:"ledger", observation_hold:observationHold(r), status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
   }
   const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");
   if (search.status !== 0 || !search.stdout.trim())
@@ -85,6 +86,10 @@ function scan(hours: number) {
   const queue = readQueue(root);
   for (const [key,item] of owed()) {
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
+    if (item.observation_hold) {
+      facts.push({ kind:"delivery_read_access", item:key, status:item.status, reason:item.observation_hold });
+      continue;
+    }
     const job = queue[key];
     if (Object.hasOwn(held,key) || !stalled(job,item.since,now,hours*3600000)) continue;
     const fields = ["state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;

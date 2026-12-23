@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, verdictError, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
+import * as store from "./lib/store.ts";
+import { authorize, handoffPolicy, append, classify, config, fold, moves, PRIORITY, readEvents, securityTargets, SETTLE_MS, stats, sync, verdictError, workerArgs, workerEnv, type Event, type Issue } from "./security-escalations.ts";
 import { plan, type Target } from "./queue.ts";
 
 const cfg = config({
@@ -95,22 +96,27 @@ describe("lifecycle", () => {
   });
 });
 
+const listed = (all: ReturnType<typeof fold>) => {
+  const c = { ...cfg, claim_label: null };
+  return securityTargets(all, c, Object.fromEntries(all.map(e => [e.url, { policy: handoffPolicy(c), cycle: e.cycle, updatedAt: "now" }])));
+};
+
 describe("dispatch", () => {
   it("queues open trusted escalations not yet investigated this cycle, ahead of every routine job", () => {
     const untrusted = { ...opened({ url: "https://github.com/o/r/issues/8", trusted: false, reason: "marker" }) } as Event;
     const done: Event = { event: "triaged", url: "https://github.com/o/r/issues/9", at: "x", cycle: 1, attribution: "strong", note: "n" };
     const all = fold([opened(), untrusted, opened({ url: "https://github.com/o/r/issues/9" }), done], T0);
-    const t = securityTargets(all, cfg);
+    const t = listed(all);
     expect(t.map((x) => x.url)).toEqual([URL]);
     expect(t[0]).toMatchObject({ kind: "security", head: "cycle:1", priority: PRIORITY.high });
-    expect(securityTargets(all, { ...cfg, respond: false })).toEqual([]);
+    expect(securityTargets(all, { ...cfg, respond: false }, {})).toEqual([]);
     const routine: Target = { url: "https://github.com/o/r/pull/1", scope: "s", head: "h", updated: "u", priority: 0 };
     const { start } = plan({}, [routine, { ...t[0]!, kind: "security" }], T0, () => false, 1);
     expect(start.map((j) => j.url)).toEqual([URL]);
   });
   it("a reopen of an investigated escalation is new work", () => {
     const ev: Event[] = [opened(), { event: "triaged", url: URL, at: "x", cycle: 1, attribution: "weak", note: "n" }, closed("2026-12-01T01:00:00Z"), { event: "reopened", url: URL, at: "2026-12-01T02:00:00Z", by: "o" }];
-    expect(securityTargets(fold(ev, T0), cfg).map((t) => t.head)).toEqual(["cycle:2"]);
+    expect(listed(fold(ev, T0)).map((t) => t.head)).toEqual(["cycle:2"]);
   });
 });
 
@@ -118,10 +124,10 @@ describe("retriage", () => {
   it("voids this cycle's investigations so the Issue is queued again", () => {
     const t: Event = { event: "triaged", url: URL, at: "2026-12-01T01:00:00Z", cycle: 1, attribution: "none", note: "audit log unread" };
     const r: Event = { event: "retriage", url: URL, at: "2026-12-01T02:00:00Z", cycle: 1, reason: "audit log unread" };
-    expect(securityTargets(fold([opened(), t], T0), cfg).length).toBe(0);
-    expect(securityTargets(fold([opened(), t, r], T0), cfg).map((x) => x.head)).toEqual(["cycle:1"]);
+    expect(listed(fold([opened(), t], T0)).length).toBe(0);
+    expect(listed(fold([opened(), t, r], T0)).map((x) => x.head)).toEqual(["cycle:1"]);
     // A finished job at the same key would stay done; the retriage time moves the key.
-    const [target] = securityTargets(fold([opened(), t, r], T0), cfg);
+    const [target] = listed(fold([opened(), t, r], T0));
     const done = { [URL]: { ...target!, kind: "security" as const, updated: "", state: "done" as const, attempts: 1, enqueued_at: "x" } };
     expect(plan(done, [target!], T0, () => false).start.map((j) => j.url)).toEqual([URL]);
     const again: Event = { ...t, at: "2026-12-01T03:00:00Z", attribution: "strong" };
@@ -130,17 +136,85 @@ describe("retriage", () => {
 });
 
 describe("sync", () => {
+  it("keeps history but requires a current hand-off before dispatch, worker launch and reporting", () => {
+    const p = tmp(), seen = p + "_seen";
+    let current = issue(), fail = true, edits = 0, visible = true;
+    const run = (a: string[]) => {
+      if (a[1] === "list") return JSON.stringify(visible ? [current] : []);
+      if (a[1] === "view") return JSON.stringify(current);
+      if (a[1] === "edit") {
+        edits++;
+        if (fail) throw new Error("claim refused");
+        current = issue({ labels: [{ name: "escalation" }, { name: "factory:paused" }] });
+        return "";
+      }
+      return "[]";
+    };
+    const all = () => fold(readEvents(p), T0);
+    const targets = (c = cfg) => securityTargets(all(), c, store.doc(seen + "_active", {}));
+    const refresh = (c = cfg) => sync(c, T0, run, p, seen);
+    refresh();
+    expect(targets()).toEqual([]);
+    expect(securityTargets(all(), cfg, {})).toEqual([]);
+    fail = false;
+    for (const change of [{ body: "" }, { body: "<!-- alert sns:other -->" }, { labels: [] }, { author: null }, { state: "CLOSED" as const }]) {
+      current = issue(change);
+      refresh();
+      expect(targets()).toEqual([]);
+    }
+    expect(edits).toBe(1);
+    current = issue();
+    refresh();
+    expect(targets()).toEqual([]); // edit confirmation is still pending
+    refresh();
+    expect(targets()).toHaveLength(1);
+    expect(targets({ ...cfg, repos: ["o/elsewhere"] })).toEqual([]);
+    expect(targets({ ...cfg, authors: ["other"] })).toEqual([]);
+    const allowed = (cycle = "cycle:1") => authorize(all()[0]!, cfg, cycle, run, seen);
+    expect(allowed()).toBe(true);
+    expect(allowed("cycle:2")).toBe(false);
+    current = issue();
+    expect(allowed()).toBe(false);
+    refresh();
+    expect(targets()).toEqual([]);
+    expect(edits).toBe(2);
+    const optional = { ...cfg, claim_label: null };
+    refresh(optional);
+    expect(targets(optional)).toHaveLength(1);
+    visible = false;
+    refresh(optional);
+    expect(targets(optional)).toEqual([]);
+    expect(readEvents(p).map(e => e.event)).toEqual(["opened", "claimed"]);
+  });
+
+  it("does not claim a changed Issue or dispatch from a failed refresh", () => {
+    const p = tmp(), seen = p + "_seen";
+    let edits = 0;
+    const run = (a: string[]) => {
+      if (a[1] === "list") return JSON.stringify([issue()]);
+      if (a[1] === "view") return JSON.stringify(issue({ labels: [] }));
+      if (a[1] === "edit") edits++;
+      return "[]";
+    };
+    sync(cfg, T0, run, p, seen);
+    expect(edits).toBe(0);
+    sync({ ...cfg, claim_label: null }, T0, run, p, seen);
+    expect(() => sync(cfg, T0, () => { throw new Error("unavailable"); }, p, seen)).toThrow("unavailable");
+    expect(store.doc<unknown>(seen + "_active", null)).toEqual({});
+  });
+
   it("ingests once, reads timelines only on change, and claims each open trusted Issue once per cycle", () => {
     const p = tmp();
     const calls: string[][] = [];
     const run = (a: string[]) => {
       calls.push(a);
       if (a[0] === "issue" && a[1] === "list") return JSON.stringify([issue(), issue({ url: "https://github.com/o/r/issues/8", number: 8, author: { login: "mallory" } })]);
+      if (a[1] === "view") return JSON.stringify(issue());
       if (a[0] === "api") return JSON.stringify([[{ event: "labeled" }]]);
       return "";
     };
     sync(cfg, T0, run, p, `${p}_seen`);
-    expect(securityTargets(fold(readEvents(p), T0), cfg)[0]?.origin).toEqual({ checked_at: new Date(T0).toISOString(), label: true, author: true, marker: true });
+    expect(listed(fold(readEvents(p), T0))[0]?.origin).toEqual({ checked_at: new Date(T0).toISOString(), label: true, author: true, marker: true });
     expect(calls.filter((a) => a[0] === "api").length).toBe(2);
     expect(calls.filter((a) => a[1] === "edit")).toEqual([["issue", "edit", "7", "--repo", "o/r", "--add-label", "factory:paused"]]);
     calls.length = 0;

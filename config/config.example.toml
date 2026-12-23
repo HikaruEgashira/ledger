@@ -29,6 +29,9 @@ launchd_label_prefix = "com.example"
 # tasks_respond = true
 # Connectors to sync (default: every connector under skills/sources).
 # task_sources = ["jira"]
+# Existing read-only observation tools available to delivery workers, by repository and source.
+# This grants no access. No AWS profile or credential is passed to the worker.
+# delivery_observation_readers."example-org/service".siem = "Read the service dashboard through the existing monitoring connector"
 # Optional: inbound security escalations. Issues an alert pipeline files with `label`, by one of `authors`
 # and carrying the hidden `marker` (all three) become read-only investigation jobs that run before every other
 # job (app/src/security-escalations.ts, skills/triage-security-escalation). Anything else with the label is never acted on.
