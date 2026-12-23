@@ -9,10 +9,10 @@ const row = (head = HEAD) => ({
   status: "approved",
   relevance: { verdict: "relevant" },
   evidence_sha256: "d",
-  approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
+  approval: { base_sha: BASE, head_sha: head, standing_login: "me", review_id: "PRR_mine", verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
 });
 const live = (over: Record<string, unknown> = {}) => ({
-  state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, changedFiles: 1,
+  latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: HEAD } }], state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, changedFiles: 1,
   mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, ...over,
 });
 const viewOf = (l: Record<string, unknown>) => () => ({ live: l, defaultMethod: "SQUASH" });
@@ -97,4 +97,15 @@ describe("standing GitHub approval after the live gates pass", () => {
     expect(() => bindStandingApproval(r, {}, { ...artifact, reviewed_at: "2026-11-28T00:00:00Z" }, review)).toThrow();
     expect(standingApproval({ live: { ...current, reviews: [review, { ...review, state: "DISMISSED" }] } }, selves)).toBeUndefined();
   });
+});
+
+it("checks a REST receipt against its GitHub node, rejecting dismissed and unbound legacy approvals", () => {
+  const receipt = { ...row().approval, review_id: 42, review_node_id: "PRR_mine" };
+  const saved = JSON.parse(JSON.stringify({ ...row(), approval: receipt }));
+  expect(mergeCandidate(saved, live())).toBeNull();
+  for (const change of [{ state: "DISMISSED" }, { id: "new" }, { author: { login: "peer" } }]) {
+    expect(mergeCandidate(saved, live({ latestReviews: [{ ...live().latestReviews[0], ...change }] }))).not.toBeNull();
+  }
+  delete saved.approval.standing_login;
+  expect(mergeCandidate(saved, live())).not.toBeNull();
 });

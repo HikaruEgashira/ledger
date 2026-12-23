@@ -1,6 +1,6 @@
 // Work-tool tasks ↔ review ledger: a request naming PRs puts them in the review ledger, and their verdict hands the task back.
 import { type Obj, ReviewCtlError, timestamp, withLedgerLock } from "./lib/util.ts";
-import { applyLive, applyRequestedLive, currentGeneration, DEFAULT_LEDGER, ghView, hasConfirmedApproval, newRow, POST_MERGE_STATUSES, readLedger, writeLedger } from "./reviewctl/core.ts";
+import { applyLive, applyRequestedLive, currentGeneration, DEFAULT_LEDGER, ghView, hasConfirmedApproval, matchingChangeRequest, newRow, POST_MERGE_STATUSES, readLedger, writeLedger } from "./reviewctl/core.ts";
 
 export const TASK_SOURCE = "task";
 const PR_RE = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/;
@@ -24,7 +24,7 @@ export function settledReview(row: Obj): string | null {
   if (live?.isDraft || live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
   if (status === "approved" && row.evidence_sha256 && hasConfirmedApproval(row, live)) return status;
   if (status === "changes_requested" && cr?.write_outcome === "confirmed" && currentGeneration(row, cr) && cr.verification === "confirmed" &&
-      cr.base_sha === live.baseRefOid && cr.head_sha === live.headRefOid && row.withdrawal?.write_outcome !== "unknown")
+      matchingChangeRequest(live, cr) && cr.base_sha === live.baseRefOid && cr.head_sha === live.headRefOid && row.withdrawal?.write_outcome !== "unknown")
     return status;
   return null;
 }

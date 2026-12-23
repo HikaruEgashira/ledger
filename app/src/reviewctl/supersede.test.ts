@@ -5,9 +5,10 @@ import { changeRequestActive, standingChangeRequests } from "./core.ts";
 const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 
+const mine = { login: "me", id: "CR", body_sha256: "body", submitted_at: "2026-12-16T07:05:00Z", commit: OLD };
 const row = (head = OLD): Record<string, any> => ({
   status: "changes_requested",
-  change_request: { head_sha: head, verification: "confirmed", write_outcome: "confirmed" },
+  change_request: { standing_login: "me", review_node_id: mine.id, body_sha256: mine.body_sha256, submitted_at: mine.submitted_at, head_sha: head, verification: "confirmed", write_outcome: "confirmed" },
 });
 const live = (reviews: unknown, head = NEW) => ({
   reviewDecision: "CHANGES_REQUESTED",
@@ -17,25 +18,25 @@ const live = (reviews: unknown, head = NEW) => ({
 
 describe("changeRequestActive", () => {
   it("treats own old-head request as superseded", () =>
-    expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }]))).toBe(false));
+    expect(changeRequestActive(row(), live([mine]))).toBe(false));
   it("keeps same-head request active", () =>
-    expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }], OLD))).toBe(true));
+    expect(changeRequestActive(row(), live([mine], OLD))).toBe(true));
   it("lets a re-review recorded after my same-head request supersede it", () => {
     const r = { ...row(OLD), change_request: { ...row(OLD).change_request, submitted_at: "2026-12-16T07:05:00Z" } };
-    const l = live([{ login: "me", commit: OLD }], OLD);
+    const l = live([mine], OLD);
     const at = (iso: string) => Date.parse(iso) * 1000;
     expect(changeRequestActive(r, l, at("2026-12-16T07:30:00Z"))).toBe(false);
     expect(changeRequestActive(r, l, at("2026-12-16T07:00:00Z"))).toBe(true);
     expect(changeRequestActive(r, l)).toBe(true);
-    expect(changeRequestActive(r, live([{ login: "me", commit: OLD }, { login: "x", commit: OLD }], OLD), at("2026-12-16T07:30:00Z"))).toBe(true);
-    expect(changeRequestActive(row(OLD), l, at("2026-12-16T07:30:00Z"))).toBe(true);
+    expect(changeRequestActive(r, live([mine, { login: "x", commit: OLD }], OLD), at("2026-12-16T07:30:00Z"))).toBe(true);
+    expect(changeRequestActive({ change_request: { ...row(OLD).change_request, submitted_at: undefined } }, l, at("2026-12-16T07:30:00Z"))).toBe(true);
   });
   it("keeps other reviewer request active", () =>
     expect(
       changeRequestActive(
         row(),
         live([
-          { login: "me", commit: OLD },
+          mine,
           { login: "x", commit: NEW },
         ]),
       ),
@@ -45,7 +46,7 @@ describe("changeRequestActive", () => {
     expect(changeRequestActive({}, live([bot]), undefined, ["CodeRabbit"])).toBe(false);
     expect(changeRequestActive({}, live([bot], OLD), undefined, ["CodeRabbit"])).toBe(true);
     expect(changeRequestActive({}, live([bot, { login: "x", commit: OLD }]), undefined, ["CodeRabbit"])).toBe(true);
-    expect(changeRequestActive(row(), live([{ login: "me", commit: OLD }, bot]), undefined, ["CodeRabbit"])).toBe(false);
+    expect(changeRequestActive(row(), live([mine, bot]), undefined, ["CodeRabbit"])).toBe(false);
   });
   it("keeps unknown review data active", () => {
     expect(changeRequestActive(row(), live(null))).toBe(true);
@@ -66,7 +67,7 @@ describe("standingChangeRequests", () => {
         review("CHANGES_REQUESTED", "2026-01-01"),
         review("COMMENTED", "2026-01-02"),
       ]),
-    ).toEqual([{ login: "me", commit: OLD }]));
+    ).toMatchObject([{ login: "me", commit: OLD, submitted_at: "2026-01-01" }]));
   it.each(["DISMISSED", "APPROVED"])("clears on %s", (state) =>
     expect(
       standingChangeRequests([
@@ -82,4 +83,17 @@ describe("changeRequestSuperseded", () => {
     expect(changeRequestSuperseded({ ...row(), live: { headRefOid: NEW } })).toBe(true));
   it("skips a row on the same head", () =>
     expect(changeRequestSuperseded({ ...row(), live: { headRefOid: OLD } })).toBe(false));
+});
+
+import { matchingChangeRequest } from "./core.ts";
+it("only recognizes the viewer's exact duplicate and preserves other blockers after reload", () => {
+  const cr = row().change_request;
+  expect(matchingChangeRequest(live([mine]), cr, new Set(["me"]))).toEqual(mine);
+  expect(matchingChangeRequest(live([mine]), cr, new Set(["peer"]))).toBeUndefined();
+  for (const change of [{ login: "peer" }, { id: "other" }, { body_sha256: "other" }, { submitted_at: "2026-12-17" }, { commit: NEW }]) {
+    const snapshot = JSON.parse(JSON.stringify(live([{ ...mine, ...change }])));
+    expect(changeRequestActive(row(), snapshot)).toBe(true);
+    expect(matchingChangeRequest(snapshot, cr)).toBeUndefined();
+  }
+  expect(changeRequestActive({ change_request: { ...cr, review_node_id: undefined } }, live([mine]))).toBe(true);
 });

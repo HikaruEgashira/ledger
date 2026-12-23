@@ -21,7 +21,7 @@ import { settledReview } from "./task-reviews.ts";
 import { backlogHeld, deliveryArgs, deliveryTargets } from "./delivery-work.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { approvalGatedChecks, evaluate, hasConfirmedApproval, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
+import { approvalGatedChecks, evaluate, hasConfirmedApproval, matchingChangeRequest, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
@@ -152,7 +152,7 @@ export { selfApprovedHead } from "./reviewctl/core.ts";
 export function authorTurn(r: Row, selves: Set<string>): boolean {
   const head = r.live?.headRefOid;
   const cr = r.change_request;
-  if (!head || cr?.head_sha !== head || cr?.write_outcome !== "confirmed") return false;
+  if (!head || cr?.head_sha !== head || cr?.write_outcome !== "confirmed" || !matchingChangeRequest(r.live, cr)) return false;
   if (r.live?.authorRepliedAt && Date.parse(r.live.authorRepliedAt) > Date.parse(cr.submitted_at)) return false;
   const mine = ((r.live?.latestReviews ?? []) as Row[]).filter((v) => selves.has(String(v?.author?.login ?? "").toLowerCase()));
   return mine.length > 0 && mine.every((v) => v?.state === "CHANGES_REQUESTED");

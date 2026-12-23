@@ -10,9 +10,9 @@ const row = (head = HEAD, status = "approved") => ({
   status,
   relevance: { verdict: "relevant" },
   evidence_sha256: "d",
-  approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d", review_url: "rv" },
+  approval: { base_sha: BASE, head_sha: head, standing_login: "me", review_id: "PRR_mine", verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d", review_url: "rv" },
 });
-const live = (over: Record<string, unknown> = {}) => ({ state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, ...over });
+const live = (over: Record<string, unknown> = {}) => ({ latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: HEAD } }], state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, ...over });
 const viewOf = (l: Record<string, unknown>) => () => ({ live: l, defaultMethod: "SQUASH" });
 const env = (name: string, id: number, can = true) => ({ environment: { id, name }, current_user_can_approve: can });
 

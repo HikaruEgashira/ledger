@@ -372,7 +372,7 @@ describe("queue targets", () => {
   it("leaves an unrequested PR to its author while my change request stands on the head", () => {
     const me = new Set(["me"]);
     const cr = (head: string, state = "CHANGES_REQUESTED", extra = {}) =>
-      row({ status: "queued", relevance: { verdict: "relevant" }, change_request: { head_sha: "h", write_outcome: "confirmed" }, live: { headRefOid: head, latestReviews: [{ author: { login: "me" }, state }] }, ...extra });
+      row({ status: "queued", relevance: { verdict: "relevant" }, change_request: { head_sha: "h", standing_login: "me", review_node_id: "CR", body_sha256: "body", submitted_at: "2026-01-01", write_outcome: "confirmed" }, live: { headRefOid: head, changeRequestReviews: [{ login: "me", id: "CR", commit: "h", body_sha256: "body", submitted_at: "2026-01-01" }], latestReviews: [{ author: { login: "me" }, state }] }, ...extra });
     expect(targets([cr("h")], none, me)).toEqual([]);
     expect(targets([cr("new")], none, me).length).toBe(1);
     expect(targets([cr("h", "DISMISSED")], none, me).length).toBe(1);

@@ -289,7 +289,7 @@ export function validateLive(row: Obj, live: unknown): asserts live is Obj {
 }
 
 /** Per author, keep the latest decisive review if it still requests changes. */
-export function standingChangeRequests(reviews: Obj[]): { login: string; commit: string }[] {
+export function standingChangeRequests(reviews: Obj[]) {
   const latest = new Map<string, Obj>();
   const sorted = reviews
     .map((r, i) => [r, i] as const)
@@ -297,11 +297,14 @@ export function standingChangeRequests(reviews: Obj[]): { login: string; commit:
     .map(([r]) => r);
   for (const review of sorted)
     if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state))
-      latest.set(review.author?.login || "", review);
+      latest.set(review.author?.login?.toLowerCase() || "", review);
   return [...latest.entries()]
     .sort(([a], [b]) => compareStrings(a, b))
     .filter(([, review]) => review.state === "CHANGES_REQUESTED")
-    .map(([login, review]) => ({ login, commit: review.commit?.oid || "" }));
+    .map(([login, review]) => ({
+      login, commit: review.commit?.oid || "", id: review.id, submitted_at: review.submittedAt,
+      body_sha256: typeof review.body === "string" ? sha256(review.body) : undefined,
+    }));
 }
 
 /** When the PR author last wrote on the PR; a thread reply reaches GitHub as a COMMENTED review of theirs. */
@@ -846,6 +849,16 @@ export function deriveDeliveryStatus(receipts: unknown): string {
   return status;
 }
 
+/** The REST write returns a numeric id and node_id. gh pr view and GraphQL use the node ID. */
+export function matchingChangeRequest(live: Obj, cr: Obj, selves?: Set<string>): Obj | undefined {
+  const login = cr.standing_login?.toLowerCase();
+  const id = cr.review_node_id;
+  return (live.changeRequestReviews ?? []).find((r: Obj) =>
+    r.id && r.login && (selves ? selves.has(r.login) : login === r.login && id === r.id && cr.submitted_at === r.submitted_at) &&
+    Number.isFinite(Date.parse(r.submitted_at)) && r.commit === cr.head_sha &&
+    r.body_sha256 && r.body_sha256 === cr.body_sha256);
+}
+
 export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, agents: string[] = reviewAgents()): boolean {
   if (live.reviewDecision !== "CHANGES_REQUESTED") return false;
   const all = live.changeRequestReviews;
@@ -857,21 +870,21 @@ export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, ag
   const cr = row.change_request || {};
   if (cr.verification !== "confirmed" || cr.write_outcome !== "confirmed") return true;
   const blocking = Array.isArray(all) ? all.filter((r: Obj) => !staleAgent(r)) : all;
+  if (blocking?.length !== 1 || !matchingChangeRequest({ changeRequestReviews: blocking }, cr)) return true;
   if (sameValue(cr.head_sha, live.headRefOid)) {
     // Same head: only a re-review recorded after my request, with mine the sole blocker, supersedes it.
     let submitted = NaN;
     try { submitted = parseTime(cr.submitted_at); } catch { /* unknown time keeps it active */ }
     return !(
-      reviewedAt !== undefined && submitted > 0 && reviewedAt > submitted &&
-      Array.isArray(blocking) && blocking.length === 1 && sameValue(blocking[0].commit, cr.head_sha)
+      reviewedAt !== undefined && submitted > 0 && reviewedAt > submitted
     );
   }
-  if (blocking === null || blocking === undefined) return true;
-  return !blocking.length || blocking.some((r: Obj) => !sameValue(r.commit, cr.head_sha));
+  return false;
 }
 
 /** gh pr view may leave the ID and commit blank on latestReviews. Match its decisive review by author and time. */
-export function standingApproval(row: Obj, selves = new Set<string>((localConfig().exclude_authors ?? []).map((s: string) => s.toLowerCase()))): Obj | undefined {
+const reviewLogins = () => new Set<string>((localConfig().exclude_authors ?? []).map((s: string) => s.toLowerCase()));
+export function standingApproval(row: Obj, selves = reviewLogins()): Obj | undefined {
   const live = row.live, head = live?.headRefOid;
   if (!head) return;
   for (const review of live.latestReviews ?? []) {
@@ -890,10 +903,11 @@ export function standingApproval(row: Obj, selves = new Set<string>((localConfig
 export const selfApprovedHead = (row: Obj, selves?: Set<string>): boolean => !!standingApproval(row, selves);
 
 export function standingReviewMatches(approval: Obj, live: Obj): boolean {
-  if (!approval.standing_login) return true;
+  if (!approval.standing_login) return false;
   const reviews = live.latestReviews?.nodes ?? live.latestReviews ?? [];
   const current = standingApproval({ live: { ...live, latestReviews: reviews } }, new Set([approval.standing_login]));
-  return !!approval.review_id && current?.id === approval.review_id && live.reviewDecision !== "CHANGES_REQUESTED" &&
+  const id = approval.review_node_id ?? approval.review_id;
+  return !!id && current?.id === id && live.reviewDecision !== "CHANGES_REQUESTED" &&
     !reviews.some((r: Obj) => r.state === "CHANGES_REQUESTED");
 }
 
@@ -1142,7 +1156,7 @@ export function applyLive(
     !isBlank(previous.headRefOid) &&
     !isBlank(live.headRefOid) &&
     previous.headRefOid !== live.headRefOid;
-  if (live.state === "OPEN" && previousStatus === "approved" && row.approval?.standing_login && !standingReviewMatches(row.approval, live))
+  if (live.state === "OPEN" && previousStatus === "approved" && row.approval && !baseChanged && !headChanged && !standingReviewMatches(row.approval, live))
     invalidate({ event: "APPROVAL_WITHDRAWN", url: row.url });
   if (baseChanged) invalidate({ event: "BASE_CHANGED", url: row.url, base_sha: live.baseRefOid });
   if (headChanged) invalidate({ event: "HEAD_CHANGED", url: row.url, head_sha: live.headRefOid });

@@ -5,7 +5,7 @@
 import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { AUTHORED_LEDGER, decide, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
+import { AUTHORED_LEDGER, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
 import { decideTask, pendingTasks, readTasks, TASK_LEDGER } from "./tasks.ts";
 import { localConfig } from "./lib/org.ts";
 import { exec as run, type Exec } from "./lib/util.ts";
@@ -17,7 +17,8 @@ export const WORKFLOW = "human-turn.yml";
 export const DUE_MS = 24 * 3_600_000;
 
 export interface Open {
-  key: string; // stable per ref: a changed question edits the same notice
+  key: string; // one Issue per generation, even while workflow dispatch is in flight
+  question_id: string;
   kind: "authored" | "task";
   ref: string;
   url: string;
@@ -38,13 +39,17 @@ export type State = Record<string, Posted>;
 export type Answered = Record<string, { repo: string; issue: number; choice: string; at: string }>;
 const ANSWERED = join(ROOT, "decide_gh_answered");
 
+export function noticeKey(kind: Open["kind"], ref: string, generation: string): string {
+  return kind + ":" + ref + "#" + generation;
+}
+
 export function openDecisions(): Open[] {
   const authored = pendingDecisions(readAuthored(), readDispatched(), readDecisions())
     .filter((d) => !d.held)
-    .map((d) => ({ key: `authored:${d.url}`, kind: "authored" as const, ref: d.url, url: d.url, title: d.title, question: d.question, options: d.options, head: d.head }));
+    .map((d) => ({ key: noticeKey("authored", d.url, d.question_id!), question_id: d.question_id!, kind: "authored" as const, ref: d.url, url: d.url, title: d.title, question: d.question, options: d.options, head: d.head }));
   const tasks = pendingTasks(readTasks())
     .filter((t) => !t.held)
-    .map((t) => ({ key: `task:${t.id}`, kind: "task" as const, ref: t.id, url: t.url, title: t.title, question: t.question, options: t.options }));
+    .map((t) => ({ key: noticeKey("task", t.id, t.question_id), question_id: t.question_id, kind: "task" as const, ref: t.id, url: t.url, title: t.title, question: t.question, options: t.options }));
   return [...authored, ...tasks];
 }
 
@@ -154,9 +159,10 @@ function replies(gh: Run, repo: string, issue: number, user: string, handled = 0
     .filter((c) => c.login === user && c.id > handled);
 }
 
-function record(o: Open, choice: string, custom: boolean): void {
-  if (o.kind === "authored") decide(AUTHORED_LEDGER, o.ref, o.head ?? "", choice, custom);
-  else decideTask(TASK_LEDGER, o.ref, choice, custom);
+export function record(o: Open, choice: string, custom: boolean, authored = AUTHORED_LEDGER, tasks = TASK_LEDGER, close?: Parameters<typeof decidePending>[6]): void {
+  if (!o.question_id || o.key !== noticeKey(o.kind, o.ref, o.question_id)) throw new Error("question is stale");
+  if (o.kind === "authored") decidePending(authored, o.ref, o.head ?? "", o.question_id, choice, custom, close);
+  else decideTask(tasks, o.ref, choice, custom, "human", o.question_id);
 }
 
 /** One pass: notify, read answers, close what is settled. `only` limits it to one ref. */
@@ -166,8 +172,8 @@ export function sync(only?: string, gh?: Run): number {
   const g = gh ?? ghRun(c.app);
   const state = readState();
   let open = openDecisions();
-  if (only) open = open.filter((o) => o.ref === only || o.key === only);
-  const scoped: State = only ? Object.fromEntries(Object.entries(state).filter(([k]) => open.some((o) => o.key === k) || k.endsWith(`:${only}`))) : state;
+  if (only) open = open.filter((o) => o.ref === only || o.key === only || o.kind + ":" + o.ref === only);
+  const scoped: State = only ? Object.fromEntries(Object.entries(state).filter(([k]) => [only, "authored:" + only, "task:" + only].some((ref) => k === ref || k.startsWith(ref + "#")))) : state;
   const p = plan(open, scoped);
   let failed = 0;
   const found = notices(g, c.repo);
@@ -175,7 +181,7 @@ export function sync(only?: string, gh?: Run): number {
   const answered = new Set<string>();
   for (const o of open) {
     const s = state[o.key];
-    const issue = s ? (s.issue ?? found.get(o.key)) : undefined;
+    const issue = found.get(o.key);
     if (!s || !issue) continue;
     s.issue = issue;
     const rs = replies(g, c.repo, issue, c.user, s.handled);
