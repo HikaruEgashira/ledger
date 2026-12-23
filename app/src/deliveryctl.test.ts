@@ -620,9 +620,10 @@ it("retains the original backlog across a successor window and repairs false fla
       expect(run("record", url, receipt(url.slice(-1) + status + ".json", { ...rel, observed_at: at, status }))).toBe(0);
     }
   }
-  const installed = Date.now() + 60_000;
+  // Keep the mock near real time. nowMicros is monotone across the entire process.
+  const installed = Date.now() + 10;
   setSystemTime(new Date(installed));
-  const next = { ...first, databaseId: 8, createdAt: ago(15), updatedAt: ago(10), conclusion: "success", url: "v" };
+  const next = { ...first, databaseId: 8, createdAt: ago(40), updatedAt: new Date(installed - 30 * 60_000 + 50).toISOString(), conclusion: "success", url: "v" };
   writeFileSync(join(root, "runs.json"), JSON.stringify([next]));
   writeFileSync(join(root, "run-8-1.json"), JSON.stringify(next));
   expect(run("due", "--auto")).toBe(0);
@@ -631,10 +632,10 @@ it("retains the original backlog across a successor window and repairs false fla
     expect(row.status).toBe("post_release_monitoring");
     expect(row.delivery.backlog).toBe(true);
     expect(row.delivery.investigation).toBeUndefined();
-    expect(Date.parse(row.delivery.next_check_at)).toBe(installed + 20 * 60_000);
+    expect(Date.parse(row.delivery.next_check_at)).toBe(installed + 50);
   }
   expect(deliveryTargets(during)).toEqual([]);
-  setSystemTime(new Date(installed + 21 * 60_000));
+  setSystemTime(new Date(installed + 51));
   expect(run("due", "--auto")).toBe(0);
   const after = readLedger(ledger);
   const grouped = deliveryTargets(after);
