@@ -20,6 +20,9 @@ import {
   requireCurrentEvidence,
   standingApproval,
   standingReviewMatches,
+  bindLegacyReviews,
+  matchingChangeRequest,
+  runGh,
   WITHDRAWAL_STARTED,
   approvalBody,
   DEFAULT_LEDGER,
@@ -55,7 +58,6 @@ import {
   writeLedger,
 } from "./core.ts";
 import {
-  compareStrings,
   ExitCode,
   isErrno,
   type Obj,
@@ -243,6 +245,7 @@ export function commandRecord(args: Args): void {
       const threadsVerifiedAt = parseTime(artifact.review_threads.verified_at);
       const reviewedAt = parseTime(artifact.reviewed_at);
       const confirmation: string[] = [];
+      if (!standingReviewMatches(approval, live)) confirmation.push("approval is not current on GitHub");
       if (threadsVerifiedAt < approvedAt)
         confirmation.push("review threads were not verified after approval");
       if (reviewedAt < approvedAt)
@@ -430,6 +433,8 @@ export function commandApprove(args: Args): void {
       head_sha: headSha,
       approved_at: approvedAt,
       review_id: response.id ?? null,
+      review_node_id: response.node_id,
+      standing_login: response.user?.login?.toLowerCase(),
       review_url: response.html_url ?? null,
       write_outcome: "confirmed",
       verification: "pending",
@@ -534,7 +539,7 @@ export function commandRequestChanges(args: Args): void {
         "a commit-bound request-changes write has an unknown outcome; reconcile that attempt before retrying",
       );
     }
-    if (same && previous.write_outcome === "confirmed" && previous.verification === "confirmed") {
+    if (same && previous.write_outcome === "confirmed" && previous.verification === "confirmed" && matchingChangeRequest(row.live, previous)) {
       if (args.execute && !unreadReply(row)) previous.request_generation = row.request_generation ?? 0;
       writeLedger(args.ledger, rows);
       printJson({ action: "already_requested", url: row.url });
@@ -576,20 +581,25 @@ export function commandRequestChanges(args: Args): void {
       const rejected = rejectedWriteStatus(result);
       // A rejected duplicate write (422) leaves the earlier identical request standing on GitHub: settle on it.
       let standing: Obj | null = null;
-      if (rejected !== null) {
+      let review: Obj | undefined;
+      if (rejected === 422) {
         try {
+          const viewer = runGh(["api", "user", "--jq", ".login"]);
+          if (viewer === "timeout" || viewer.returncode) throw new ReviewCtlError("unknown reviewer");
           const post = ghView(row.url);
           if (
             post.baseRefOid === baseSha &&
             post.headRefOid === headSha &&
-            (post.changeRequestReviews ?? []).some((r: Obj) => r.commit === headSha)
-          )
+            post.state === "OPEN" && !post.isDraft
+          ) {
+            review = matchingChangeRequest(post, { head_sha: headSha, body_sha256: bodyDigest }, new Set([viewer.stdout.trim().toLowerCase()]));
             standing = post;
+          }
         } catch (e) {
           if (!(e instanceof ReviewCtlError)) throw e;
         }
       }
-      if (standing) {
+      if (standing && review) {
         applyLive(row, standing);
         if (standing.state === "OPEN" && !standing.isDraft) row.status = "changes_requested";
         row.change_request = {
@@ -597,7 +607,9 @@ export function commandRequestChanges(args: Args): void {
           base_sha: baseSha,
           head_sha: headSha,
           body_sha256: bodyDigest,
-          submitted_at: timestamp(),
+          submitted_at: review.submitted_at,
+          standing_login: review.login,
+          review_node_id: review.id,
           write_outcome: "confirmed",
           verification: "confirmed",
         };
@@ -631,8 +643,10 @@ export function commandRequestChanges(args: Args): void {
       base_sha: baseSha,
       head_sha: headSha,
       body_sha256: bodyDigest,
-      submitted_at: response.submitted_at || timestamp(),
+      submitted_at: response.submitted_at,
       review_id: response.id ?? null,
+      review_node_id: response.node_id,
+      standing_login: response.user?.login?.toLowerCase(),
       review_url: response.html_url ?? null,
       write_outcome: "confirmed",
       verification: "pending-live-refresh",
@@ -659,6 +673,12 @@ export function commandRequestChanges(args: Args): void {
     }
     applyLive(row, post);
     if (post.state === "OPEN" && !post.isDraft) row.status = "changes_requested";
+    if (!matchingChangeRequest(post, row.change_request)) {
+      row.status = "error";
+      row.last_error = "submitted review is not the current matching change request";
+      writeLedger(args.ledger, rows);
+      throw new ReviewCtlError(row.last_error);
+    }
     row.change_request.verification = "confirmed";
     row.last_error = null;
     writeLedger(args.ledger, rows);
@@ -965,16 +985,8 @@ export function commandRecover(args: Args): void {
       throw new ReviewCtlError("refs changed or PR is not open; re-review instead of recovering");
     if (!sameValue(deliveryPlanDigest(artifact.delivery), approval.delivery_plan_sha256))
       throw new ReviewCtlError("the approved delivery plan cannot be changed");
-    const reviews = ((live.latestReviews || []) as Obj[])
-      .map((r, i) => [r, i] as const)
-      .sort(([a, i], [b, j]) => compareStrings(a.submittedAt || "", b.submittedAt || "") || i - j)
-      .map(([r]) => r)
-      .filter(
-        (r) =>
-          r.author?.login === args.reviewer &&
-          ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state),
-      );
-    const approvalLive = reviews.length > 0 && reviews.at(-1)!.state === "APPROVED";
+    bindLegacyReviews(row, live);
+    const approvalLive = approval.standing_login === args.reviewer.toLowerCase() && standingReviewMatches(approval, live);
     const previous = {
       at: timestamp(),
       evidence_sha256: row.evidence_sha256 ?? null,

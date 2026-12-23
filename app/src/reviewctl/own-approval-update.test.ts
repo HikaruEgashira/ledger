@@ -11,7 +11,7 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const SHA = "f".repeat(64);
 const APPROVED_AT = "2026-11-29T16:24:11Z";
-const live = (updatedAt: string) => ({ url: URL, baseRefOid: A, headRefOid: B, state: "OPEN", isDraft: false, checks: [], updatedAt });
+const live = (updatedAt: string) => ({ url: URL, baseRefOid: A, headRefOid: B, latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: B } }], state: "OPEN", isDraft: false, checks: [], updatedAt });
 // GitHub served the pre-approval updatedAt during post-approval verification.
 const row = (): Record<string, any> => ({
   url: URL,
@@ -23,7 +23,7 @@ const row = (): Record<string, any> => ({
     head_sha: B,
     base_sha: A,
     approved_at: APPROVED_AT,
-    verification: "post-approval-threads-and-live-state",
+    standing_login: "me", review_id: "PRR_mine", verification: "post-approval-threads-and-live-state",
     verified_evidence_sha256: SHA,
   },
   live: live("2026-11-28T08:02:12Z"),
@@ -79,7 +79,7 @@ it("rechecks an unrequested local approval and only lands after a fresh successf
     const r = { ...newRow(URL, 50), ...row(), relevance: { verdict: "relevant" } };
     const t = new Date(Date.now() - 10_000).toISOString();
     const next = { ...live(t), mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", changedFiles: 1,
-      latestReviews: [{ author: { login: "me" }, state: "APPROVED", commit: { oid: B } }] };
+      latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: B } }] };
     const wanted = (x: Record<string, any>) => targets([x], () => false, new Set(["me"]));
     expect(mergeCandidate(r, next)).not.toBeNull();
     applyLive(r, next);

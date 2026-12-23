@@ -7,7 +7,7 @@ import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
-import { AUTHORED_LEDGER, assertLiveAuthored, authoredTargets, CLOSE, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
+import { AUTHORED_LEDGER, authoredTargets, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
 import { applySso, nextProbeMs, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -369,17 +369,7 @@ async function answer(req: Request): Promise<Response> {
     const { url, head, choice, custom, question_id } = (await req.json()) as { url: string; head: string; choice: string; custom?: boolean; question_id?: string };
     if (!question_id || typeof choice !== "string" || typeof head !== "string" || typeof url !== "string") throw new Error("question is stale");
     if (String(head).startsWith(TASK_HEAD)) return json(decideTask(TASK_LEDGER, String(head).slice(TASK_HEAD.length), String(choice), custom === true, "human", question_id));
-    if (custom !== true && choice === CLOSE) {
-      if (typeof AUTO_MERGE_APP !== "string" || !AUTO_MERGE_APP) throw new Error("authored_auto_merge_app is not set");
-      const rows = readAuthored();
-      const pending = pendingDecisions(rows, readDispatched(), readDecisions()).find((p) => p.url === url && p.head === head && p.question_id === question_id);
-      if (!pending) throw new Error("question is stale");
-      assertLiveAuthored(rows.find((r) => r.url === url)!);
-    }
-    return json(decidePending(AUTHORED_LEDGER, url, head, question_id, String(choice), custom === true, () => {
-      const r = Bun.spawnSync(["gh", "pr", "close", url], { env: { ...process.env, GHTKN_APP: String(AUTO_MERGE_APP) }, stderr: "pipe" });
-      if (r.exitCode !== 0) throw new Error(`gh pr close failed: ${r.stderr.toString().trim()}`);
-    }));
+    return json(decidePending(AUTHORED_LEDGER, url, head, question_id, choice, custom === true));
   } catch (e) {
     return new Response((e as Error).message, { status: 409 });
   }

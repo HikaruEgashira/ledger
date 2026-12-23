@@ -21,7 +21,7 @@ const PR_FIELDS = `
   autoMergeRequest { enabledAt }
   reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
-  latestReviews(first: 100) { nodes { id commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
+  latestReviews(first: 100) { nodes { id url commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
@@ -343,7 +343,7 @@ export function readParked(path = AUTHORED_LEDGER): Record<string, Park> {
 const followUpAt = (k: Park): string | null =>
   k.follow_up_at !== undefined ? k.follow_up_at : k.note.startsWith(HOLD) ? null : new Date(Date.parse(k.at) + FOLLOW_UP_MS).toISOString();
 const samePark = (row: AuthoredRow, k?: Park): k is Park =>
-  k?.head === row.head_sha && k.activity === activityKey(row, followUpAt(k) !== null);
+  k?.head === row.head_sha && (followUpAt(k) === null || k.activity === activityKey(row));
 /** What ended a park on an unchanged head (a comment or the follow-up time), or null while it holds or none applies. */
 export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.now()): { by: "comment" | "due"; key: string } | null {
   const k = p[row.url];
@@ -353,6 +353,10 @@ export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.
   return due && Date.parse(due) <= now ? { by: "due", key: due } : null;
 }
 export const isParked = (row: AuthoredRow, p: Record<string, Park>, now = Date.now()) => samePark(row, p[row.url]) && !parkEnded(row, p, now);
+
+export function humanHold(row: AuthoredRow, p: Record<string, Park>): boolean {
+  return isParked(row, p) && followUpAt(p[row.url]!) === null;
+}
 
 // Older servers wrote this exact notice at the attempt limit without a decision to make.
 const retryNotice = (q: Dispatch) => q.options?.length === 1 && q.options[0] === "手元で対応する" &&
@@ -478,17 +482,29 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
     .sort((a, b) => Number(a.held) - Number(b.held) || a.asked_at.localeCompare(b.asked_at));
 }
 
+function closeAuthored(row: AuthoredRow): void {
+  const app = localConfig().authored_auto_merge_app;
+  if (typeof app !== "string" || !app) throw new Error("authored_auto_merge_app is not set");
+  const run = (args: string[]) => {
+    const r = exec(["gh", ...args], { env: { ...process.env, GHTKN_APP: app }, timeoutMs: 120_000 });
+    if (r.code) throw new Error("gh " + args[0] + " failed: " + r.stderr.trim());
+    return r.stdout;
+  };
+  assertLiveAuthored(row, (repo, n) => mergeView(repo, n, run));
+  run(["pr", "close", row.url]);
+}
+
 /** Validate the displayed generation before any external action. Serialize with
  * dispatch writes so the question cannot be replaced between closing and recording. */
-export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close?: () => void): Decision {
+export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close: (row: AuthoredRow) => void = closeAuthored): Decision {
   return store.dbFor(path).transaction(() => {
-    const current = pendingDecisions(readAuthored(path), readDispatched(path), readDecisions(path))
+    const rows = readAuthored(path);
+    const current = pendingDecisions(rows, readDispatched(path), readDecisions(path))
       .find((p) => p.url === url && p.head === head);
     if (!questionId || current?.question_id !== questionId) throw new Error("question is stale");
     const answer = decide(path, url, head, choice, custom);
     if (!custom && choice === CLOSE) {
-      if (!close) throw new Error("missing PR close operation");
-      close();
+      close(rows.find((r) => r.url === url)!);
     }
     return answer;
   }).immediate();
@@ -532,7 +548,7 @@ export function check(path: string, url: string, strict = true, run = gh): numbe
   const row = toRow(keepConflict(withThreadBlocker(live, run), all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
-  const ok = live.isDraft || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
+  const ok = live.isDraft || humanHold(row, readParked(path)) || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
   for (const f of row.ci_failures ?? []) console.log("ci-failure\t" + JSON.stringify(f));
   console.log(`${ok ? "done" : "still-mine"}\t${url}\t${row.status}\t${row.reason}`);
   return ok ? 0 : strict ? 1 : START_AUTHORED;
@@ -560,6 +576,7 @@ export function park(path: string, url: string, note: string, hold = false): Par
   if (!row) throw new Error(`not in authored list: ${url}`);
   if (!note.trim()) throw new Error("--note is required");
   const p = readParked(path);
+  if (!hold && humanHold(row, p)) return p[url]!;
   const now = Date.now();
   const ended = parkEnded(row, p, now);
   const n = samePark(row, p[url]) && ended?.by !== "comment"
@@ -601,6 +618,7 @@ export function reRequest(path: string, url: string, run = gh, view?: typeof mer
   check(path, url, true, run);
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
+  if (humanHold(row, readParked(path))) return console.log(`Hold\t${url}`);
   const logins = awaitingReRequest(row, run);
   if (!logins.length) return console.log(`nobody-to-re-request\t${url}`);
   const current = (view ?? mergeView)(row.repository, row.pr_number);
@@ -641,6 +659,7 @@ export function workerPark(path: string, url: string, note: string, run = gh): P
 function dispatch(path: string, url: string, question: string, options: string[], scope: Gate): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
+  if (humanHold(row, readParked(path))) throw new Error("PR is on Hold");
   const reason = gate(url, question, scope);
   store.updateMap<Dispatch>(dispatchPath(path), (d) => {
     d[url] = { question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
@@ -827,7 +846,7 @@ export function merge(path: string, urls: string[], yes: boolean, run = gh): num
       continue;
     }
     const holds = readParked(path);
-    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => isParked(m, holds) && followUpAt(holds[m.url]!) === null)) {
+    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => humanHold(m, holds))) {
       console.log(`skip\t${row.url}\tHold`);
       continue;
     }

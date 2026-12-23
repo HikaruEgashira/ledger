@@ -9,11 +9,12 @@ const ASKED = "2026-12-01T00:00:00Z";
 const LATER = "2026-12-02T00:00:00Z";
 const live = (authorRepliedAt: string | null, updatedAt = LATER) => ({
   url: URL, baseRefOid: A, headRefOid: B, state: "OPEN", isDraft: false, checks: [], updatedAt, authorRepliedAt,
+  changeRequestReviews: [{ login: "me", id: "CR", commit: B, body_sha256: "body", submitted_at: ASKED }],
   reviewDecision: "CHANGES_REQUESTED", latestReviews: [{ author: { login: "me" }, state: "CHANGES_REQUESTED" }],
 });
 const row = (): Record<string, any> => ({
   url: URL, status: "changes_requested", evidence_path: null, evidence_sha256: null,
-  change_request: { base_sha: A, head_sha: B, submitted_at: ASKED, write_outcome: "confirmed", verification: "confirmed" },
+  change_request: { standing_login: "me", review_node_id: "CR", body_sha256: "body", base_sha: A, head_sha: B, submitted_at: ASKED, write_outcome: "confirmed", verification: "confirmed" },
   live: live(null, ASKED),
 });
 const names = (r: Record<string, any>, l: unknown) => applyLive(r, l).map((e) => e.event);

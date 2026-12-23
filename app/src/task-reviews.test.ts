@@ -8,12 +8,12 @@ import { applyReply, releaseUnasked, closeBlocker, merge, dropOwnedReviews, fold
 
 const PR = "https://github.com/acme/x/pull/105";
 const second = PR + "2";
-const live = { state: "OPEN", isDraft: false, headRefOid: "b".repeat(40), baseRefOid: "a".repeat(40), checks: [] };
+const live = { latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: "b".repeat(40) } }], state: "OPEN", isDraft: false, headRefOid: "b".repeat(40), baseRefOid: "a".repeat(40), checks: [] };
 const refs = { head_sha: live.headRefOid, base_sha: live.baseRefOid };
 const approved = { url: PR, status: "approved", live, evidence_sha256: "digest",
-  approval: { ...refs, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "digest" } };
-const changes = { url: second, status: "changes_requested", live,
-  change_request: { ...refs, verification: "confirmed", write_outcome: "confirmed" } };
+  approval: { ...refs, standing_login: "me", review_id: "PRR_mine", verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "digest" } };
+const changes = { url: second, status: "changes_requested", live: { ...live, changeRequestReviews: [{ login: "me", id: "CR", body_sha256: "body", submitted_at: "2026-12-01", commit: live.headRefOid }] },
+  change_request: { ...refs, standing_login: "me", review_node_id: "CR", body_sha256: "body", submitted_at: "2026-12-01", verification: "confirmed", write_outcome: "confirmed" } };
 const row = (o: Partial<TaskRow> = {}): TaskRow => ({ id: "slack:C1:1.2", source: "slack", axis: "review", url: "u", title: "t", counterpart: "c", activity: "1.2", ball: "triage", intake_at: "", synced_at: "", ...o }) as TaskRow;
 
 test("prUrls keeps canonical PR URLs only", () => {

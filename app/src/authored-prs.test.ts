@@ -554,3 +554,43 @@ test("approved PRs with a stale base or an outstanding thread return to the auth
     expect(toRow(old, "")).toMatchObject({ reason: "blocked", status: "mine_review_requested" });
   expect(toRow({ ...live, mergeStateStatus: "CLEAN" }, "").reason).toBe("mergeable");
 });
+
+import { humanHold } from "./authored-prs.ts";
+import { noticeKey, record } from "./decide-gh.ts";
+
+test.each([true, false])("Hold survives CI, reviewer list and time changes (legacy=%s)", (legacy) => {
+  const dir = mkdtempSync(pj(tmpdir(), "hold-")), path = pj(dir, "authored_prs");
+  writeAuthored(path, [arow({})]);
+  const held = park(path, "u", "Hold: wait", true);
+  if (legacy) store.setMap(pj(dir, "authored_parked"), { u: { ...held, follow_up_at: undefined } });
+  for (const reason of ["mergeable", "ci_failed", "conflicting", "waiting_ci"] as const) {
+    const row = arow({ reason, pending_reviewers: ["new"] });
+    expect(humanHold(row, readParked(path))).toBe(true);
+    expect(authoredTargets([row], {}, {}, readParked(path))).toEqual([]);
+    expect(parkEnded(row, readParked(path), Number.MAX_SAFE_INTEGER)).toBeNull();
+  }
+  expect(park(path, "u", "worker retry").note).toBe(held.note);
+  for (const row of [arow({ head_sha: "new" }), arow({ commented_at: "2999-01-01" })])
+    expect(humanHold(row, readParked(path))).toBe(false);
+});
+
+test.each([true, false])("notice close validates the current generation and rolls back failure (legacy=%s)", (legacy) => {
+  const dir = mkdtempSync(pj(tmpdir(), "notice-")), path = pj(dir, "authored_prs");
+  writeAuthored(path, [arow({})]);
+  const ask = (reason: string) => {
+    store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason, at: "t", question_id: legacy ? undefined : reason } });
+    const q = pendingDecisions(readAuthored(path), readDispatched(path), {})[0]!;
+    return { ...q, kind: "authored" as const, ref: "u", question_id: q.question_id!, key: noticeKey("authored", "u", q.question_id!) };
+  };
+  const old = ask("a"), current = ask("b");
+  let closes = 0;
+  const submit = (q: typeof old) => record(q, CLOSE, false, path, undefined, () => { closes++; });
+  expect(old.key).not.toBe(current.key);
+  expect(() => submit(old)).toThrow("stale");
+  expect(() => submit({ ...current, key: "authored:u" })).toThrow("stale");
+  expect(() => record(current, CLOSE, false, path, undefined, () => { throw Error("failed"); })).toThrow("failed");
+  expect(readDecisions(path)).toEqual({});
+  submit(current);
+  expect(() => submit(current)).toThrow("stale");
+  expect(closes).toBe(1);
+});

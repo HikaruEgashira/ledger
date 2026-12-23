@@ -9,10 +9,10 @@ const row = (head = HEAD) => ({
   status: "approved",
   relevance: { verdict: "relevant" },
   evidence_sha256: "d",
-  approval: { base_sha: BASE, head_sha: head, verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
+  approval: { base_sha: BASE, head_sha: head, standing_login: "me", review_id: "PRR_mine", verification: "post-approval-threads-and-live-state", verified_evidence_sha256: "d" },
 });
 const live = (over: Record<string, unknown> = {}) => ({
-  state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, changedFiles: 1,
+  latestReviews: [{ id: "PRR_mine", author: { login: "me" }, state: "APPROVED", commit: { oid: HEAD } }], state: "OPEN", isDraft: false, baseRefOid: BASE, headRefOid: HEAD, changedFiles: 1,
   mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, ...over,
 });
 const viewOf = (l: Record<string, unknown>) => () => ({ live: l, defaultMethod: "SQUASH" });
@@ -97,4 +97,38 @@ describe("standing GitHub approval after the live gates pass", () => {
     expect(() => bindStandingApproval(r, {}, { ...artifact, reviewed_at: "2026-11-28T00:00:00Z" }, review)).toThrow();
     expect(standingApproval({ live: { ...current, reviews: [review, { ...review, state: "DISMISSED" }] } }, selves)).toBeUndefined();
   });
+});
+
+it("checks a REST receipt against its GitHub node, rejecting dismissed and unbound legacy approvals", () => {
+  const receipt = { ...row().approval, review_id: 42, review_node_id: "PRR_mine" };
+  const saved = JSON.parse(JSON.stringify({ ...row(), approval: receipt }));
+  expect(mergeCandidate(saved, live())).toBeNull();
+  for (const change of [{ state: "DISMISSED" }, { id: "new" }, { author: { login: "peer" } }]) {
+    expect(mergeCandidate(saved, live({ latestReviews: [{ ...live().latestReviews[0], ...change }] }))).not.toBeNull();
+  }
+  delete saved.approval.standing_login;
+  expect(mergeCandidate(saved, live())).not.toBeNull();
+});
+
+import { bindLegacyReviews } from "./core.ts";
+import { verifiedStage } from "./deployments.ts";
+import { settledReview } from "../task-reviews.ts";
+it("binds pre-node-ID approvals on refresh and shares revocation across task, deployment and merge", () => {
+  const at = "2026-12-15T10:00:00Z";
+  for (const verification of ["pending", "post-approval-threads-and-live-state"]) {
+    const r = JSON.parse(JSON.stringify(row()));
+    r.approval = { ...r.approval, standing_login: undefined, verification, approved_at: at, review_id: 42 };
+    const mine = { ...live().latestReviews[0], submittedAt: at };
+    r.live = live({ latestReviews: [mine] });
+    bindLegacyReviews(r, r.live, new Set(["me"]));
+    expect(r.approval.review_node_id).toBe(mine.id);
+    const saved = JSON.parse(JSON.stringify(r));
+    for (const state of ["APPROVED", "DISMISSED"]) {
+      saved.live.latestReviews = [{ ...mine, state }];
+      const ok = state === "APPROVED" && verification !== "pending";
+      expect(mergeCandidate(saved, saved.live) === null).toBe(ok);
+      expect(verifiedStage(saved, saved.live)).toBe(ok ? "approved" : null);
+      expect(settledReview(saved)).toBe(ok ? "approved" : null);
+    }
+  }
 });
