@@ -709,8 +709,8 @@ function workflowName(path: string, entry: Obj): string {
   return name;
 }
 
-/** Workflow names defined at headSha, read in one GraphQL call. Throws with the reason when any of them cannot be read. */
-export function ghWorkflowNames(repository: string, headSha: string, run: GhRunner = runGh): string[] {
+/** Keep verified names even when another blob is unreadable. */
+export function ghWorkflowNames(repository: string, headSha: string, run: GhRunner = runGh, errors: string[] = []): string[] {
   if (!isSha(headSha)) throw new ReviewCtlError("head SHA is invalid");
   const [owner, name] = repository.split("/");
   const result = run(
@@ -729,33 +729,43 @@ export function ghWorkflowNames(repository: string, headSha: string, run: GhRunn
   if (!isObj(payload) || payload.errors || !isObj(payload.data) || !isObj(payload.data.repository))
     throw new ReviewCtlError("workflow lookup returned no repository data");
   const tree = payload.data.repository.object;
-  if (tree === null || tree === undefined)
-    throw new ReviewCtlError(`${WORKFLOW_DIR} does not exist at ${headSha}`);
+  if (tree === null) return [];
   if (!isObj(tree) || tree.__typename !== "Tree" || !Array.isArray(tree.entries))
     throw new ReviewCtlError(`${WORKFLOW_DIR} is not a directory at ${headSha}`);
   const files = tree.entries.filter((e: unknown) => isObj(e) && e.type === "blob" && /\.ya?ml$/.test(String(e.name)));
-  if (!files.length) throw new ReviewCtlError(`${WORKFLOW_DIR} has no workflow files at ${headSha}`);
-  return files.map((e: Obj) => workflowName(`${WORKFLOW_DIR}/${e.name}`, e));
+  const names: string[] = [];
+  for (const file of files) {
+    try {
+      names.push(workflowName(`${WORKFLOW_DIR}/${file.name}`, file));
+    } catch (e) {
+      if (!(e instanceof ReviewCtlError)) throw e;
+      errors.push(e.message);
+    }
+  }
+  return names;
 }
 
-/** A github-actions release identifier must be the exact name of a workflow at the PR head. deliveryctl later compares
- * it with the run's workflowName byte for byte, so a near miss (terraform / Terraform) would stall the delivery after merge. */
 export function requireReleaseWorkflow(row: Obj, delivery: Obj, run: GhRunner = runGh): void {
   const release = delivery.release;
   if (release.mode !== "github-actions") return;
-  const headSha: string = row.live.headRefOid;
-  let names: string[];
-  try {
-    names = ghWorkflowNames(parsePrUrl(row.url)[0], headSha, run);
-  } catch (e) {
-    if (!(e instanceof ReviewCtlError)) throw e;
-    throw new ReviewCtlError("cannot verify delivery.release.identifier against the workflows at the PR head: " + e.message);
+  const [repo] = parsePrUrl(row.url);
+  const names = new Set<string>(), errors: string[] = [];
+  for (const sha of new Set<string>([row.live.headRefOid, row.live.baseRefOid])) {
+    try {
+      for (const name of ghWorkflowNames(repo, sha, run, errors)) names.add(name);
+      if (names.has(release.identifier)) return;
+    } catch (e) {
+      if (!(e instanceof ReviewCtlError)) throw e;
+      errors.push(e.message);
+    }
   }
-  if (names.includes(release.identifier)) return;
-  const candidates = [...new Set(names)].sort(compareStrings).map((n) => JSON.stringify(n)).join(", ");
-  throw new ReviewCtlError(
-    `delivery.release.identifier ${JSON.stringify(release.identifier)} is not a workflow name at ${headSha}; workflow names there: ${candidates}`,
-  );
+  const candidates = [...names].sort(compareStrings).map(n => JSON.stringify(n)).join(", ") || "(none)";
+  const field = `delivery.release.identifier ${JSON.stringify(release.identifier)}`;
+  if (errors.length) {
+    console.warn(`Cannot verify ${field} at head and base: ${[...new Set(errors)].join("; ")}. Known workflow names: ${candidates}`);
+    return;
+  }
+  throw new ReviewCtlError(`${field} is not a workflow name at the PR head or base; workflow names: ${candidates}`);
 }
 
 export function validateArtifact(

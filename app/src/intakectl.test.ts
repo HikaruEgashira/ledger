@@ -208,10 +208,11 @@ test("only a judge worker records a scope that can later be superseded", () => {
   const row = intakeRecord(URL, 50, "poll", live, nowMicros(), "review-poller", "team");
   for (const automatic of [false, true]) {
     writeLedger(ledger, [row]);
-    const env = { ...process.env, LEDGER_JOB: "1", QUEUE_URL: URL, QUEUE_JUDGE_SCOPE: automatic ? "team" : undefined };
+    const env = { ...process.env, LEDGER_JOB: "1", QUEUE_URL: URL, QUEUE_JUDGE_SCOPE: automatic ? "team" : undefined, QUEUE_JUDGE_ALL: "false" };
     const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "reviewctl/cli.ts"), "--ledger", ledger,
       "judge", URL, "--verdict", "dismissed", "--reason", "peer review"], { env });
     expect(result.exitCode).toBe(0);
     expect(readLedger(ledger)[0].relevance.judge_scope).toBe(automatic ? "team" : null);
+    expect(readLedger(ledger)[0].relevance.judge_all).toBe(automatic ? false : undefined);
   }
 });

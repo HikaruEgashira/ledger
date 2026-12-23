@@ -717,6 +717,7 @@ export function commandJudge(args: Args): void {
     // A manual dismissal has no judge scope, even when intake used the poller.
     if (!relevant) row.relevance.judge_scope = process.env.LEDGER_JOB === "1" && process.env.QUEUE_URL === row.url
       ? process.env.QUEUE_JUDGE_SCOPE ?? null : null;
+    if (row.relevance.judge_scope) row.relevance.judge_all = process.env.QUEUE_JUDGE_ALL === "true";
     row.status = from === "candidate" ? judge(from, relevant) : relevant ? "queued" : "dismissed";
     writeLedger(args.ledger, rows);
     return { action: "judged", url: row.url, from, status: row.status };

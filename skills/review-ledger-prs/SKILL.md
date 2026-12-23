@@ -403,9 +403,9 @@ For every `merged_waiting_release` row:
 1. Verify the merge SHA and load the reviewed delivery plan.
    If evidence proves that the frozen release path is incorrect, use the
    auditable `deliveryctl.ts replan` flow in
-   [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
-   recording any receipt. The delivery queue handles missing workflows.
-   Verify the replacement against the repository before using the single correction.
+   [references/delivery-lifecycle.md](references/delivery-lifecycle.md).
+   Verify each replacement against the repository and bind it to the current plan.
+   The delivery queue handles missing workflows.
    Never edit the approved plan or ledger directly.
 2. Observe the repository-defined release path read-only. Do not equate merge,
    artifact build, or workflow start with release success.
@@ -467,8 +467,8 @@ Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`, `DRAFTED`,
 is an agent-wide credential, network or GitHub outage: do not start per-PR work, because no live state can be read.
 Read its `error` to choose the recovery:
 
-- Only the user can restore it (a locked ghtkn agent, `HTTP 401` / `Bad credentials`, a logged-out `gh`, a revoked or SAML-blocked token): ask the user for that one action, e.g. `ghtkn agent unlock`.
-- Anything else (rate limit, `HTTP 50x`, timeout, connection or route error): ask nobody. The monitor resumes the rows itself once GitHub answers.
+- Ask only when the error confirms that the user must authenticate personally or obtain a new permission or SSO grant.
+- A signing failure, `HTTP 401` or `Bad credentials` alone can be temporary. Let the monitor retry, as for rate limits, timeouts and connection errors. Never bypass authentication or discuss access on the PR.
 
 The monitor emits `SYNC_UNAVAILABLE` once per distinct outage and `SYNC_FAILED` once per new error. The server rechecks on the adaptive schedule in `app/src/server.ts`. Recovery can be silent. Check the latest sync and live PR state before acting.
 Never expose deterministic gate or classification logic in author-facing

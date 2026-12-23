@@ -23,7 +23,7 @@ Only these reach the human; everything else is carried out with the recommended 
 | `cost` | New spend over 100 USD/month (`--monthly-usd` estimate). Security measures (GuardDuty, Security Hub, ...) at or under it are enabled without asking |
 | `irreversible` | Deleting data, transfer, making something public |
 | `policy` | A direction the user has not set and no plan settles |
-| `auth` | Only authentication the user must perform personally or a new permission or SSO grant. Record temporary signing or access failures with `--ball mine --blocked-on <source-or-tool>` for automatic retry. Never bypass controls or reply about access in the source |
+| `auth` | Only authentication the user must perform personally or a new permission or SSO grant. For automatic retry of temporary signing or access failures, use `--ball mine --blocked-on <source-or-tool>` for tasks or `park <URL> --note "retry: <step>"` for authored PRs. Never bypass controls or reply about access in the source |
 | `others` | Other people's property |
 
 Before dispatching, search the existing plans (roadmap issues, plan issues under `plan_owners`):
@@ -39,7 +39,7 @@ landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/e
 
 ## Dispatch
 
-Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy), an irreversible action, data whose security level forbids the destination, access you do not have, or you are still unsure what is asked after reading the whole item and what it links to. Irreversible means force-push, deleting data, and messages that speak for the user to people outside the item; autonomy never extends to these.
+Dispatch instead of acting when the next step needs a decision only the user can make (commitment, priority, people, money, policy), an irreversible action, data whose security level forbids the destination, confirmed personal authentication or a new permission grant, or you are still unsure what is asked after reading the whole item and what it links to. Irreversible means force-push, deleting data, and messages that speak for the user to people outside the item; autonomy never extends to these.
 
 Dispatch only questions you cannot recommend an answer to, or the exceptions above. Phrase it as a closed question in Japanese the human answers with one click on the ledger card or its side panel: one question plus 2-4 concrete, mutually exclusive options, each an action you can carry out as written (e.g. "Pin to a commit SHA", "Keep the floating tag"). The dashboard adds `Retry` and `Hold` for all questions and `Close PR` for authored PRs only.
 

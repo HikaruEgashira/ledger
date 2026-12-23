@@ -206,18 +206,29 @@ function validatePlanCorrection(correction: unknown, row: Obj, previous: Obj): O
   return effective;
 }
 
-function plan(row: Obj, workspace = root): Obj {
-  const previous = approvedPlan(row);
-  const entry = (row.delivery || {}).plan_correction;
-  if (entry === undefined || entry === null) return previous;
-  if (!isObj(entry)) fail("delivery plan correction entry is invalid");
-  const effective = validatePlanCorrection(readBound(entry, "delivery plan correction", workspace), row, previous);
-  if (
-    entry.previous_delivery_plan_sha256 !== deliveryPlanDigest(previous) ||
-    entry.effective_delivery_plan_sha256 !== deliveryPlanDigest(effective)
-  )
-    fail("delivery plan correction ledger binding is invalid");
-  return effective;
+// Older ledgers have a single correction made before any receipt. New entries
+// also pin the receipt count so equal timestamps cannot move a receipt across plans.
+function plans(row: Obj, workspace = root) {
+  let current = approvedPlan(row);
+  const d = row.delivery ?? {};
+  const prior = d.prior_plan_corrections ?? [];
+  if (!Array.isArray(prior) || (prior.length && !d.plan_correction)) fail("invalid delivery plan correction history");
+  const byReceipt: Obj[] = [];
+  let activeFrom = 0;
+  for (const entry of d.plan_correction == null ? [] : [...prior, d.plan_correction]) {
+    if (!isObj(entry)) fail("delivery plan correction entry is invalid");
+    const effective = validatePlanCorrection(readBound(entry, "delivery plan correction", workspace), row, current);
+    const count = entry.receipt_count ?? 0;
+    if (entry.previous_delivery_plan_sha256 !== deliveryPlanDigest(current) ||
+        entry.effective_delivery_plan_sha256 !== deliveryPlanDigest(effective) ||
+        !Number.isSafeInteger(count) || count < byReceipt.length || count > (d.receipts?.length ?? 0))
+      fail("delivery plan correction ledger binding is invalid");
+    while (byReceipt.length < count) byReceipt.push(current);
+    if (effective.release.mode !== current.release.mode || effective.release.identifier !== current.release.identifier)
+      activeFrom = count;
+    current = effective;
+  }
+  return { current, byReceipt, activeFrom };
 }
 
 function validateCommon(receipt: unknown, url: string, mergeSha: string, mergedAt: Micros): [string, Micros] {
@@ -555,11 +566,11 @@ const latest = (rs: Obj[]): Obj | null =>
   rs.reduce<Obj | null>((m, r) => (m === null || compareReceipts(r, m) > 0 ? r : m), null);
 
 /** Each Actions attempt has one start and one terminal result. Other evidence keeps its unique timestamp. */
-function checkReceiptIdentity(receipts: Obj[], actions: boolean): void {
+function checkReceiptIdentity(receipts: Obj[], history: ReturnType<typeof plans>): void {
   const times = new Map<Micros, boolean>(), events = new Set<string>();
-  for (const r of receipts) {
+  for (const [i, r] of receipts.entries()) {
     const observed = receiptTime(r);
-    const release = actions && r.type === "release";
+    const release = r.type === "release" && (history.byReceipt[i] ?? history.current).release.mode === "github-actions";
     if (times.has(observed) && !(release && times.get(observed))) fail("delivery receipt observed_at timestamps must be unique");
     times.set(observed, release);
     if (!release) continue;
@@ -569,11 +580,12 @@ function checkReceiptIdentity(receipts: Obj[], actions: boolean): void {
   }
 }
 
-function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonitoring = false): Obj[] {
+function loadValidReceipts(row: Obj, history: ReturnType<typeof plans>, snapshotRoot?: string, activeMonitoring = false, extra?: Obj): Obj[] {
   const entries = (row.delivery || {}).receipts ?? [];
   if (!Array.isArray(entries)) fail("delivery receipts ledger field is invalid");
   const receipts: Obj[] = [];
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
+    const p = history.byReceipt[i] ?? history.current;
     const receipt = loadReceipt(entry, snapshotRoot);
     if (entry.delivery_plan_sha256 !== deliveryPlanDigest(p))
       fail("delivery receipt is bound to a different delivery plan");
@@ -586,8 +598,15 @@ function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonito
     }
     receipts.push(receipt);
   }
-  checkReceiptIdentity(receipts, p.release.mode === "github-actions");
-  return ordered(receipts);
+  checkReceiptIdentity(extra ? [...receipts, extra] : receipts, history);
+  return ordered(currentEvidence(receipts, history.activeFrom));
+}
+
+// A corrected path needs its own release. Earlier failures and incidents still
+// require evidence, even if they were recorded under a different workflow.
+function currentEvidence(receipts: Obj[], activeFrom: number): Obj[] {
+  return receipts.filter((r, i) => i >= activeFrom ||
+    (r.type === "release" ? r.status === "failed" : r.type !== "observation" || r.status !== "healthy"));
 }
 
 const dueLine = (row: Obj) => ({ status: row.status, url: row.url, merge: (row.delivery || {}).merge ?? null });
@@ -695,10 +714,11 @@ function writeRelease(row: Obj, receipt: Obj): [string, Buffer, unknown] {
 
 const CANCELLATION_GRACE_MS = 10 * 60_000;
 
-function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, runCache: ReleaseRunCache): string | null {
+function autoRelease(ledger: string, row: Obj, history: ReturnType<typeof plans>, fetched: Set<string>, runCache: ReleaseRunCache): string | null {
+  const p = history.current;
   const [mergeSha, mergedAt] = mergeInfo(row);
   const entries: Obj[] = row.delivery.receipts ?? [];
-  const previous = latest(entries.filter(e => e.type === "release"));
+  const previous = latest(entries.slice(history.activeFrom).filter(e => e.type === "release"));
   const prior = previous?.status === "started" ? previous : null;
   const listed = githubReleaseRuns(row.repository, p.release.identifier, runCache);
   const matches = (r: Obj) => !!prior && String(r.databaseId) === prior.release_id && r.attempt === prior.release_attempt;
@@ -777,7 +797,7 @@ const READER_HOLD = "read access required for monitoring: ";
 export function observationHold(row: Obj, workspace = root): string | null {
   if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status)) return null;
   try {
-    const p = plan(row, workspace);
+    const history = plans(row, workspace), p = history.current;
     const readers = localConfig(join(workspace, "config/config.toml")).delivery_observation_readers?.[row.repository];
     const missing = new Set<string>();
     for (const { source } of p.monitoring.signals) {
@@ -785,7 +805,7 @@ export function observationHold(row: Obj, workspace = root): string | null {
       if (source !== "direct" && source !== "github-actions" && !(typeof reader === "string" && reader.trim())) missing.add(source);
     }
     if (!missing.size) return null;
-    const receipts = loadValidReceipts(row, p, workspace, true);
+    const receipts = loadValidReceipts(row, history, workspace, true);
     const [gaps] = completionGaps(receipts, p);
     return gaps.length === 1 && OBSERVATION_GAPS.has(gaps[0]!) ? READER_HOLD + [...missing].sort().join(", ") : null;
   } catch (e) {
@@ -843,11 +863,13 @@ function commandDueAuto(args: Args): void {
         Date.parse(row.delivery?.receipts?.at(-1)?.observed_at ?? row.delivery?.merge?.merged_at) <= installed));
     if (old && !legacy && !waiting(row.status) && !row.delivery?.next_check_at && backlog++ >= 2) continue;
     let reason: string | null = null;
-    let missing = false;
+    let missing: string | undefined;
+    let workflow: string | undefined;
     let current = row;
     try {
-      const p = plan(row);
-      const entries: Obj[] = row.delivery?.receipts ?? [];
+      const history = plans(row), p = history.current;
+      workflow = p.release.identifier;
+      const entries = currentEvidence(row.delivery?.receipts ?? [], history.activeFrom);
       const state = legacy ? deriveDeliveryStatus(entries) : row.status;
       // Summaries omit observation start times and recovery completion times.
       // Read the bound files first and pay for online verification only when all gates could pass.
@@ -858,17 +880,17 @@ function commandDueAuto(args: Args): void {
       }
       const release = latest(entries.filter(e => e.type === "release"));
       if (p.release.mode === "github-actions" && (waiting(state) || release?.status === "failed"))
-        reason = autoRelease(args.ledger, row, p, fetched, runCache);
+        reason = autoRelease(args.ledger, row, history, fetched, runCache);
       current = findRow(readLedger(args.ledger), row.url);
       if (current.status === "completed") continue;
       if (current.status === "recovering" && release?.status !== "failed" && reason === "release failed") {
         // Check for a successor before handing this failure to an investigator.
-        reason = autoRelease(args.ledger, current, p, fetched, runCache);
+        reason = autoRelease(args.ledger, current, history, fetched, runCache);
         current = findRow(readLedger(args.ledger), row.url);
       }
       if (legacy && current.status === "delivery_abandoned" && entries.length) {
         // Verify historical evidence against the frozen plan before restoring its phase.
-        const receipts = loadValidReceipts(current, p);
+        const receipts = loadValidReceipts(current, plans(current));
         if (!updateDelivery(args.ledger, current, r => { r.status = deriveDeliveryStatus(receipts); })) continue;
         current = findRow(readLedger(args.ledger), row.url);
       }
@@ -893,9 +915,8 @@ function commandDueAuto(args: Args): void {
       if (!(e instanceof ReviewCtlError)) throw e;
       current = findRow(readLedger(args.ledger), row.url);
       if (current.status === "completed") continue;
-      missing = /could not find any workflows named/.test(e.message);
-      reason = missing ? MISSING_WORKFLOW + (current.delivery?.plan_correction || current.delivery?.receipts?.length
-        ? "; correction unavailable" : " (verify the release path and replan)") : e.message;
+      missing = /could not find any workflows named/.test(e.message) ? workflow : undefined;
+      reason = missing ? MISSING_WORKFLOW + " (verify the release path and replan)" : e.message;
       if (blockerUnchanged(args.ledger, current.url, reason) === false)
         printJson({ status: current.status, url: current.url, blocker: reason });
       current = findRow(readLedger(args.ledger), row.url);
@@ -923,8 +944,8 @@ function commandDueAuto(args: Args): void {
     if (updateDelivery(args.ledger, current, r => {
       if (!missing && (r.last_error === r.delivery?.investigation || r.last_error === FETCH_TIMEOUT)) r.last_error = null;
       const delivery = (r.delivery ??= {});
-      if (missing && !delivery.plan_correction && !delivery.receipts?.length) {
-        delivery.missing_workflow = r.approval.delivery_plan.release.identifier;
+      if (missing) {
+        delivery.missing_workflow = missing;
         if (r.status === "delivery_abandoned") r.status = "merged_waiting_release";
       } else delete delivery.missing_workflow;
       if (reason) {
@@ -988,23 +1009,17 @@ export function commandReplan(args: Args): void {
   const url = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
-    const previous = approvedPlan(row);
+    const history = plans(row), previous = history.current;
     mergeInfo(row);
     const digest = sha256(payload);
     const delivery = (row.delivery ??= {});
     const existing = delivery.plan_correction;
-    if (existing !== undefined && existing !== null) {
-      if (isObj(existing) && existing.sha256 === digest) {
-        plan(row);
-        printJson({ action: "already_replanned", url: row.url });
-        return null;
-      }
-      fail("a different delivery plan correction exists");
+    if (existing?.sha256 === digest) {
+      printJson({ action: "already_replanned", url: row.url });
+      return null;
     }
-    if (row.status !== "merged_waiting_release") fail("delivery plan correction requires merged_waiting_release");
-    const receipts = delivery.receipts ?? [];
-    if (!Array.isArray(receipts)) fail("delivery receipts ledger field is invalid");
-    if (receipts.length) fail("delivery plan cannot be corrected after recording a receipt");
+    if (!POST_MERGE_DISPATCH_STATUSES.has(row.status)) fail("delivery plan correction requires an active merged delivery");
+    const receipts = loadValidReceipts(row, history, root, true);
     const effective = validatePlanCorrection(correction, row, previous);
     if (delivery.missing_workflow && effective.release.mode === "github-actions" &&
         effective.release.identifier === delivery.missing_workflow)
@@ -1012,7 +1027,13 @@ export function commandReplan(args: Args): void {
     delete delivery.investigation;
     delete delivery.next_check_at;
     delete delivery.missing_workflow;
+    if (existing) (delivery.prior_plan_corrections ??= []).push(existing);
+    if (effective.release.mode !== previous.release.mode || effective.release.identifier !== previous.release.identifier) {
+      delete delivery.recovery_candidate;
+      row.status = deriveDeliveryStatus(currentEvidence(receipts, receipts.length));
+    }
     delivery.plan_correction = {
+      receipt_count: delivery.receipts?.length ?? 0,
       path: rel,
       sha256: digest,
       recorded_at: timestamp(),
@@ -1038,20 +1059,22 @@ function recordReceipt(ledger: string, url: string, source: string | Obj): void 
   const done = withLedgerLock(ledger, () => {
     const rows = readLedger(ledger);
     const row = findRow(rows, url);
-    const p = plan(row);
-    const [type] = validateReceipt(receipt, row, p, false, supplied ? true : "auto");
-    const existing = loadValidReceipts(row, p);
-    const [rel, payload, saved] = supplied ?? writeRelease(row, receipt);
-    if (!supplied && stableStringify(saved) !== stableStringify(receipt)) fail("generated release receipt changed");
-    const digest = sha256(payload);
+    const history = plans(row), p = history.current;
     const delivery = (row.delivery ??= {});
     const entries: Obj[] = (delivery.receipts ??= []);
+    const suppliedDigest = supplied && sha256(supplied[1]);
+    const index = suppliedDigest ? entries.findIndex(e => e.sha256 === suppliedDigest) : -1;
+    const [type] = validateReceipt(receipt, row, history.byReceipt[index] ?? p, false, supplied ? true : "auto");
+    const [rel, payload, saved] = supplied ?? writeRelease(row, receipt);
+    if (!supplied && stableStringify(saved) !== stableStringify(receipt)) fail("generated release receipt changed");
+    const digest = suppliedDigest ?? sha256(payload);
     if (entries.some((e) => e.sha256 === digest)) {
+      loadValidReceipts(row, history);
       printJson({ action: "already_recorded", url: row.url });
       return null;
     }
     if (row.status === "completed") fail("cannot add a receipt to a completed delivery");
-    checkReceiptIdentity([...existing, receipt], p.release.mode === "github-actions");
+    const existing = loadValidReceipts(row, history, undefined, false, receipt);
     if (type === "release" && receipt.status === "succeeded" &&
         existing.some(r => r.type === "release" && r.status === "failed" && compareReceipts(r, receipt) < 0))
       delivery.recovery_candidate = { ...receiptSummary(receipt), sha256: digest };
@@ -1153,8 +1176,8 @@ function completionPayload(row: Obj, p: Obj, sequence: Obj[]) {
 }
 
 export function verifyLocalRecovery(row: Obj, workspace: string, cutoff: Micros): boolean {
-  const frozen = plan(row, workspace);
-  const receipts = loadValidReceipts(row, frozen, workspace);
+  const history = plans(row, workspace), frozen = history.current;
+  const receipts = loadValidReceipts(row, history, workspace);
   const [gaps, sequence] = completionGaps(receipts, frozen);
   const completed = time(row.delivery.completed_at);
   const payload = completionPayload(row, frozen, sequence);
@@ -1171,13 +1194,13 @@ export function commandComplete(args: Args): void {
   const url = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
-    const p = plan(row);
+    const history = plans(row), p = history.current;
     mergeInfo(row);
     let receipts: Obj[];
     if (p.release.mode === "not_applicable") {
       receipts = [];
       if (((row.delivery || {}).receipts ?? []).length) fail("not_applicable delivery cannot contain receipts");
-    } else receipts = loadValidReceipts(row, p);
+    } else receipts = loadValidReceipts(row, history);
     const [gaps, sequence] = completionGaps(receipts, p);
     if (gaps.length) {
       row.status = deriveDeliveryStatus(receipts);
@@ -1205,15 +1228,11 @@ export function commandComplete(args: Args): void {
   if (url) printJson({ action: "completed", url });
 }
 
-function latestAdverseEntry(row: Obj, p: Obj): [Obj | null, Obj | null] {
-  const entries = new Map<Obj, Obj>();
-  for (const entry of (row.delivery || {}).receipts ?? []) {
-    const receipt = loadReceipt(entry);
-    validateReceipt(receipt, row, p);
-    entries.set(receipt, entry);
-  }
-  const adverse = latest(adverseReceipts([...entries.keys()]));
-  return adverse ? [entries.get(adverse)!, adverse] : [null, null];
+function latestAdverseEntry(row: Obj, history: ReturnType<typeof plans>): [Obj | null, Obj | null] {
+  const adverse = latest(adverseReceipts(loadValidReceipts(row, history)));
+  if (!adverse) return [null, null];
+  const entry = row.delivery.receipts.find((e: Obj) => compareReceipts(e, adverse) === 0);
+  return [entry, adverse];
 }
 
 const requireWorkspace = (args: Args, message: string) => {
@@ -1256,9 +1275,9 @@ function productionContext(row: Obj, receipts: Obj[], mode: string) {
 }
 
 export function productionDispatch(row: Obj, workspace = root) {
-  const p = plan(row, workspace);
+  const history = plans(row, workspace), p = history.current;
   const [merge] = mergeInfo(row);
-  const receipts = loadValidReceipts(row, p, workspace, true);
+  const receipts = loadValidReceipts(row, history, workspace, true);
   const context = productionContext(row, receipts, p.release.mode);
   if (!context || p.release.mode === "not_applicable" ||
       (!waiting(row.status) && deriveDeliveryStatus(receipts) !== "recovering"))
@@ -1371,17 +1390,17 @@ export function commandDispatch(args: Args): void {
   const url = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
-    const p = plan(row);
+    const history = plans(row), p = history.current;
     const [mergeSha] = mergeInfo(row);
     if (!p.recovery.human_boundaries.includes(args.reason_code))
       fail("reason code is not declared in the frozen recovery plan");
-    const [adverseEntry, adverseReceipt] = latestAdverseEntry(row, p);
+    const [adverseEntry, adverseReceipt] = latestAdverseEntry(row, history);
     if (args.reason_code === "human-only-production-authentication") {
       if (!POST_MERGE_DISPATCH_STATUSES.has(row.status)) fail("production-authentication dispatch is not due");
     } else {
       if (row.status !== "recovering" || adverseReceipt === null)
         fail("recovery dispatch requires a current adverse event");
-      if (!loadValidReceipts(row, p).some((r) => r.type === "incident"))
+      if (!loadValidReceipts(row, history).some((r) => r.type === "incident"))
         fail("record impact and containment before human dispatch");
     }
     const anchor = adverseEntry ? adverseEntry.sha256 : mergeSha;

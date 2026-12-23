@@ -28,8 +28,9 @@ Write receipts under `delivery-artifacts/` and record each with
 ### Incorrect release path
 
 The approved delivery plan remains immutable. If post-merge evidence proves
-that its release path is incorrect, record one correction before any delivery
-receipt exists:
+that the effective release path is incorrect, append a correction in a new
+artifact file. Use the digest of the immediately preceding plan, starting
+with the approved plan:
 
 ```json
 {
@@ -51,13 +52,16 @@ The replacement `delivery_plan` uses the same schema as review evidence. Run:
 
 ```bash
 bun app/src/deliveryctl.ts replan \
-  <PR_URL> delivery-artifacts/<owner>--<repo>--<number>-plan-correction.json
+  <PR_URL> delivery-artifacts/<owner>--<repo>--<number>-plan-correction-<N>.json
 ```
 
 The command binds the correction to the exact ledger URL, approval refs, merge
-SHA, previous plan digest, and correction artifact digest. It refuses a second
-correction or any correction after a receipt. All later receipt validation and
-completion use the corrected effective plan while preserving the approved plan.
+SHA, previous plan digest, and correction artifact digest. Each correction
+records the number of receipts already present. Verification replays the
+chain and checks each receipt against the plan in effect when it was recorded.
+Keep every correction and receipt file intact. A replacement release path
+needs its own successful release and observation. Earlier failures and
+incidents still require evidence.
 The approved environment, monitoring requirements, recovery strategy, and
 human-only boundaries remain fixed. Never use this path to weaken delivery
 gates.

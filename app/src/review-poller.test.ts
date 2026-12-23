@@ -237,7 +237,7 @@ import { intakeRecord } from "./intakectl.ts";
 import { nowMicros } from "./lib/util.ts";
 import { readLedger, writeLedger } from "./reviewctl/core.ts";
 
-it.each([true, false])("restores only an old scope's automatic dismissal after live OPEN (full=%s)", full => {
+it.each([[true, false], [false, false], [true, true], [false, true]])("restores automatic dismissals after live OPEN (full=%s, same name=%s)", (full, sameName) => {
   const root = workspace(), path = join(root, "pull_requests");
   const scopes = [{ name: "everyone", all: true, owned: true }];
   const live = { url: url(1), state: "OPEN", isDraft: false, baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), checks: [] };
@@ -257,7 +257,7 @@ it.each([true, false])("restores only an old scope's automatic dismissal after l
       return true;
     }, own: () => { throw Error("no judge needed"); } })).queued;
   const start = () => plan({}, targets(readLedger(path), scopeExcluder(scopes), new Set()), Date.now(), () => false).start;
-  for (const override of [{ by: "human" }, { judge_scope: null }, { at: "2026-01-01T00:00:03Z" }]) {
+  for (const override of [{ judge_scope: "everyone", judge_all: true }, { by: "human" }, { judge_scope: null }, { at: "2026-01-01T00:00:03Z" }]) {
     writeLedger(path, [{ ...row, relevance: { ...row.relevance, ...override } }]);
     expect(run("OPEN")).toEqual([]);
     expect(start()).toEqual([]);
@@ -269,6 +269,10 @@ it.each([true, false])("restores only an old scope's automatic dismissal after l
   expect(start()).toEqual([]);
   store.setMap(join(root, "authored_parked"), {});
   if (full) row.intake.scope = "everyone"; // a migration has already rewritten the intake scope
+  if (sameName) {
+    row.intake.reason = "PR in review scope everyone detected by review poller";
+    if (!full) Object.assign(row.relevance, { judge_scope: "everyone", judge_all: false });
+  }
   writeLedger(path, [row]);
   expect(run("OPEN", false)).toEqual([]);
   expect(run("MERGED")).toEqual([]);
