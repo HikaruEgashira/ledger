@@ -52,6 +52,10 @@ read-only review checkouts under `repositories/`. Commit with the repository's
 normal signing and push with a normal non-force push to the PR head branch. If
 signing or authentication fails, stop and dispatch; never bypass it, and never comment about missing access on the PR.
 
+The job already sets `GHTKN_APP` to the write app: keep it for every `gh` and `git push`. The write you need is the
+only test of write access. `ghtkn auth` has no `status`: it reads the word as an app name and answers
+`app is not found in the config` while access works. Dispatch on `auth` only with the error of a refused write.
+
 ## What to do, by reason
 
 `bun app/src/authored-prs.ts list --all | grep <URL>` shows the reason.
