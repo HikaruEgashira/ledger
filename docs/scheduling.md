@@ -17,7 +17,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | --- | --- |
 | `direct-sync`、`mention-sync`、`team-poller`、`decide-gh` | 1 分 |
 | `request-sync`、`task-sync` | 10 分 |
-| `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する） | 10 分 |
+| `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は `bun install` してから再起動し、install に失敗した間は元のコードで動き続ける） | 10 分 |
 | `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
 
 `config/config.toml` の `[jobs.<name>]` で `every_seconds`、`at_hour`（`timezone` で毎日その時刻に 1 回）、`every_runs`、`enabled` を上書きできる。

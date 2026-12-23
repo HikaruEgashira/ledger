@@ -21,7 +21,7 @@ import { githubBudget } from "./lib/github-budget.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
-import { codeMoved, headOf } from "./lib/code-version.ts";
+import { headOf, restartGate } from "./lib/code-version.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
 import { nudgeTick } from "./nudge.ts";
@@ -183,9 +183,9 @@ async function autoDecideLoop() {
 const MAX_TICK_FAILURES = 5;
 async function queueLoop() {
   let failures = 0;
-  const started = headOf(ROOT);
+  const restart = restartGate(ROOT, headOf(ROOT), console.error);
   for (;;) {
-    if (codeMoved(started, headOf(ROOT))) {
+    if (restart()) {
       console.log("checkout moved to a new commit; exiting for restart");
       process.exit(0);
     }
