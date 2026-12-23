@@ -170,3 +170,16 @@ test("a PR already requested from an owner team is not mine", () => {
   expect(r).toMatchObject({ ball: "done" });
   expect(r.review_asks).toBeUndefined();
 });
+
+test.each(["CLOSED", "MERGED"])("terminal %s drafts settle at intake and on a later read", state => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/draft-terminal-`);
+  try {
+    const ledger = dir + "/pull_requests", url = "https://github.com/example-org/x/pull/105";
+    const view = () => ({ ...live, url, state, isDraft: true });
+    for (let i = 0; i < 2; i++) {
+      expect(askReviews([url], "t", ledger, view).asked).toEqual([url]);
+      expect(reviewVerdict([url], store.rows(ledger))).toBe(url + " " + state.toLowerCase());
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

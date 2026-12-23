@@ -199,4 +199,12 @@ theorem run_discharge {n : Nat} (s s' : State n) (es : List (Event n)) (i : Fin 
     · exact List.mem_cons.mpr (Or.inl (discharge_only_by_reply s t e i ho ht hto).1.symm)
     · exact List.mem_cons_of_mem _ (ih t hto hr)
 
+/-- Completion checks the observed version and obligations before and after grouping. -/
+def canClose (sameVersion waitingBefore waitingAfter memberDecision owes : Bool) : Bool :=
+  sameVersion && !waitingBefore && !waitingAfter && !memberDecision && !owes
+
+theorem close_requires_clear_group (v b a d o : Bool) :
+    canClose v b a d o = true ↔ v = true ∧ b = false ∧ a = false ∧ d = false ∧ o = false := by
+  simp [canClose, and_assoc]
+
 end Formal.Group

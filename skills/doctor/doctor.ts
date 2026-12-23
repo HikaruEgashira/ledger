@@ -8,7 +8,7 @@ import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
 import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
-import { readTasks } from "../../app/src/tasks.ts";
+import { activityMs, groups, readTasks, taskTargets, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
 const root = resolve(import.meta.dir, "../..");
@@ -27,6 +27,20 @@ function serviceState(label: string) {
   return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
 }
 interface Item { source: string; status: string; since: string | null; last_error?: string | null }
+export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> {
+  const items = new Map<string, Item>(), gs = groups(rows), by = new Map(rows.map(r => [r.id, r]));
+  for (const { url: id } of taskTargets(rows, now)) {
+    const r = by.get(id)!;
+    const times = [id, ...gs.get(id)!.members].flatMap(key => {
+      const m = by.get(key)!;
+      return [activityMs(m.activity), ...[m.progress_at, m.recorded_at, m.answer?.at, m.intake_at,
+        m.owes?.since, m.replied?.at, m.follow_up_at].map(t => Date.parse(t ?? ""))];
+    }).filter(t => Number.isFinite(t) && t <= now);
+    items.set(id, { source: "task", status: r.ball, since: times.length ? new Date(Math.max(...times)).toISOString() : null });
+  }
+  return items;
+}
+
 function owed() {
   const items = new Map<string,Item>();
   const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
@@ -42,8 +56,7 @@ function owed() {
   }
   for (const r of readAuthored()) if (["mine_changes_requested","mine_ready_to_merge"].includes(r.status))
     items.set(r.url,{ source:"authored", status:r.status, since:r.updated_at ?? null });
-  for (const r of readTasks()) if (r.ball === "triage")
-    items.set(r.url || r.id,{ source:"task", status:r.ball, since:r.synced_at || r.intake_at || null });
+  if (localConfig().tasks_respond === true) for (const [key, task] of owedTasks(readTasks())) items.set(key, task);
   return items;
 }
 export function stalled(job: Job | undefined, changed: string | null, now: number, grace: number) {

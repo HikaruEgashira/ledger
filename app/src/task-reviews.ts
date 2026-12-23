@@ -19,10 +19,9 @@ export function prUrls(values: unknown): string[] {
 /** Evaluation may recommend changes before the write. Report only a verified receipt for the current refs. */
 export function settledReview(row: Obj): string | null {
   const { status, live, change_request: cr } = row;
-  if (live?.isDraft) return null;
   if (status === "closed") return "closed";
   if (status === "merged" || status === "delivery_abandoned" || POST_MERGE_STATUSES.has(status)) return "merged";
-  if (live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
+  if (live?.isDraft || live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
   const d = row.decision;
   if (status === "ready_to_approve" && d?.action === "approve" && currentGeneration(row, d) &&
       d.head_sha === live.headRefOid && d.base_sha === live.baseRefOid && d.evidence_sha256 &&
@@ -59,7 +58,7 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
     if (prior && (POST_MERGE_STATUSES.has(prior.status) || prior.status === "delivery_abandoned")) continue;
     try {
       const l = view(url);
-      if (l.isDraft) failed.push(`${url}: draft`);
+      if (l.state === "OPEN" && l.isDraft) failed.push(`${url}: draft`);
       else if (!prior && l.state === "OPEN" && ownerTeam(l, teams)) skipped.push(url);
       else if (["OPEN", "CLOSED", "MERGED"].includes(l.state)) live.set(url, l);
       else failed.push(`${url}: ${l.state}`);
