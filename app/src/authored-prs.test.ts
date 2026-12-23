@@ -433,6 +433,7 @@ test("an answered review goes back to its reviewer before a worker may wait for 
     latestReviews: { nodes: [by("alice", "COMMENTED"), by("bob", "APPROVED")] }, reviewRequests: { nodes: requested.map((login) => ({ requestedReviewer: { __typename: "User", login } })) } });
   const run = (a: string[]) => {
     if (a[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: live() } } });
+    if (a[1] === "--paginate") return JSON.stringify([[], [{ event: "review_requested", requested_reviewer: { login: "alice" } }]]);
     posts.push(a);
     requested.push("alice");
     return "";
@@ -440,10 +441,24 @@ test("an answered review goes back to its reviewer before a worker may wait for 
   const view = () => ({ live: live(), viewer: "me", defaultMethod: "SQUASH" });
   expect(() => workerPark(path, url, "waits: approval", run)).toThrow("re-request");
   expect(readParked(path)[url]).toBeUndefined();
+  for (const note of ["本番環境の承認待ち", "waits: deployment approval"])
+    expect(workerPark(path, url, note, run).note).toBe(note);
   // Waiting on someone else is still a park.
   expect(workerPark(path, url, "waits: infra team to confirm the upgrade", run).head).toBe("h");
   expect(() => reRequest(path, url, run, () => ({ ...view(), viewer: "other" }))).toThrow("authored by the viewer");
+  for (const history of ["[]", "broken", '[[{"event":"review_requested","requested_team":{"slug":"alice"}}]]']) {
+    const volunteer = (a: string[]) => a[1] === "--paginate" ? history : run(a);
+    reRequest(path, url, volunteer, view);
+    expect(workerPark(path, url, "waits: approval", volunteer).head).toBe("h");
+  }
   expect(posts).toEqual([]);
+  const rejected = (a: string[]) => {
+    if (a[1] === "-X") throw new Error("HTTP 422");
+    return run(a);
+  };
+  reRequest(path, url, rejected, view);
+  expect(workerPark(path, url, "waits: PR approval", rejected).note).toContain("failed");
+  expect(responded(readAuthored(path)[0]!, {}, readParked(path))).toBe(true);
   reRequest(path, url, run, view);
   expect(posts).toEqual([["api", "-X", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice"]]);
   expect(readAuthored(path)[0]).toMatchObject({ status: "mine_review_requested", pending_reviewers: ["alice"] });
