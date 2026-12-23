@@ -757,7 +757,7 @@ function intakeFromTasks(path: string, only?: string): void {
     if (only && r.id !== only) continue;
     const owed = owedReviews(r);
     if (!owed.length) continue;
-    const res = askReviews(owed, r.id, undefined, undefined, ownerTeams());
+    const res = askReviews(owed, r.id, undefined, undefined, ownerTeams(), JSON.stringify([r.activity, r.review_asked_by]));
     for (const f of res.failed) console.error(`review-intake-failed\t${r.id}\t${f}`);
     for (const u of res.skipped) console.log(`review-owned-elsewhere\t${r.id}\t${u}`);
     if (!res.asked.length && !res.skipped.length) continue;

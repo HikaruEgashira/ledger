@@ -61,8 +61,8 @@ required `intake.source: "review-poller"` and `intake.scope`.
 
 For an explicit review request from the user, `intakectl add <URL> --source user --reason "<reason>" --execute`
 records the same mode with `intake.source: "user"`, a nonempty reason, and no poller scope.
-Only the supplied open, non-draft PR in the configured org is eligible. No search is performed.
-An active, required `user` entry in `review_requests` marks it as direct. For a dismissed row, a request newer than the judgment and previous user request returns that row to `candidate` after live validation. The user entry carries `reason` and `at`. The original intake, judgment, priority and evidence stay on the row. For candidate and pre-merge rows except approved, refresh the user request without changing the original scope. Reopen changes_requested and escalation as queued. Keep approval verification and error recovery in charge. Ignore approved, closed and post-merge rows, poller duplicates and older or repeated requests. Without a timestamp, an active request with the same reason is a duplicate unless dismissed. See [all states](../../../docs/review-state-machine.md).
+Only the supplied open PR in the configured org is eligible. No search is performed.
+An active, required `user` entry in `review_requests` marks it as direct. For a dismissed row, a request newer than the judgment and previous user request returns that row to `candidate` after live validation. The user entry carries `reason` and `at`. Keep intake, relevance, priority and write history. A new request on an open PR increments `request_generation`, clears prior evidence and decisions, and holds drafts until ready. A closed row can reopen after a live check. Older or identical requests and post-merge rows stay unchanged. Legacy rows and evidence default to generation zero. See [all states](../../../docs/review-state-machine.md).
 
 Poller intake sets `intake.source` (e.g. `review-poller`) and
 `intake.scope` (a `[[scopes]]` name in `config/config.toml`); consumers must key on

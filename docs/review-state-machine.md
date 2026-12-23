@@ -8,22 +8,25 @@
 
 ## 本人の URL 指定
 
-組織内の同一 URL が open・非 draft であることを再確認し、元の登録情報・判定・証跡を保ったまま本人の依頼を更新します。同じ依頼日時の再送や古い依頼は無視します。日時がないとき、担当外判定後を除き、同じ理由の有効な依頼は重複とみなします。
+組織内の同一 URL が open なら、依頼の世代を進めて判定・証跡の参照を無効にします。draft では ready まで依頼を保持します。元の登録情報・担当判定・投稿履歴は保持します。同じ依頼日時の再送や古い依頼は無視します。日時がないとき、担当外判定後を除き、同じ理由の有効な依頼は重複とみなします。
 
 | 受け付け前 | 新しい依頼の扱い |
 | --- | --- |
 | 未登録・`candidate` | `candidate` で担当判定 |
 | `dismissed` | 判定後の依頼だけ `candidate` に戻す |
 | `queued` | 未判定なら担当判定、判定済みならレビュー |
-| `reviewing`・`waiting_ci`・`ready_to_approve` | 状態を保ってレビュー対象に戻す。実行中の担当と CI・承認条件は維持 |
+| `reviewing`・`waiting_ci`・`ready_to_approve` | 再評価のため queued に戻す。CI・承認条件は維持 |
 | `changes_requested`・`escalation` | 再依頼として `queued` に戻す |
-| `approval_pending_verification`・`error` | 依頼を記録し、承認照合・障害復旧を優先 |
-| `approved`・`closed`・`completed`・`delivery_abandoned` | 変更なし |
+| `approval_pending_verification`・`error` | 依頼を記録し、未確定の書き込みは照合を優先 |
+| `approved`・`closed` | 現在 open なら再評価。現在も終了済みなら変更なし |
+| `completed`・`delivery_abandoned` | 変更なし |
 | `merged_waiting_release`・`release_in_progress`・`post_release_monitoring`・`recovering`・`recovered_monitoring` | 変更なし |
+
+承認済みの同じ head でも、新しい依頼には現在の世代の証跡が必要です。既存の承認は再投稿しません。台帳外の承認はゲート通過後にレビュー結果としてのみ扱います。デプロイの CI 待ち判定は世代・head・base・証跡ダイジェストを照合します。世代のない既存行と証跡は世代 0 です。
 
 ## 補足
 
-- 本人がレビューを依頼した正確な URL は `intakectl add --source user` で `candidate` を作成し、同じ処理で `applyLive` を実行します。担当外の行では判定と前回の本人依頼より新しい依頼に限り、同じ URL の open・非 draft を再検証し、理由と時刻を記録して `candidate` に戻します。
+- 本人がレビューを依頼した正確な URL は `intakectl add --source user` で `candidate` を作成し、同じ処理で `applyLive` を実行します。担当外の行では判定と前回の本人依頼より新しい依頼に限り、同じ URL の open を再検証し、理由と時刻を記録して `candidate` に戻します。
 - 同期の `applyLive` は、`approved`・`approval_pending_verification`・`escalation` 以外の open の行で `evaluate` をやり直し、結果に対応する status を代入します。`candidate` も対象なので、judge の前に同期されると `queued` などに進みます。judge は `relevance` のない `queued` も受け付けます。
 - `approve` と `request-changes` は status ではなく `evaluate` の結果を見ます。投稿や確認に失敗するとどの行も `error` になり、全体同期は一時障害を再試行し、中断した取り下げは GitHub で対象のレビューとコミットを読み取って照合します。確認できなければ再投稿せず、未復旧の `error` を原因ごとに調査します。調査終了後も残るエラーには通常の再試行間隔と回数上限を適用します。
 - CI 未完了だけならキューは起動を一定時間保留します。失敗が確定した依頼では他の検査が未完了でもレビューを開始し、失敗に対する修正を求めます。未完了の間は承認できません。

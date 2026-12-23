@@ -362,7 +362,9 @@ export function ghView(url: string, timeoutSec = 60): Obj {
   delete payload.statusCheckRollup;
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
   payload.authorRepliedAt = authorRepliedAt(payload);
-  delete payload.reviews;
+  // Keep just the decisive fields. latestReviews can omit the commit oid.
+  payload.reviews = (payload.reviews ?? []).map(({ author, state, commit, submittedAt }: Obj) =>
+    ({ author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
   delete payload.comments;
   return payload;
 }
@@ -580,7 +582,7 @@ export function loadArtifact(row: Obj, root = ROOT): Obj | null {
   if (sha256(payload) !== expected)
     throw new ReviewCtlError("evidence artifact changed after it was recorded");
   validateArtifact(artifact, row.url, { recorded: true });
-  return artifact as Obj;
+  return currentGeneration(row, artifact as Obj) ? artifact as Obj : null;
 }
 
 const nonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
@@ -864,9 +866,38 @@ export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, ag
   return !blocking.length || blocking.some((r: Obj) => !sameValue(r.commit, cr.head_sha));
 }
 
+/** A standing approval outside the ledger can answer a fresh review without authorizing a merge or deployment. */
+export function selfApprovedHead(row: Obj, selves = new Set<string>((localConfig().exclude_authors ?? []).map((s: string) => s.toLowerCase()))): boolean {
+  const live = row.live, head = live?.headRefOid;
+  if (!head) return false;
+  return (live.latestReviews ?? []).some((review: Obj) => {
+    const login = review.author?.login?.toLowerCase();
+    if (!selves.has(login) || review.state !== "APPROVED") return false;
+    if (review.commit?.oid) return review.commit.oid === head;
+    const last = (live.reviews ?? []).findLast((r: Obj) => r.author?.login?.toLowerCase() === login &&
+      ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state));
+    return last?.state === "APPROVED" && last.commit?.oid === head;
+  });
+}
+
+/** Rows and frozen artifacts predating request generations belong to generation zero. */
+export const currentGeneration = (row: Obj, record: Obj): boolean =>
+  (row.request_generation ?? 0) === (record.request_generation ?? 0);
+
+export function requireCurrentEvidence(row: Obj, artifact: Obj): void {
+  if (!currentGeneration(row, artifact))
+    throw new ReviewCtlError("review request changed; reread the PR and threads and record the current request_generation");
+}
+
+export function decisionFor(row: Obj, action: string, reasons: string[], now?: Micros): Obj {
+  return { action, reasons, at: timestamp(now), base_sha: row.live?.baseRefOid, head_sha: row.live?.headRefOid,
+    evidence_sha256: row.evidence_sha256, request_generation: row.request_generation ?? 0 };
+}
+
 export function hasConfirmedApproval(row: Obj, live: Obj): boolean {
   const approval = row.approval || {};
   return (
+    !!row.evidence_sha256 && currentGeneration(row, approval) &&
     sameValue(approval.base_sha, live.baseRefOid) &&
     sameValue(approval.head_sha, live.headRefOid) &&
     approval.verification === "post-approval-threads-and-live-state" &&
@@ -1046,6 +1077,26 @@ const newNames = (now: Set<string>, before: Set<string>) =>
 
 export type Event = Obj & { event: string };
 
+/** Invalidate review work without discarding the receipts needed for reconciliation and idempotency. */
+export function beginReviewRequest(row: Obj): void {
+  row.request_generation = (row.request_generation ?? 0) + 1;
+  row.evidence_path = row.evidence_sha256 = row.decision = null;
+  if (!["candidate", "dismissed", "error", "approval_pending_verification"].includes(row.status)) row.status = "queued";
+}
+
+/** Intake is not a reconciliation. Keep unresolved writes visible to recovery. */
+export function applyRequestedLive(row: Obj, live: Obj, now?: Micros): void {
+  validateLive(row, live);
+  const error = row.last_error;
+  beginReviewRequest(row);
+  applyLive(row, live, { now });
+  if (live.state === "OPEN" && (row.withdrawal?.write_outcome === "unknown" ||
+      row.change_request?.write_outcome === "unknown" || row.approval?.verification === "write-outcome-unknown")) {
+    row.status = "error";
+    row.last_error = error ?? "unknown review write outcome";
+  }
+}
+
 export function applyLive(
   row: Obj,
   live: unknown,
@@ -1065,6 +1116,7 @@ export function applyLive(
     events.push(event);
     invalidated = true;
   };
+  if (previous.state === "CLOSED" && live.state === "OPEN") invalidate({ event: "REOPENED", url: row.url });
   const baseChanged =
     !isBlank(previous.baseRefOid) &&
     !isBlank(live.baseRefOid) &&
@@ -1163,10 +1215,10 @@ export function applyLive(
   } else if (!DECIDED.has(row.status)) {
     const [action, reasons] = evaluate(row, { root: opts.root, now: opts.now });
     if (action === "approve" && hasConfirmedApproval(row, live)) {
-      row.decision = { action: "approved", reasons: [], at: timestamp(opts.now) };
+      row.decision = decisionFor(row, "approved", [], opts.now);
       row.status = "approved";
     } else {
-      row.decision = { action, reasons, at: timestamp(opts.now) };
+      row.decision = decisionFor(row, action, reasons, opts.now);
       row.status = STATUS_FOR_ACTION[action] ?? row.status;
     }
     if (action === "approve" && !hasConfirmedApproval(row, live) && previousDecision !== "approve")

@@ -9,7 +9,7 @@ import { isRelevant } from "../../../packages/core/src/review-target.ts";
 import { mergeView } from "../authored-prs.ts";
 import { localConfig } from "../lib/org.ts";
 import { exec } from "../lib/util.ts";
-import { parsePrUrl, printJson, readLedger } from "./core.ts";
+import { currentGeneration, parsePrUrl, printJson, readLedger } from "./core.ts";
 import { mergeCandidate, type View } from "./merge.ts";
 
 type Obj = Record<string, any>;
@@ -25,8 +25,11 @@ const ghApi: Api = (args, input) => {
 export function verifiedStage(row: Obj, live: Obj): "approved" | "reviewed" | null {
   if (live.state !== "OPEN" || live.isDraft) return null;
   if (!mergeCandidate(row, live)) return "approved";
-  // A head change invalidates the decision (status back to queued), so a surviving waiting_ci decision is for this head.
-  if (row.status === "waiting_ci" && row.decision?.action === "wait_ci" && row.live?.headRefOid && row.live.headRefOid === live.headRefOid) return "reviewed";
+  const d = row.decision;
+  if (row.status === "waiting_ci" && d?.action === "wait_ci" && currentGeneration(row, d) &&
+      d.evidence_sha256 && d.evidence_sha256 === row.evidence_sha256 &&
+      d.head_sha && d.head_sha === live.headRefOid && d.base_sha && d.base_sha === live.baseRefOid &&
+      row.live?.headRefOid === d.head_sha && row.live.baseRefOid === d.base_sha) return "reviewed";
   return null;
 }
 

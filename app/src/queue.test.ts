@@ -321,13 +321,14 @@ describe("takenByOther", () => {
     expect(targets([row({})], none, me).length).toBe(0);
     expect(targets([row({ review_request: { active: true } })], none, me).length).toBe(1);
   });
-  it("skips a head I already approved on GitHub, even without ledger evidence", () => {
+  it("only suppresses unrequested work on a head I approved outside the ledger", () => {
     const mine = (oid: string, login = "me") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login }, state: "APPROVED", commit: { oid } }] } });
-    expect(targets([mine("h")], none, me).length).toBe(0);
+    expect(targets([mine("h")], none, me).length).toBe(1);
+    expect(targets([{ ...mine("h"), review_request: null }], none, me)).toEqual([]);
     expect(targets([mine("old")], none, me).length).toBe(1);
     expect(targets([mine("h", "peer")], none, me).length).toBe(1);
     // gh pr view: latestReviews carries an empty commit.oid; the head is in reviews.
-    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, review_request: { active: true }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
+    const gh = (reviews: object[], latest = "APPROVED") => ({ url: T(1).url, status: "queued", relevance: { verdict: "relevant" }, live: { headRefOid: "h", author: { login: "dev" }, latestReviews: [{ author: { login: "me" }, state: latest, commit: { oid: "" } }], reviews } });
     const rev = (state: string, oid: string, login = "me") => ({ author: { login }, state, commit: { oid } });
     expect(targets([gh([rev("APPROVED", "h")])], none, me).length).toBe(0);
     expect(targets([gh([rev("APPROVED", "h"), rev("COMMENTED", "h")])], none, me).length).toBe(0);

@@ -16,6 +16,7 @@ import {
 import {
   ACTIVE_STATUSES,
   applyLive,
+  beginReviewRequest,
   DEFAULT_LEDGER,
   ghView,
   isSha,
@@ -445,7 +446,10 @@ function syncDirectRequests(
       if (event === "REQUEST_READDED" && sameValue(previous.head_sha, meta.head_sha) && !verdictSince(row, previous.observed_at))
         meta.observed_at = previous.observed_at;
       row.review_request = meta;
-      row.status = statusOnRequest(row, meta.observed_at);
+      if (ledgerAction === "existing" && meta.observed_at !== previous?.observed_at && row.live?.state === "OPEN" && ACTIVE_STATUSES.has(row.status) && !row.delivery?.merge) {
+        beginReviewRequest(row);
+      }
+      if (meta.observed_at !== previous?.observed_at) row.status = statusOnRequest(row, meta.observed_at);
       events.push({ event, ledger_action: ledgerAction, ...compactRequest(row) });
       refresh(row);
     }

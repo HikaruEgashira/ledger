@@ -87,6 +87,7 @@ function writeArtifact(row: Obj, rule: Rule, updatedAt: string): string {
     url: row.url,
     base_sha: row.live.baseRefOid,
     head_sha: row.live.headRefOid,
+    request_generation: row.request_generation ?? 0,
     reviewed_at: now,
     verdict: "approve",
     deterministic: true,

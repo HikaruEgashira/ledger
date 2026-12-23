@@ -5,6 +5,7 @@ Store one JSON object per PR under `review-artifacts/`.
 ```json
 {
   "schema_version": 1,
+  "request_generation": 0,
   "url": "https://github.com/<org>/example/pull/123",
   "base_sha": "40-hex-character SHA",
   "head_sha": "40-hex-character SHA",

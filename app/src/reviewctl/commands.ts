@@ -15,6 +15,9 @@ import { handOff } from "../escalation.ts";
 import { cachedViewer, readCache, writeCache, type Cache } from "./monitor-cache.ts";
 import {
   applyLive,
+  decisionFor,
+  requireCurrentEvidence,
+  selfApprovedHead,
   WITHDRAWAL_STARTED,
   approvalBody,
   DEFAULT_LEDGER,
@@ -176,6 +179,7 @@ export function commandRecord(args: Args): void {
   const decision = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
+    requireCurrentEvidence(row, artifact);
     const pendingApproval = row.approval?.verification === "pending";
     if (row.status === "approval_pending_verification" || pendingApproval) {
       const prior = { path: row.evidence_path, sha: row.evidence_sha256 };
@@ -191,6 +195,10 @@ export function commandRecord(args: Args): void {
     }
     const approval: Obj = row.approval || {};
     const live: Obj = row.live || {};
+    if (live.state !== "OPEN" || live.isDraft || artifact.head_sha !== live.headRefOid || artifact.base_sha !== live.baseRefOid) {
+      if (pendingApproval) writeLedger(args.ledger, rows);
+      throw new ReviewCtlError("review requires an open non-draft PR with matching refs");
+    }
     const refsMatch =
       sameValue(approval.base_sha, live.baseRefOid) && sameValue(approval.head_sha, live.headRefOid);
     const pendingConfirmation = refsMatch && approval.verification === "pending";
@@ -233,7 +241,7 @@ export function commandRecord(args: Args): void {
         row.status = "approved";
         approval.verified_at = timestamp();
         approval.verification = "post-approval-threads-and-live-state";
-        approval.verified_evidence_sha256 = digest;
+        Object.assign(approval, { verified_evidence_sha256: digest, request_generation: row.request_generation ?? 0 });
         row.approval = approval;
         chmodSync(path, 0o444);
       }
@@ -250,7 +258,7 @@ export function commandRecord(args: Args): void {
       action = "approved";
       row.status = "approved";
       approval.verified_at = timestamp();
-      approval.verified_evidence_sha256 = digest;
+      Object.assign(approval, { verified_evidence_sha256: digest, request_generation: row.request_generation ?? 0 });
       row.approval = approval;
       chmodSync(path, 0o444);
     } else {
@@ -258,7 +266,7 @@ export function commandRecord(args: Args): void {
       delete map.wait;
       row.status = map[action] ?? row.status;
     }
-    row.decision = { action, reasons, at: timestamp() };
+    row.decision = decisionFor(row, action, reasons);
     writeLedger(args.ledger, rows);
     return row.decision;
   });
@@ -316,6 +324,11 @@ export function commandApprove(args: Args): void {
       throw new ExitCode(2);
     }
     if (sameRefs && approval.verification === "post-approval-threads-and-live-state") {
+      writeLedger(args.ledger, rows);
+      printJson({ action: "already_approved", url: row.url });
+      return null;
+    }
+    if (selfApprovedHead(row)) {
       writeLedger(args.ledger, rows);
       printJson({ action: "already_approved", url: row.url });
       return null;
@@ -423,9 +436,8 @@ export function commandApprove(args: Args): void {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError(row.last_error);
     }
-    row.live = post;
-    row.last_synced_at = timestamp();
-    row.status = "approval_pending_verification";
+    applyLive(row, post);
+    if (post.state === "OPEN" && !post.isDraft) row.status = "approval_pending_verification";
     row.last_error = null;
     writeLedger(args.ledger, rows);
     return { events, headSha, url: row.url };
@@ -484,6 +496,7 @@ export function commandRequestChanges(args: Args): void {
       );
     }
     if (same && previous.write_outcome === "confirmed" && previous.verification === "confirmed") {
+      if (args.execute && !unreadReply(row)) previous.request_generation = row.request_generation ?? 0;
       writeLedger(args.ledger, rows);
       printJson({ action: "already_requested", url: row.url });
       return null;
@@ -509,6 +522,7 @@ export function commandRequestChanges(args: Args): void {
       if (!(e instanceof ReviewCtlError)) throw e;
       row.status = "error";
       row.change_request = {
+        request_generation: row.request_generation ?? 0,
         base_sha: baseSha,
         head_sha: headSha,
         body_sha256: bodyDigest,
@@ -537,10 +551,10 @@ export function commandRequestChanges(args: Args): void {
         }
       }
       if (standing) {
-        row.live = standing;
-        row.last_synced_at = timestamp();
-        row.status = "changes_requested";
+        applyLive(row, standing);
+        if (standing.state === "OPEN" && !standing.isDraft) row.status = "changes_requested";
         row.change_request = {
+          request_generation: row.request_generation ?? 0,
           base_sha: baseSha,
           head_sha: headSha,
           body_sha256: bodyDigest,
@@ -574,6 +588,7 @@ export function commandRequestChanges(args: Args): void {
     }
     if (response === null) throw new Error("AssertionError");
     row.change_request = {
+      request_generation: row.request_generation ?? 0,
       base_sha: baseSha,
       head_sha: headSha,
       body_sha256: bodyDigest,
@@ -603,9 +618,8 @@ export function commandRequestChanges(args: Args): void {
       writeLedger(args.ledger, rows);
       throw new ReviewCtlError(row.last_error);
     }
-    row.live = post;
-    row.last_synced_at = timestamp();
-    row.status = "changes_requested";
+    applyLive(row, post);
+    if (post.state === "OPEN" && !post.isDraft) row.status = "changes_requested";
     row.change_request.verification = "confirmed";
     row.last_error = null;
     writeLedger(args.ledger, rows);
@@ -807,22 +821,10 @@ export function commandWithdraw(args: Args): void {
     if (refsChanged) {
       withdrawal.observed_base_sha = post.baseRefOid;
       withdrawal.observed_head_sha = post.headRefOid;
-      events.push(...applyLive(row, post));
-      row.evidence_path = null;
-      row.evidence_sha256 = null;
-      row.last_error = null;
-      writeLedger(args.ledger, rows);
-    } else {
-      row.live = post;
-      row.last_synced_at = timestamp();
-      row.evidence_path = null;
-      row.evidence_sha256 = null;
-      const [action, reasons] = evaluate(row);
-      row.decision = { action, reasons, at: timestamp() };
-      row.status = STATUS_FOR_ACTION[action] ?? row.status;
-      row.last_error = null;
-      writeLedger(args.ledger, rows);
     }
+    row.evidence_path = row.evidence_sha256 = row.decision = null;
+    events.push(...applyLive(row, post));
+    writeLedger(args.ledger, rows);
     return {
       events,
       result: {
@@ -888,7 +890,7 @@ export function commandReconcile(args: Args): void {
     row[key] = record;
     row.last_error = null;
     const [action, reasons] = evaluate(row);
-    row.decision = { action, reasons, at: timestamp() };
+    row.decision = decisionFor(row, action, reasons);
     row.status = STATUS_FOR_ACTION[action] ?? row.status;
     writeLedger(args.ledger, rows);
     return { events, url: row.url };
@@ -913,6 +915,7 @@ export function commandRecover(args: Args): void {
     const approval: Obj = row.approval || {};
     if (approval.verification !== "post-approval-threads-and-live-state")
       throw new ReviewCtlError("row has no confirmed approval to recover");
+    requireCurrentEvidence(row, artifact);
     const live = ghView(row.url);
     validateLive(row, live);
     if (
@@ -944,15 +947,14 @@ export function commandRecover(args: Args): void {
       printJson({ action: "recover_not_written", execute: false, outcome, url: row.url });
       return null;
     }
-    row.live = live;
-    row.last_synced_at = timestamp();
+    applyLive(row, live);
     row.last_error = null;
     const [path, rel] = freezeArtifact(workPath, workRel, payload);
     row.evidence_path = rel;
     row.evidence_sha256 = digest;
     if (!("recoveries" in approval)) approval.recoveries = [];
     approval.recoveries.push(previous);
-    if (approvalLive) approval.verified_evidence_sha256 = digest;
+    if (approvalLive) Object.assign(approval, { verified_evidence_sha256: digest, request_generation: row.request_generation ?? 0 });
     else {
       approval.verification = "write-rejected";
       delete approval.verified_evidence_sha256;
@@ -964,7 +966,7 @@ export function commandRecover(args: Args): void {
       row.status = "approved";
       chmodSync(path, 0o444);
     } else row.status = STATUS_FOR_ACTION[action] ?? "queued";
-    row.decision = { action, reasons, at: timestamp() };
+    row.decision = decisionFor(row, action, reasons);
     writeLedger(args.ledger, rows);
     return { action, outcome, reasons, url: row.url };
   });

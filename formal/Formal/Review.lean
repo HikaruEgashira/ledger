@@ -393,18 +393,18 @@ theorem requested_not_excluded (rs : List Request) (f : ScopeFacts) (h : request
   simp [requestedExcluded, h]
 
 /-- Ledger statuses as a new request sees them. -/
-inductive RowStatus | queued | changesRequested | humanRequired | merged | closed | other
+inductive RowStatus | queued | approved | changesRequested | humanRequired | merged | closed | other
   deriving DecidableEq, Repr
 
 /-- `reopenOnRequest`: a request after my verdict reopens the row; merged and closed rows stay. -/
 def reopenOnRequest : RowStatus → RowStatus
-  | .changesRequested | .humanRequired => .queued
+  | .approved | .changesRequested | .humanRequired => .queued
   | s => s
 
 /-- Spec RQ20: when the author re-requests me after my verdict (yellow again), the row is owed a review again. -/
-theorem rerequest_reopens (s : RowStatus) (h : s = .changesRequested ∨ s = .humanRequired) :
+theorem rerequest_reopens (s : RowStatus) (h : s = .approved ∨ s = .changesRequested ∨ s = .humanRequired) :
     reopenOnRequest s = .queued := by
-  rcases h with rfl | rfl <;> rfl
+  rcases h with rfl | rfl | rfl <;> rfl
 
 /-- Spec RQ21: a re-request never reopens a merged or closed PR. -/
 theorem rerequest_keeps_finished (s : RowStatus) (h : s = .merged ∨ s = .closed) : reopenOnRequest s = s := by
@@ -516,6 +516,14 @@ theorem requested_reviewed (rs : List Request) (p : Peers) (f : TargetFacts) (hq
     (he : f.excluded = false) (hd : f.draft = false) (ha : f.admitted = admitted rs p) (hr : requested rs = true)
     (hj : f.relevant = true) (hs : settled f = false) : targetKind f = some .review := by
   rw [review_iff]; exact ⟨hq, he, hd, hj, by simp [ha, admitted, hr], hs⟩
+
+/-- Absent generations are zero. A decision binds a request, both refs and the evidence digest. -/
+def currentDecision (generation decisionGeneration : Nat) (sameHead sameBase sameEvidence : Bool) : Bool :=
+  generation == decisionGeneration && sameHead && sameBase && sameEvidence
+
+theorem old_decision_invalid (n : Nat) (head base evidence : Bool) :
+    currentDecision (n + 1) n head base evidence = false := by
+  simp [currentDecision]
 
 /-- Each input is a verified verdict or a terminal PR. Missing and unresolved rows are false. -/
 def taskSettled (pendingIntake : Bool) (results : List Bool) : Bool :=

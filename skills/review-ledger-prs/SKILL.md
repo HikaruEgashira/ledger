@@ -287,7 +287,7 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    rollback or other recovery path, and true human-only recovery boundaries.
    Include this delivery plan in the evidence artifact.
 
-6. Write one JSON evidence artifact under `review-artifacts/`, then record it:
+6. Read the row before reviewing. Include its `request_generation` (default 0) in the artifact. If the generation changes, review the current diff and conversations again. Write one JSON evidence artifact under `review-artifacts/`, then record it:
 
    ```bash
    bun app/src/reviewctl/cli.ts record \
