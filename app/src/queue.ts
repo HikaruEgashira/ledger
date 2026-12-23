@@ -721,7 +721,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.session_id = resume ?? crypto.randomUUID();
         const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
-        const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
+        const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url,
+          ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope } : {}), ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
         const access = accessEnv(job, cfg);
         const args = runnerFor(command).shellEnv(command, { ...marks, ...access });
         const env: NodeJS.ProcessEnv = {

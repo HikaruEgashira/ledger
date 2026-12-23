@@ -818,14 +818,18 @@ export function unsupportedChangeRequest(row: Obj, reasons: string[], root = ROO
   return reasons.length === 1 && reasons[0] === "review evidence requests changes" && (!artifact || !blockingFindings(artifact).length);
 }
 
-/** Actions timestamps have second precision. Order tied runs numerically, then attempts, then start before finish. */
+/** Numeric Actions run ID, then attempt. Queue time does not order overlapping completions. */
+export function compareReleaseRuns(a: Obj, b: Obj): number {
+  const left = String(a.release_id), right = String(b.release_id);
+  return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0) ||
+    (a.release_attempt ?? 0) - (b.release_attempt ?? 0);
+}
+
+/** Actions timestamps have second precision. Break ties by run, attempt and event. */
 export function compareReceipts(a: Obj, b: Obj): number {
   const elapsed = parseTime(a.observed_at) - parseTime(b.observed_at);
   if (elapsed || a.type !== "release" || b.type !== "release") return elapsed;
-  const left = String(a.release_id), right = String(b.release_id);
-  return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0) ||
-    (a.release_attempt ?? 0) - (b.release_attempt ?? 0) ||
-    Number(b.status === "started") - Number(a.status === "started");
+  return compareReleaseRuns(a, b) || Number(b.status === "started") - Number(a.status === "started");
 }
 
 export function deriveDeliveryStatus(receipts: unknown): string {

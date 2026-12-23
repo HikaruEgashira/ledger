@@ -745,3 +745,60 @@ test("an additional reviewer does not hide work after an approval", () => {
   expect(classify({ ...base, unresolvedThreads: true }, reviewers)).toBe("unresolved_threads");
   expect(classify(base, reviewers)).toBe("review_requested");
 });
+
+import { plan as queuePlan } from "./queue.ts";
+
+test.each(["Hold", "question"])("finds a reply pushed out of the first page during %s and starts once", kind => {
+  const root = mkdtempSync(pj(tmpdir(), "reply-")), path = pj(root, "authored_prs");
+  const url = "https://github.com/acme/app/pull/1", at = "2026-01-01T00:00:00Z";
+  const bot = { createdAt: "2026-01-03T00:00:00Z", author: { __typename: "Bot", login: "ci" } };
+  const live = { ...base, url, state: "OPEN", headRefOid: "h", number: 1, repository: { nameWithOwner: "acme/app" }, author: { login: "me" },
+    comments: { pageInfo: { hasPreviousPage: true, startCursor: "older" }, nodes: Array(20).fill(bot) } };
+  const wait = { head: "h", at, reason: "q", follow_up_at: null, note: "Hold", comment_ids: [] };
+  store.setMap(pj(root, kind === "Hold" ? "authored_parked" : "authored_dispatched"), { [url]: wait });
+  const starts = () => queuePlan({}, authoredTargets(readAuthored(path), readDispatched(path), {}, readParked(path))
+    .map(t => ({ ...t, kind: "authored" as const })), Date.now(), () => false).start;
+  let calls = 0;
+  const run = (args: string[]) => {
+    calls++;
+    const prior = { ...bot, id: "human", createdAt: "2026-01-02T00:00:00Z", author: { __typename: "User", login: "robot-bot" } };
+    const pr = args.includes("cursor=older") ? { headRefOid: "h", comments: { nodes: [prior], pageInfo: { hasPreviousPage: true, startCursor: "stop" } } } : live;
+    return JSON.stringify({ data: { repository: { pullRequest: pr } } });
+  };
+  expect(check(path, url, true, run)).toBe(1);
+  expect(calls).toBe(2);
+  expect(starts()).toHaveLength(1);
+  expect(check(path, url, false, run)).toBe(START_AUTHORED);
+  park(path, url, "wait", true);
+  expect(check(path, url, true, run)).toBe(0);
+  expect(starts()).toEqual([]);
+});
+
+test("a configured User account cannot answer a question by comment or review", () => {
+  const author = { __typename: "User", login: "Automation" }, at = "2026-01-02T00:00:00Z";
+  const live = { ...base, url: "u", headRefOid: "h", repository: { nameWithOwner: "acme/app" },
+    comments: { nodes: [{ author, createdAt: at }] }, latestReviews: { nodes: [{ author, state: "COMMENTED", submittedAt: at }] } };
+  expect(toRow(live, "").commented_at).toBe(at);
+  expect(toRow(live, "", {}, new Set(["automation"])).commented_at).toBeUndefined();
+});
+
+test("comment pagination stops at the wait second, checks split IDs and rejects a changed head", () => {
+  const root = mkdtempSync(pj(tmpdir(), "reply-boundary-")), path = pj(root, "authored_prs");
+  const url = "https://github.com/acme/app/pull/1", at = "2026-01-02T00:00:00Z";
+  const comment = (id: string, createdAt = at) => ({ id, createdAt, author: { __typename: "User", login: "alice" } });
+  const live = { ...base, url, state: "OPEN", headRefOid: "h", number: 1, repository: { nameWithOwner: "acme/app" }, author: { login: "me" } };
+  const page = (nodes: any[], startCursor: string, headRefOid = "h") => JSON.stringify({ data: { repository: { pullRequest: {
+    ...live, headRefOid, comments: { nodes, pageInfo: { hasPreviousPage: true, startCursor } },
+  } } } });
+  store.setMap(pj(root, "authored_parked"), { [url]: { head: "h", at, note: "Hold", follow_up_at: null, comment_ids: ["known"] } });
+  const first = page([comment("known")], "before");
+  const run = (older: string) => {
+    const pages = [first, older];
+    return check(path, url, true, () => pages.shift()!);
+  };
+  expect(run(page([comment("old", "2026-01-01T23:59:59Z")], "done"))).toBe(0);
+  expect(() => run(page([comment("new")], "done", "moved"))).toThrow("PR changed");
+  expect(humanHold(readAuthored(path)[0], readParked(path))).toBe(true);
+  expect(run(page([comment("new")], "done"))).toBe(1);
+  expect(readAuthored(path)[0].comment_ids).toEqual(["known", "new"]);
+});

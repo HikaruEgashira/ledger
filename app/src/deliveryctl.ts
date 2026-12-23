@@ -27,6 +27,7 @@ import {
   DEFAULT_LEDGER,
   UNAVAILABLE_RE,
   compareReceipts,
+  compareReleaseRuns,
   deliveryPlanDigest,
   deriveDeliveryStatus,
   findRow,
@@ -693,9 +694,22 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   const prior = previous?.status === "started" ? previous : null;
   const listed = githubReleaseRuns(row.repository, p.release.identifier, runCache);
   const matches = (r: Obj) => !!prior && String(r.databaseId) === prior.release_id && r.attempt === prior.release_attempt;
-  const start = (r: Obj) => r.attempt > 1 && r.startedAt ? r.startedAt : r.createdAt;
-  const startEvent = (r: Obj) => ({ type: "release", status: "started", observed_at: start(r), release_id: String(r.databaseId), release_attempt: r.attempt });
-  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && (!previous || compareReceipts(startEvent(r), previous) > 0));
+  const start = (r: Obj) => r.startedAt || r.createdAt;
+  const event = (r: Obj, status: "started" | "succeeded") => ({
+    type: "release", status, observed_at: status === "started" ? start(r) : r.updatedAt,
+    release_id: String(r.databaseId), release_attempt: r.attempt,
+  });
+  // A newer run can already be queued or running when its predecessor fails.
+  // It must finish later and contain the merge, even if its start predates the failure.
+  const successor = (r: Obj) => {
+    if (!previous) return true;
+    if (previous.status !== "failed") return compareReceipts(event(r, "started"), previous) > 0;
+    if (r.status !== "completed" || r.conclusion !== "success") return false;
+    const finish = event(r, "succeeded");
+    return compareReleaseRuns(finish, previous) > 0 && time(start(r)) <= time(r.updatedAt) &&
+      compareReceipts(finish, previous) > 0;
+  };
+  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && successor(r));
   if (prior) {
     const pinned = listed.find(matches) ?? githubRun(row, prior.release_id, prior.release_attempt);
     if (!matches(pinned)) fail("cannot verify the previously started release attempt");
@@ -703,11 +717,9 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
     if (!supersededRun(pinned)) runs = [pinned];
     else runs.push({ ...pinned, createdAt: pinned.createdAt ?? prior.observed_at });
   }
-  // A failed release remains in the audit trail. Only look for a subsequent success,
-  // without replaying every failing run or fabricating recovery/observation evidence.
-  if (previous?.status === "failed") runs = runs.filter(r => r.status === "completed" && r.conclusion === "success");
-  runs.sort((a, b) => compareReceipts(startEvent(a), startEvent(b)));
-  if (previous?.status === "failed") runs.reverse(); // Prefer one common successful successor.
+  runs.sort((a, b) => previous?.status === "failed"
+    ? compareReceipts(event(b, "succeeded"), event(a, "succeeded"))
+    : compareReceipts(event(a, "started"), event(b, "started")));
   let cancelled: Obj | undefined;
   for (const run of runs) {
     fetchCommits(row, [mergeSha, String(run.headSha)], fetched);
@@ -722,7 +734,11 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
       continue;
     }
     if (cancelled && time(start(run)) < time(start(cancelled))) continue;
-    if (!matches(run)) recordReceipt(ledger, row.url, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
+    if (run.status === "queued" && !run.startedAt) return null;
+    // A previous pass may have persisted the overlapping start before
+    // verification of the finish failed. The failure is still the latest event.
+    if (!entries.some(e => e.type === "release" && e.status === "started" && e.release_id === String(run.databaseId) && e.release_attempt === run.attempt))
+      recordReceipt(ledger, row.url, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
     if (run.status !== "completed") return null;
     const final = run.conclusion === "success" ? "succeeded" : "failed";
     const receipt = releaseReceipt(row, p, mergeSha, run, final, run.updatedAt);

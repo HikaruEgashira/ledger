@@ -23,6 +23,9 @@ launchd_label_prefix = "com.example"
 # Optional: queue your own PRs whose ball is with you (CI failed, conflicts, reviewer responded, no reviewer)
 # and answer them with skills/respond-authored-prs/SKILL.md using worker_command.
 # authored_respond = true
+# GitHub User accounts operated by automation. Their comments and reviews do not end a Hold or question.
+# Exact logins, case-insensitive. Defaults to an empty list.
+# authored_machine_accounts = ["example-ci"]
 # Optional: treat work-tool items as tasks on the same queue (skills/sync-tasks, skills/respond-tasks).
 # Each tool is a connector under skills/sources/<name>/SOURCE.md reached through its MCP server; add a directory to add a tool.
 # review axis = someone asked you; respond axis = you asked someone. Workers reply/update fully automatically.

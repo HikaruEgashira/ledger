@@ -23,7 +23,7 @@ Only these reach the human; everything else is carried out with the recommended 
 | `cost` | New spend over 100 USD/month (`--monthly-usd` estimate). Security measures (GuardDuty, Security Hub, ...) at or under it are enabled without asking |
 | `irreversible` | Deleting data, transfer, making something public |
 | `policy` | A direction the user has not set and no plan settles |
-| `auth` | The user's own authentication, and any access the worker lacks (re-auth, permission, SSO, sandbox denial): never reply about it in the source |
+| `auth` | Only authentication the user must perform personally or a new permission or SSO grant. Record temporary signing or access failures with `--ball mine --blocked-on <source-or-tool>` for automatic retry. Never bypass controls or reply about access in the source |
 | `others` | Other people's property |
 
 Before dispatching, search the existing plans (roadmap issues, plan issues under `plan_owners`):

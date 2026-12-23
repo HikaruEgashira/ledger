@@ -11,7 +11,7 @@ A task with `for` belongs to that watched person: never post, comment, review or
 
 A task with `via: "keyword"` was found by a keyword search, not addressed to me: nobody asked me there. Never reply, react, draft, comment or join anything in the source for it, even when you could help. Record it `done` with a one-line note as the connector's "Act" says, and stop. A posted reply cannot be taken back.
 
-Missing access is never the counterpart's business: when a login or connector needs re-authentication, a permission or SSO grant refuses, or the sandbox denies a tool you need, post, reply, react, draft or comment nothing about it in the source. When the source's own connector (MCP server, `gh`) is unreachable or unauthenticated, `record <ID> --ball mine --blocked-on <source> --note "接続不可: <tool> (<what is blocked>)"` and stop: the task is sent again on its own once a sync reaches that source. When a tool with no connector under `skills/sources` is missing (e.g. the viewer of a linked document), name that tool: `--blocked-on google-docs`; the task is sent again a day later. Dispatch to the human with `--kind auth` only for other access (a permission or SSO grant to request), naming what failed and what it blocks, and stop.
+Missing access is never the counterpart's business: when a login or connector needs re-authentication, a permission or SSO grant refuses, or the sandbox denies a tool you need, post, reply, react, draft or comment nothing about it in the source. When the source's own connector (MCP server, `gh`) is unreachable or unauthenticated, `record <ID> --ball mine --blocked-on <source> --note "接続不可: <tool> (<what is blocked>)"` and stop: the task is sent again on its own once a sync reaches that source. When a tool with no connector under `skills/sources` is missing (e.g. the viewer of a linked document), name that tool: `--blocked-on google-docs`; the task is sent again a day later. Dispatch to the human with `--kind auth` only when the user must authenticate personally or obtain a new permission or SSO grant, naming what failed and what it blocks, and stop.
 
 The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md` first and follow its "Act" section for how to reply and what must stay a draft there. Use that connector's MCP server for the item.
 
@@ -90,7 +90,7 @@ A `triage` task is an item with new activity that nobody has judged yet. Before 
 
 Every message I post in a conversation answers a message there that asks me something, or follows up my own ask when it is due. Name that message before posting. When there is none (people discussing, a progress update nobody asked for, a PR that merged on a topic someone once mentioned), post nothing and record the outcome in `--note`.
 
-- `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM as in "Logs asked of me", create or update a ticket). Reply where the request was made, as the connector says.
+- `review` (someone asked me): do what is asked when it is within the user's role and reversible (answer a question from code and docs, check a PR or config, check logs in SIEM, create or update a ticket). Reply where the request was made, as the connector says.
 - `respond` (I asked someone): if they replied, react (answer their question, confirm, close the loop); if my own last message promised to look into a fix (検討します, 対応します), that is mine: open the PR as in "Proactive pull requests" instead of waiting. If nothing came back by the timer, follow "Before a follow-up" below; for pending PR reviews, check status only. For other requests still open on their side, send one short follow-up. Never more than one follow-up per timer. Write it as a question about where things stand (e.g. 「アクセス申請の状況はいかがでしょうか」); never label it 催促, リマインド or 念のため, which reads as rude.
 
 ## Before a follow-up
@@ -155,7 +155,7 @@ When the request is a code or configuration change (add an allowlist entry, fix 
 
 1. Work in `respond-workspaces/<owner>/<repo>-task-<short id>` (gitignored): clone the repository there, branch from the default branch, never touch the read-only `repositories/` checkouts.
 2. Make the smallest change the evidence justifies, following the repository's own instructions (CLAUDE.md/AGENTS.md, CODEOWNERS, PR template). A change that "might help" is a hypothesis and does not ship. Narrow anything broad (an IP range, a permission) to what the evidence supports, and say so in the PR.
-3. Commit with the repository's normal signing and push with a normal non-force push to the new branch. If signing or authentication fails, dispatch; never bypass it.
+3. Commit with the repository's normal signing and push with a normal non-force push to the new branch. Never bypass signing or authentication. For a temporary failure, use `record <ID> --ball mine --blocked-on <source-or-tool> --note "<what failed>"` as above for automatic retry. Dispatch with `--kind auth` only when the user must authenticate personally or obtain a new grant.
 4. Open the PR as the user (`GHTKN_APP=<write_app> gh pr create`), ready, not draft. Title `type(scope): subject`. Body in Japanese, a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why` (with the request's links), `## What changed`, `## Scope`, `## Blast Radius`, `## Verification`. Apply the required labels. Follow the owner's [review request policy](../respond-authored-prs/SKILL.md#stacks).
 5. Reply where the request was made with the PR link, `link` the PR to this task, and record `theirs` with a follow-up.
 
@@ -177,7 +177,7 @@ Follow [references/human-decisions.md](references/human-decisions.md) with `<ctl
 
 ### Recheck of an open question
 
-A task whose ball is already `human` with an unanswered `question` is rechecked after two days or once new source activity has been quiet for ten minutes. The question and options remain visible until resolved or replaced. A new message does not authorize an action that requires the user's answer. Read the source and what it links to again, live, and judge whether the question still stands:
+A task whose ball is already `human` with an unanswered `question` is rechecked after two days or once new source activity has been quiet for one minute. The question and options remain visible until resolved or replaced. A new message does not authorize an action that requires the user's answer. Read the source and what it links to again, live, and judge whether the question still stands:
 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.

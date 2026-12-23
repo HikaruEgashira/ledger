@@ -231,3 +231,53 @@ describe("poll", () => {
     expect(() => poll({ ...base(workspace()), gh })).toThrow("GraphQL rate limit low; skipping until next poll");
   });
 });
+
+import { plan, scopeExcluder, targets } from "./queue.ts";
+import { intakeRecord } from "./intakectl.ts";
+import { nowMicros } from "./lib/util.ts";
+import { readLedger, writeLedger } from "./reviewctl/core.ts";
+
+it.each([true, false])("restores only an old scope's automatic dismissal after live OPEN (full=%s)", full => {
+  const root = workspace(), path = join(root, "pull_requests");
+  const scopes = [{ name: "everyone", all: true, owned: true }];
+  const live = { url: url(1), state: "OPEN", isDraft: false, baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), checks: [] };
+  const row = intakeRecord(url(1), 50, "PR in review scope team detected by review poller", live, nowMicros(), "review-poller", "team");
+  Object.assign(row, { status: "dismissed", relevance: { verdict: "dismissed", by: "agent", at: "2026-01-01T00:00:01Z" } });
+  const judge = { url: row.url, head: live.headRefOid, kind: "judge", session_id: "session" };
+  store.append(join(root, "runs"), { ...judge, event: "start", at: "2026-01-01T00:00:00Z" },
+    { ...judge, event: "exit", at: "2026-01-01T00:00:02Z" });
+  store.setMap(join(root, "poller_heads"), { [row.url]: live.headRefOid });
+  for (const key of ["poller_last_poll", "poller_last_full_sweep"]) store.setDoc(join(root, key), new Date().toISOString());
+  const run = (state: string, all = true) => JSON.parse(poll({ root, orgName: ORG, full,
+    config: { scopes: [{ ...scopes[0], all, ...(!all ? { repo: ORG + "/repo" } : {}) }] },
+    gh: fakeGh([{ a: [[row.url, live.headRefOid]] }]).gh,
+    enqueue: (_, scope) => {
+      const rows = readLedger(path);
+      if (refreshOwnedScope(rows[0], scope, { all, root, view: () => ({ ...live, state }) })) writeLedger(path, rows);
+      return true;
+    }, own: () => { throw Error("no judge needed"); } })).queued;
+  const start = () => plan({}, targets(readLedger(path), scopeExcluder(scopes), new Set()), Date.now(), () => false).start;
+  for (const override of [{ by: "human" }, { judge_scope: null }, { at: "2026-01-01T00:00:03Z" }]) {
+    writeLedger(path, [{ ...row, relevance: { ...row.relevance, ...override } }]);
+    expect(run("OPEN")).toEqual([]);
+    expect(start()).toEqual([]);
+  }
+  store.setRows(join(root, "authored_prs"), [{ url: row.url, head_sha: live.headRefOid }]);
+  store.setMap(join(root, "authored_parked"), { [row.url]: { head: live.headRefOid, note: "Hold", follow_up_at: null } });
+  writeLedger(path, [row]);
+  expect(run("OPEN")).toEqual([]);
+  expect(start()).toEqual([]);
+  store.setMap(join(root, "authored_parked"), {});
+  if (full) row.intake.scope = "everyone"; // a migration has already rewritten the intake scope
+  writeLedger(path, [row]);
+  expect(run("OPEN", false)).toEqual([]);
+  expect(run("MERGED")).toEqual([]);
+  expect(start()).toEqual([]);
+  expect(run("OPEN")).toEqual([row.url]);
+  expect(start()).toMatchObject([{ url: row.url, scope: "everyone", requested: true }]);
+  expect(start()[0].kind).toBeUndefined();
+  const [reviewed] = readLedger(path);
+  writeLedger(path, [{ ...reviewed, status: "approved" }]);
+  expect(run("OPEN")).toEqual([]);
+  expect(start()).toEqual([]);
+});

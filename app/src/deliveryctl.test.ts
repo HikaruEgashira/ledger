@@ -1133,3 +1133,60 @@ esac
     expect(run("record", URL, claim({ deploy_not_started: undefined }))).toBe(0);
   });
 });
+
+it.each([
+  ["queued before failure", 8, 70, 60, true],
+  ["overlapping", 8, 85, 60, true],
+  ["finished before failure", 8, 85, 82, false],
+  ["older run finishing late", 6, 85, 60, false],
+  ["new run missing the merge", 9, 85, 60, false],
+  ["same run retried", 7, 75, 60, true],
+] as const)("orders successful releases by run and completion (%s)", (_, databaseId, start, finish, accepted) => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  const first = { attempt: 1, databaseId: 7, headSha, createdAt: ago(100), startedAt: ago(95), updatedAt: ago(80),
+    workflowName: "deploy", status: "completed", conclusion: "failure", url: "u" };
+  const next = { ...first, databaseId, attempt: databaseId === 7 ? 2 : 1,
+    headSha: databaseId === 9 ? git("rev-parse", "HEAD~1") : headSha,
+    createdAt: databaseId === 7 ? first.createdAt : ago(90), startedAt: ago(start), updatedAt: ago(finish), conclusion: "success", url: "v" };
+  for (const r of [first, next])
+    writeFileSync(join(root, "run-" + r.databaseId + "-" + r.attempt + ".json"), JSON.stringify({ ...r, url: r.url + "/attempts/" + r.attempt }));
+  writeFileSync(join(root, "runs.json"), JSON.stringify([next, first]));
+  expect(run("due", "--auto")).toBe(0);
+  const [row] = readLedger(ledger);
+  expect(row.status).toBe(accepted ? "post_release_monitoring" : "recovering");
+  if (accepted) {
+    expect(row.delivery.receipts.map((r: any) => r.observed_at)).toEqual([first.startedAt, first.updatedAt, next.startedAt, next.updatedAt]);
+    expect(queuePlan({}, deliveryTargets([row]), Date.now(), () => false).start[0].kind).toBe("delivery");
+    expect(run("complete", URL)).toBe(2);
+    expect(lastJson().missing).toContain("incident impact and containment receipt");
+  }
+  expect(run("due", "--auto")).toBe(0);
+  expect(readLedger(ledger)[0].delivery.receipts).toEqual(row.delivery.receipts);
+});
+
+it("waits for the real start of a queued run, then reconciles its overlapping successor on the next pass", () => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  const queued = { attempt: 1, databaseId: 7, headSha, createdAt: ago(100), workflowName: "deploy", status: "queued", url: "u" };
+  const first = { ...queued, startedAt: ago(95), updatedAt: ago(80), status: "completed", conclusion: "failure" };
+  const next = { ...queued, databaseId: 8, createdAt: ago(90), url: "v" };
+  const success = { ...next, startedAt: ago(85), updatedAt: ago(70), status: "completed", conclusion: "success" };
+  const sync = (...runs: (typeof queued)[]) => {
+    writeFileSync(join(root, "runs.json"), JSON.stringify(runs));
+    for (const r of runs) writeFileSync(join(root, "run-" + r.databaseId + "-1.json"), JSON.stringify(r));
+    expect(run("due", "--auto")).toBe(0);
+    return readLedger(ledger)[0];
+  };
+  expect(sync(queued).delivery.receipts ?? []).toEqual([]);
+  const failed = sync(next, first);
+  expect(failed.status).toBe("recovering");
+  expect(failed.delivery.receipts[0].observed_at).toBe(first.startedAt);
+  // Make this row due without advancing the process-wide monotonic receipt clock.
+  failed.delivery.next_check_at = ago(1);
+  writeLedger(ledger, [failed]);
+  const recovered = sync(success, first);
+  expect(recovered.status).toBe("post_release_monitoring");
+  expect(recovered.delivery.receipts.map((r: any) => r.status)).toEqual(["started", "failed", "started", "succeeded"]);
+  expect(recovered.delivery.recovery_candidate.release_id).toBe("8");
+});

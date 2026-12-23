@@ -22,12 +22,15 @@ import {
   readLedger,
   writeLedger,
 } from "./reviewctl/core.ts";
-import { DIRECT, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
+import { DIRECT, OWNED_REASON, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
 import { reopenOnRequest } from "./task-reviews.ts";
 import { PRE_MERGE, rejudge } from "../../packages/core/src/pr.ts";
 import { localConfig } from "./lib/org.ts";
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import * as store from "./lib/store.ts";
+import type { RunRecord } from "./lib/run-budget.ts";
+import { humanHold, readAuthored, readParked } from "./authored-prs.ts";
 
 interface Args {
   ledger: string;
@@ -132,8 +135,42 @@ export function reopenOwned(row: Obj, scope: string, now: Micros, view = ghView)
   return true;
 }
 
+/** Legacy judge wrote by=agent even when run manually. Require a matching
+ * worker session around the verdict; never infer intent from free-form prose. */
+export function scopeDismissal(row: Obj, scope: string, runs: () => RunRecord[]): boolean {
+  const r = row.relevance;
+  if (row.status !== "dismissed" || row.intake?.source !== POLLER_SOURCE ||
+      r?.verdict !== "dismissed" || r.by !== "agent") return false;
+  if ("judge_scope" in r) return !!r.judge_scope && r.judge_scope !== scope;
+  const prior = /^PR in review scope (.+) detected by review poller$/.exec(row.intake.reason)?.[1] ?? row.intake.scope;
+  if (!prior || prior === scope) return false;
+  const at = Date.parse(r.at);
+  const records = runs().filter(e => e.kind === "judge" && e.url === row.url);
+  return records.some(start => start.event === "start" && start.session_id && Date.parse(start.at) <= at &&
+    records.some(end => end.event === "exit" && end.session_id === start.session_id && Date.parse(end.at) >= at));
+}
+
+export function canRestoreScope(row: Obj, scope: string, root: string): boolean {
+  if (!scopeDismissal(row, scope, () => store.rows(join(root, "runs")))) return false;
+  const path = join(root, "authored_prs");
+  const authored = readAuthored(path).find(r => r.url === row.url);
+  return !authored || !humanHold(authored, readParked(path));
+}
+
 /** A newly configured owned scope may supersede an older poller scope at the same head. */
-export function refreshOwnedScope(row: Obj, scope: string): boolean {
+export function refreshOwnedScope(row: Obj, scope: string, opts?: { all: boolean; root: string; view?: typeof ghView }): boolean {
+  if (row.status === "dismissed") {
+    if (!opts?.all || !canRestoreScope(row, scope, opts.root)) return false;
+    const live = (opts.view ?? ghView)(row.url);
+    validateLive(row, live);
+    if (live.state !== "OPEN") return false;
+    const now = nowMicros();
+    applyRequestedLive(row, live, now);
+    row.intake = { ...row.intake, scope, observed_at: timestamp(now), base_sha: live.baseRefOid,
+      head_sha: live.headRefOid, pr_updated_at: live.updatedAt };
+    row.relevance = { verdict: "relevant", reason: `${OWNED_REASON} ${scope}`, by: "rule", at: timestamp(now) };
+    return true;
+  }
   if (!["candidate", "queued"].includes(row.status) || row.intake?.source !== POLLER_SOURCE || row.intake.scope === scope) return false;
   row.intake.scope = scope;
   return true;
@@ -152,7 +189,7 @@ function commandAdd(args: Args): void {
   const requestedAt = args.requested_at === null ? null : parseTime(args.requested_at);
   if (requestedAt !== null && (args.source !== "user" || requestedAt > now))
     throw new ReviewCtlError("--requested-at requires a user request at or before now");
-  const owned = args.source === POLLER_SOURCE && localConfig().scopes?.some((s: Obj) => s.name === args.scope && s.owned);
+  const owned = args.source === POLLER_SOURCE && localConfig().scopes?.find((s: Obj) => s.name === args.scope && s.owned);
   const results = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
     const existing = new Map(rows.map((r) => [r.url, r]));
@@ -169,7 +206,7 @@ function commandAdd(args: Args): void {
         } else if (owned && reopenOwned(row, args.scope!, now)) {
           changed = true;
           out.push({ action: args.execute ? "reopened" : "would_reopen", url });
-        } else if (owned && refreshOwnedScope(row, args.scope!)) {
+        } else if (owned && refreshOwnedScope(row, args.scope!, { all: !!owned.all, root: dirname(args.ledger) })) {
           changed = true;
           out.push({ action: args.execute ? "rescoped" : "would_rescope", url });
         } else out.push({ action: "already_listed", url });

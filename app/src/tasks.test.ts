@@ -897,3 +897,37 @@ describe("group completion across worker and sync transitions", () => {
     });
   });
 });
+
+import { plan as queuePlan } from "./queue.ts";
+
+it.each([true, false])("resumes the answered generation through a blocked worker once (new activity=%s)", changed => {
+  const path = join(mkdtempSync(join(tmpdir(), "resume-")), "tasks"), id = I().id;
+  const run = (...args: string[]) => {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), ...args, "--ledger", path], { stdin: Buffer.from("") });
+    expect(r.stderr.toString()).toBe("");
+    expect(r.exitCode).toBe(0);
+    return r.stdout.toString();
+  };
+  const start = () => queuePlan({}, taskTargets(readTasks(path)), Date.now(), () => false).start;
+  const row = dispatchQuestion(merge([], [I()], now).rows[0]!, "Ship?", ["Yes"], new Date().toISOString());
+  writeTasks(path, [row]);
+  decideTask(path, id, "Hold");
+  expect(start()).toEqual([]);
+  const answered = decideTask(path, id, "Yes", false, "human", pendingTasks(readTasks(path))[0].question_id);
+  const first = start()[0];
+  expect(first).toMatchObject({ decision: { at: answered.answer!.at, by: "human" } });
+  run("record", id, "--ball", "mine", "--blocked-on", "jira", "--seen", groupVersion(readTasks(path), id));
+  expect(start()).toEqual([]);
+  if (changed) writeTasks(path, merge(readTasks(path), [I({ activity: "2", ball: "done" })], now).rows);
+  expect(run("upsert", "--recent-covered-until", "jira=" + new Date().toISOString())).toContain("released");
+  const resumed = queuePlan({ [id]: { ...first, state: "running", exit_code: 0 } },
+    taskTargets(readTasks(path)), Date.now(), () => false).start[0];
+  if (!changed) expect(resumed.trigger).toBe(first.trigger);
+  expect(resumed).toMatchObject({ decision: { at: answered.answer!.at, by: "human" } });
+  const shown = JSON.parse(run("show", id));
+  expect(shown).toMatchObject({ question_id: row.question_id, question: row.question, options: row.options, answer: answered.answer });
+  run("record", id, "--ball", "done", "--note", "shipped", "--seen", shown.version);
+  run("upsert", "--recent-covered-until", "jira=" + new Date().toISOString());
+  expect(start()).toEqual([]);
+  expect(readTasks(path)[0].answer).toBeUndefined();
+});
