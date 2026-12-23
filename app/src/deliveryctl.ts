@@ -93,10 +93,18 @@ export function timeoutReason(row: Obj, now = Date.now()): string | null {
   return d.missing_workflow ? "release workflow still missing after 7 days without correction"
     : "no successful release receipt within 7 days";
 }
-const ADVERSE = (r: Obj) =>
-  (r.type === "release" && r.status === "failed") ||
-  (r.type === "observation" && r.status === "degraded") ||
-  r.type === "incident";
+/** Receipts that require incident and recovery evidence. A failed release is exempt only when it is proven not to have
+ * reached production, a later release succeeded, and no incident or recovery was recorded. Recording has already bound
+ * every release to the plan and checked that a success contains the merge commit. */
+function adverseReceipts(receipts: Obj[]): Obj[] {
+  const handled = receipts.some((r) => r.type === "incident" || r.type === "recovery");
+  const harmless = (failed: Obj) => !handled && failed.deploy_not_started === true &&
+    receipts.some((r) => r.type === "release" && r.status === "succeeded" && compareReceipts(r, failed) > 0);
+  return receipts.filter((r) =>
+    (r.type === "release" && r.status === "failed" && !harmless(r)) ||
+    (r.type === "observation" && r.status === "degraded") ||
+    r.type === "incident");
+}
 
 let root = ROOT;
 let defaultLedger = DEFAULT_LEDGER;
@@ -764,7 +772,8 @@ export function monitoringEnd(row: Obj, p: Obj): number | null {
 const READER_HOLD = "read access required for monitoring: ";
 
 // Only a missing observation may be held. A successful successor after a failure
-// still needs incident and recovery evidence, even in post_release_monitoring.
+// still needs incident and recovery evidence, even in post_release_monitoring,
+// unless the failure is proven not to have reached production.
 export function observationHold(row: Obj, workspace = root): string | null {
   if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status)) return null;
   try {
@@ -1091,7 +1100,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
       ),
   );
   if (!starts.length) gaps.push("matching release started receipt");
-  const adverse = receipts.filter(ADVERSE);
+  const adverse = adverseReceipts(receipts);
   const observations = receipts.filter((r) => r.type === "observation");
 
   if (!adverse.length) {
@@ -1150,7 +1159,7 @@ export function verifyLocalRecovery(row: Obj, workspace: string, cutoff: Micros)
   const completed = time(row.delivery.completed_at);
   const payload = completionPayload(row, frozen, sequence);
   const recovery = sequence.find((item) => item.type === "recovery");
-  const adverse = latest(receipts.filter(ADVERSE));
+  const adverse = latest(adverseReceipts(receipts));
   return row.status === "completed" && !gaps.length && !!recovery && !!adverse &&
     time(recovery.started_at) >= receiptTime(adverse) && completed <= cutoff &&
     receipts.every((item) => receiptTime(item) <= completed) &&
@@ -1197,13 +1206,14 @@ export function commandComplete(args: Args): void {
 }
 
 function latestAdverseEntry(row: Obj, p: Obj): [Obj | null, Obj | null] {
-  let best: [Obj, Obj] | null = null;
+  const entries = new Map<Obj, Obj>();
   for (const entry of (row.delivery || {}).receipts ?? []) {
     const receipt = loadReceipt(entry);
     validateReceipt(receipt, row, p);
-    if (ADVERSE(receipt) && (best === null || compareReceipts(receipt, best[1]) > 0)) best = [entry, receipt];
+    entries.set(receipt, entry);
   }
-  return best ?? [null, null];
+  const adverse = latest(adverseReceipts([...entries.keys()]));
+  return adverse ? [entries.get(adverse)!, adverse] : [null, null];
 }
 
 const requireWorkspace = (args: Args, message: string) => {
@@ -1235,7 +1245,7 @@ function productionContext(row: Obj, receipts: Obj[], mode: string) {
     return { release_id: release?.release_id, attempt: release?.release_attempt, event, recovered_at: null,
       release_mode: mode, plan_sha256 };
   }
-  const adverse = latest(receipts.filter(ADVERSE));
+  const adverse = latest(adverseReceipts(receipts));
   if (row.status !== "recovering" || !adverse ||
       (restored && receiptTime(restored) > receiptTime(adverse)) ||
       (release && compareReceipts(release, adverse) > 0)) return null;

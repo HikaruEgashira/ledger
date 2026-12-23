@@ -120,8 +120,8 @@ or the run comes from a pull request event, the field is omitted. A receipt
 without the field, including every older one, means that not reaching production
 is unproven, not that production was reached. The only valid value is `true`.
 A job that changes production without declaring the environment is not detected,
-so declare `environment` on every deploy job. The completion gate does not use
-this field.
+so declare `environment` on every deploy job. The [completion gate](#completion-gate)
+uses this field to decide whether the failure needs incident and recovery evidence.
 
 ### Observation
 
@@ -296,9 +296,19 @@ ledger manually.
   and its real commit contains the reviewed merge commit;
 - the latest relevant observation is a healthy post-release one: a direct check
   of the changed function, or a full SIEM window of at least 30 minutes; or
-- after a failed release, degraded observation, or incident, the latest
+- after an adverse event (a failed release, degraded observation, or incident), the latest
   recovery after the latest adverse event succeeded, the latest relevant
   observation is a healthy post-recovery one from either source, and a postmortem exists after the latest incident and recovery.
+
+A failed release is not an adverse event when all of these hold:
+
+- its receipt carries the verified `"deploy_not_started": true`;
+- a later plan-bound release that contains the merge commit is recorded as `succeeded`;
+- the delivery has no incident and no recovery receipt.
+
+The later success is then the latest release, and only the healthy
+`post_release` observation after it is required. If any condition is missing,
+the failure needs the full recovery path above.
 
 The gate evaluates the latest coherent chronological sequence. An old success
 cannot mask a later failed/started release, degraded observation, incident, or

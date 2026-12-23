@@ -1070,7 +1070,7 @@ esac
     seed("github-actions", headSha);
   });
 
-  it("records a failure whose deploy job never started, without changing the completion gate", () => {
+  it("records a failure whose deploy job never started, which alone does not relax the completion gate", () => {
     github(skipped);
     const failed = reconciled();
     expect(failed.deploy_not_started).toBe(true);
@@ -1078,6 +1078,72 @@ esac
     const { deploy_not_started: _, ...unproven } = failed;
     const p = plan("github-actions");
     expect(completionGaps([failed], p)[0]).toEqual(completionGaps([unproven], p)[0]);
+  });
+
+  describe("completion after a later success", () => {
+    const rel = (min: number, id: string, status: string, over: object = {}) => ({ type: "release", release_id: id, release_attempt: 1,
+      release_identifier: "deploy", environment: "production", commit_sha: A, observed_at: ago(min), status, ...over });
+    const observed = (min: number, status = "healthy", phase = "post_release") =>
+      ({ type: "observation", phase, status, observed_at: ago(min), started_at: ago(min + 5) });
+    const failed = [rel(100, "7", "started"), rel(90, "7", "failed", { deploy_not_started: true })];
+    const success = [rel(80, "8", "started"), rel(70, "8", "succeeded")];
+    const gaps = (...receipts: object[]) => completionGaps(receipts, plan("github-actions"))[0];
+    const incidentGap = "incident impact and containment receipt";
+    const recoveryGap = "latest recovery after the latest adverse event is not succeeded";
+
+    it("needs only the healthy post-release observation", () => {
+      const [remaining, sequence] = completionGaps([...failed, ...success, observed(50)], plan("github-actions"));
+      expect(remaining).toEqual([]);
+      expect(sequence.map((r) => [r.type, r.release_id])).toEqual([["release", "8"], ["observation", undefined]]);
+    });
+
+    it.each([
+      ["is missing", []],
+      ["precedes the success", [observed(75)]],
+      ["started before the success", [observed(68)]],
+      ["is for the recovery phase", [observed(50, "healthy", "post_recovery")]],
+    ] as [string, object[]][])("stays incomplete when the observation %s", (_name, observations) => {
+      const missing = gaps(...failed, ...success, ...observations);
+      expect(missing).toHaveLength(1);
+      expect(missing[0]).toContain("post-release observation");
+    });
+
+    it.each([
+      ["the failure has no evidence", [failed[0]!, rel(90, "7", "failed"), ...success, observed(50)]],
+      ["another failure has no evidence", [...failed, rel(88, "6", "started"), rel(85, "6", "failed"), ...success, observed(50)]],
+      ["no release succeeded later", [rel(120, "6", "started"), rel(110, "6", "succeeded"), ...failed, observed(50)]],
+      ["a later observation is degraded", [...failed, ...success, observed(50, "degraded")]],
+    ] as [string, object[]][])("keeps the strict path when %s", (_name, receipts) => {
+      expect(gaps(...receipts)).toEqual(expect.arrayContaining([incidentGap, recoveryGap]));
+    });
+
+    it("keeps the strict path when an incident or a recovery is recorded", () => {
+      const done = [...failed, ...success, observed(50)];
+      expect(gaps(...done, { type: "incident", observed_at: ago(95) })).toEqual([recoveryGap]);
+      for (const status of ["started", "succeeded"])
+        expect(gaps(...done, { type: "recovery", status, observed_at: ago(75), completed_at: ago(76) })).toContain(incidentGap);
+    });
+
+    it("completes the recorded row through the command", () => {
+      github(skipped);
+      expect(run("record", URL, claim())).toBe(0);
+      const later = { attempt: 1, databaseId: 8, headSha, url: "v", workflowName: "deploy", status: "completed", conclusion: "success" };
+      // Each receipt is verified against its own run.
+      const failure = { ...later, attempt: 2, databaseId: 7, url: "u/attempts/2", conclusion: "failure" };
+      for (const r of [failure, later]) writeFileSync(join(root, `run-${r.databaseId}.json`), JSON.stringify(r));
+      writeFileSync(join(root, "gh"), `#!/bin/sh\ncat "${root}/run-$3.json"\n`);
+      const release = { type: "release", merge_sha: headSha, release_id: "8", release_attempt: 1, release_identifier: "deploy",
+        environment: "production", commit_sha: headSha, release_url: "v", evidence: ["run"] };
+      expect(run("record", URL, receipt("start.json", { ...release, status: "started", observed_at: ago(38) }))).toBe(0);
+      expect(run("record", URL, receipt("success.json", { ...release, status: "succeeded", observed_at: ago(36) }))).toBe(0);
+      expect(run("complete", URL)).toBe(2);
+      expect(lastJson().missing).toEqual(["latest post-release observation is not healthy"]);
+      expect(run("record", URL, receipt("healthy.json", { type: "observation", merge_sha: headSha, phase: "post_release", status: "healthy",
+        observed_at: ago(2), started_at: ago(35), ended_at: ago(3), log_source: "direct", issues: [],
+        checks: [{ name: "page", method: "http-get", target: "https://example.com", expected: "200", actual: "200", healthy: true }] }))).toBe(0);
+      expect(run("complete", URL)).toBe(0);
+      expect(readLedger(ledger)[0].status).toBe("completed");
+    });
   });
 
   it("records the failure without a claim when the evidence request times out", () => {
