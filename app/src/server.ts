@@ -10,14 +10,14 @@ import { readLedger, toCard } from "./ledger.ts";
 import { AUTHORED_LEDGER, assertLiveAuthored, authoredTargets, CLOSE, decide, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
-import { applySso, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
+import { applySso, nextProbeMs, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
 import { cadenceMs, humanTimes, profile, type Profile } from "./lib/cadence.ts";
 import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
 import { CONCURRENCY, pausedUntil, readQueue, tick, whenJudged } from "./queue.ts";
-import { githubBudget } from "./lib/github-budget.ts";
+import { githubBudget, LIMITS_UNKNOWN } from "./lib/github-budget.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
@@ -219,6 +219,7 @@ function healthCheck() {
 // ghtkn apps that lost the org's SAML grant fail every worker the same way: pause starts until re-authorized.
 async function ssoLoop() {
   for (;;) {
+    let wait = SSO_CHECK_MS;
     const cfg = localConfig(join(ROOT, "config/config.toml"));
     const o = configuredOrg();
     if (o) {
@@ -239,7 +240,8 @@ async function ssoLoop() {
         ];
         const runners = await probeRunners(cfg, (cmd) => exec(cmd, process.env));
         const budget = githubBudget(0, now, cfg);
-        if (budget.starts === 0) blockers.push(budget.reason ?? "GitHub rate limit unavailable");
+        if (budget.starts === 0) blockers.push(budget.reason ?? LIMITS_UNKNOWN);
+        wait = nextProbeMs(probe, budget.reason === LIMITS_UNKNOWN);
         if (pausedUntil(ROOT) > now) blockers.push("worker rate limit active");
         const { previous, current } = writeWorkerReadiness(ROOT, blockers, now, runners);
         if (previous.ready !== current.ready) console.log(JSON.stringify({ event: current.ready ? "WORKER_READINESS_READY" : "WORKER_READINESS_BLOCKED", blockers: current.blockers }));
@@ -250,7 +252,7 @@ async function ssoLoop() {
     } else {
       writeWorkerReadiness(ROOT, ["GitHub organization is not configured"]);
     }
-    await Bun.sleep(SSO_CHECK_MS);
+    await Bun.sleep(wait);
   }
 }
 async function loop() {

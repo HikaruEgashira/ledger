@@ -8,6 +8,8 @@ export const SSO_REVOKED_RE = /Resource protected by organization SAML enforceme
 export const SSO_PAUSE_REASON = "token_sso_revoked";
 /** A probe every 5 min renews a 10 min pause, so starts stay held while revoked and resume within 10 min of re-authorization. */
 export const SSO_CHECK_MS = 5 * 60_000;
+/** A dropped connection says nothing about the grant: probe again after the github-budget cache (60 s) expires. */
+export const SSO_RETRY_MS = 60_000;
 export const SSO_PAUSE_MS = 10 * 60_000;
 // Only ghtkn's own error text: a broad match tripped on commands and prose echoed into the shared worker log.
 export const WORKER_AUTH_UNAVAILABLE_RE = /ghtkn agent is locked/i;
@@ -18,20 +20,35 @@ export function ssoApps(cfg: Record<string, any>, org: string): string[] {
   return [...new Set([cfg.ghtkn_read_app, writeApp(cfg, org)].filter((a): a is string => typeof a === "string" && !!a))];
 }
 
+// Go's TCP/TLS/HTTP2 failures as gh prints them; "dial unix" (the ghtkn agent) is a local fault and stays out.
+const NETWORK_RE = /error connecting to |TLS handshake timeout|dial tcp|i\/o timeout|connection reset by peer|server sent GOAWAY/i;
+/** Exit code of a probe killed by SIGTERM at its time limit. */
+const TIMED_OUT = 143;
+
 export type Exec = (cmd: string[], env: Record<string, string | undefined>) => Promise<{ code: number; out: string }>;
 
-export interface AppProbe { revoked: string[]; unavailable: string[] }
+/** unreachable: the unavailable apps whose probe lost the network, not the credentials. */
+export interface AppProbe { revoked: string[]; unavailable: string[]; unreachable: string[] }
 
 /** Require each configured app to answer the org probe; SAML refusals and all other failures hold workers. */
 export async function probeApps(apps: string[], org: string, exec: Exec, gh = "gh"): Promise<AppProbe> {
-  const result: AppProbe = { revoked: [], unavailable: [] };
+  const result: AppProbe = { revoked: [], unavailable: [], unreachable: [] };
   if (!apps.length) return { ...result, unavailable: ["no ghtkn apps configured"] };
   for (const app of apps) {
     const r = await exec([gh, "api", "-i", `orgs/${org}/repos?per_page=1`], { ...process.env, GHTKN_APP: app });
     if (SSO_REVOKED_RE.test(r.out)) result.revoked.push(app);
-    else if (r.code !== 0 || !/^HTTP\/\d(?:\.\d)?\s+200\b/m.test(r.out)) result.unavailable.push(app);
+    else if (r.code !== 0 || !/^HTTP\/\d(?:\.\d)?\s+200\b/m.test(r.out)) {
+      result.unavailable.push(app);
+      if (r.code === TIMED_OUT || NETWORK_RE.test(r.out)) result.unreachable.push(app);
+    }
   }
   return result;
+}
+
+/** Wait before the next probe: short only when the network is the sole reason workers are held. */
+export function nextProbeMs(probe: AppProbe, limitsUnknown: boolean): number {
+  if (probe.revoked.length || probe.unavailable.length !== probe.unreachable.length) return SSO_CHECK_MS;
+  return probe.unreachable.length || limitsUnknown ? SSO_RETRY_MS : SSO_CHECK_MS;
 }
 
 /** Compatibility helper for callers that only need the SAML subset. */

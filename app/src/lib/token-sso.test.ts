@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as store from "./store.ts";
-import { applySso, probeApps, revokedApps, ssoApps } from "./token-sso.ts";
+import { applySso, nextProbeMs, probeApps, revokedApps, SSO_CHECK_MS, SSO_RETRY_MS, ssoApps } from "./token-sso.ts";
 
 const NOW = Date.parse("2026-12-10T08:00:00Z");
 const path = () => join(mkdtempSync(join(tmpdir(), "sso-")), "poller_rate_limit");
@@ -18,7 +18,23 @@ describe("token SSO probe", () => {
     const r = await revokedApps(["o/read", "o/write", "o/net"], "o", async (_c, env) => ({ code: 0, out: out[env.GHTKN_APP!] }));
     expect(r).toEqual(["o/write"]);
     expect(await probeApps(["o/read", "o/net"], "o", async (_c, env) => ({ code: 0, out: out[env.GHTKN_APP!] })))
-      .toEqual({ revoked: [], unavailable: ["o/net"] });
+      .toEqual({ revoked: [], unavailable: ["o/net"], unreachable: ["o/net"] });
+  });
+  it("probes again soon only when the network alone holds the workers", async () => {
+    const wait = async (code: number, out: string, limitsUnknown = false) =>
+      nextProbeMs(await probeApps(["o/read"], "o", async () => ({ code, out })), limitsUnknown);
+    const ok = "HTTP/2.0 200 OK";
+    expect(await wait(1, "error connecting to api.github.com")).toBe(SSO_RETRY_MS);
+    expect(await wait(1, "net/http: TLS handshake timeout", true)).toBe(SSO_RETRY_MS);
+    expect(await wait(143, "")).toBe(SSO_RETRY_MS);
+    expect(await wait(0, ok, true)).toBe(SSO_RETRY_MS);
+    expect(await wait(0, ok)).toBe(SSO_CHECK_MS);
+    expect(await wait(1, "ghtkn agent is locked", true)).toBe(SSO_CHECK_MS);
+    expect(await wait(1, "dial unix agent.sock: connect: connection refused", true)).toBe(SSO_CHECK_MS);
+    expect(await wait(1, "Resource protected by organization SAML enforcement", true)).toBe(SSO_CHECK_MS);
+    const mixed = await probeApps(["o/read", "o/write"], "o", async (_c, env) =>
+      ({ code: 1, out: env.GHTKN_APP === "o/read" ? "dial tcp: timeout" : "ghtkn agent is locked" }));
+    expect(nextProbeMs(mixed, true)).toBe(SSO_CHECK_MS);
   });
   it("pauses while revoked and clears only its own pause", () => {
     const p = path();
