@@ -252,17 +252,18 @@ export function withThreadBlocker(n: any, run = gh): any {
   return { ...n, reviewThreads: threads };
 }
 
-// Look behind the normal 20 only for waits on this head. GitHub timestamps
-// are second-granular, so a page ending in the wait second may split its IDs.
+// Include the current second even before a wait is set. Otherwise the first
+// page can hide a pre-Hold response that looks new on the next sync.
 function withReplies(n: any, park: Park | undefined, question: Dispatch | undefined, machines: Set<string>, run = gh): any {
   const waits = [park, question].filter((w): w is Park | Dispatch => !!w && w.head === n.headRefOid && Number.isFinite(Date.parse(w.at)));
-  if (!waits.length) return n;
-  const since = Math.floor(Math.min(...waits.map(w => Date.parse(w.at))) / 1000) * 1000;
+  const now = Date.now();
   const seen = new Set<string>();
   let page = n.comments;
   while (page?.pageInfo?.hasPreviousPage) {
     const reply = humanComments(n, machines);
-    if (waits.every(w => responseAfter(reply, w)) || page.nodes.some((c: any) => Date.parse(c?.createdAt) < since)) break;
+    const pending = waits.filter(w => !responseAfter(reply, w));
+    const since = Math.floor(Math.min(now, ...pending.map(w => Date.parse(w.at))) / 1000) * 1000;
+    if (page.nodes.some((c: any) => Date.parse(c?.createdAt) < since)) break;
     const cursor = page.pageInfo.startCursor;
     if (!cursor || seen.has(cursor)) throw new Error("invalid comment cursor");
     seen.add(cursor);
@@ -608,8 +609,8 @@ type Close = (row: AuthoredRow, at: string) => void;
 
 // A transport failure may hide a successful write. Only a definite refusal returns the choice to the user.
 function closeRefused(message: string): boolean {
-  if (/rate.?limit|too many requests|abuse detection|retry.after|timed? ?out/i.test(message)) return false;
-  return /HTTP (?:400|401|403|404|410|422)\b|resource not accessible|permission denied|not authorized|not permitted|forbidden|insufficient permissions|does not have permission|bad credentials|authored_auto_merge_app is not set|not a current open non-draft PR authored by the viewer/i.test(message);
+  if (/HTTP 401\b|bad credentials|rate.?limit|too many requests|abuse detection|retry.after|timed? ?out/i.test(message)) return false;
+  return /HTTP (?:400|403|404|410|422)\b|resource not accessible|permission denied|not authorized|not permitted|forbidden|insufficient permissions|does not have permission|authored_auto_merge_app is not set|not a current open non-draft PR authored by the viewer/i.test(message);
 }
 
 function finishClose(path: string, answer: Decision, close: Close): void {

@@ -204,7 +204,17 @@ exit 1
     const closed = readLedger(ledger)[0];
     expect(closed.status).toBe("merged_waiting_release");
     expect(deliveryTargets([closed])).toHaveLength(1);
-    expect(closed.last_error).toContain("correction unavailable");
+    expect(closed.last_error).toContain("replan");
+    expect(closed.delivery.missing_workflow).toBe("publish");
+    const next = { ...correction, previous_delivery_plan_sha256: deliveryPlanDigest(corrected),
+      delivery_plan: { ...corrected, release: { ...corrected.release, identifier: "prod" } } };
+    expect(run("replan", URL, receipt("next.json", next))).toBe(0);
+    expect(run("due", "--auto")).toBe(0);
+    expect(readFileSync(calls, "utf8")).toContain("--workflow prod");
+    expect(readLedger(ledger)[0].delivery.missing_workflow).toBe("prod");
+    writeFileSync(join(root, "delivery-artifacts/plan.json"), "{}");
+    expect(run("replan", URL, receipt("next.json", next))).not.toBe(0);
+    expect(out.at(-1)).toContain("correction changed");
   });
 
   it("keeps late releases, seven-day plans and recovery verification due", () => {
@@ -288,6 +298,46 @@ exit 1
     expect(deliveryTargets(readLedger(ledger))).toEqual([]);
   });
 
+  it("preserves receipt bindings across corrections and follows the new workflow", () => {
+    const merge = git("rev-parse", "HEAD~1"), release = git("rev-parse", "HEAD");
+    seed("github-actions", merge);
+    const original = plan("github-actions");
+    const amend = (previous: util.Obj, identifier: string, changes = {}) => {
+      const p = { ...original, release: { ...original.release, identifier }, ...changes };
+      const path = receipt(identifier + ".json", { type: "delivery_plan_correction", observed_at: ago(1), merge_sha: merge,
+        approval_base_sha: A, approval_head_sha: B, previous_delivery_plan_sha256: deliveryPlanDigest(previous),
+        reason_code: "incorrect-release-path", evidence: ["workflow renamed"], delivery_plan: p });
+      return { p, path };
+    };
+    const start = (id: number, name: string) => {
+      const url = "https://github.com/example-org/x/actions/runs/" + id;
+      writeFileSync(join(root, `run-${id}-1.json`), JSON.stringify({ attempt: 1, databaseId: id, headSha: release, url, workflowName: name }));
+      return receipt(id + ".json", { type: "release", merge_sha: merge, release_id: String(id), release_attempt: 1, release_identifier: name,
+        environment: "production", commit_sha: release, release_url: url, evidence: ["run"], observed_at: ago(120 - id), status: "started" });
+    };
+    expect(run("record", URL, start(7, "deploy"))).toBe(0);
+    const first = amend(original, "publish");
+    expect(run("replan", URL, first.path)).toBe(0);
+    expect(run("record", URL, start(8, "publish"))).toBe(0);
+    for (const changes of [{ monitoring: { ...original.monitoring, window_minutes: 1 } },
+        { release: { ...original.release, environment: "other" } }, { recovery: { ...original.recovery, human_boundaries: [] } }])
+      expect(run("replan", URL, amend(first.p, "bad", changes).path)).not.toBe(0);
+    const second = amend(first.p, "prod");
+    expect(run("replan", URL, second.path)).toBe(0);
+    expect(run("complete", URL)).toBe(2);
+    writeFileSync(join(root, "runs.json"), "[]");
+    expect(run("due", "--auto")).toBe(0);
+    expect(readLedger(ledger)[0].last_error).toBeNull();
+    expect(run("record", URL, join(root, "delivery-artifacts/7.json"))).toBe(0);
+    expect(lastJson().action).toBe("already_recorded");
+    const [row] = readLedger(ledger);
+    expect(row.delivery.receipts.map((e: any) => e.delivery_plan_sha256)).toEqual([deliveryPlanDigest(original), deliveryPlanDigest(first.p)]);
+    row.delivery.receipts[1].delivery_plan_sha256 = deliveryPlanDigest(original);
+    writeLedger(ledger, [row]);
+    expect(run("complete", URL)).toBe(1);
+    expect(out.at(-1)).toContain("bound to a different delivery plan");
+  });
+
   it("records a GitHub Actions release and observation, then completes", () => {
     const merge = git("rev-parse", "HEAD~1");
     const release = git("rev-parse", "HEAD");
@@ -334,6 +384,18 @@ exit 1
       writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, conclusion: "success", databaseId: 7, headSha: release, status: "completed", url, workflowName: "deploy" }));
       expect(run("record", URL, receipt("s.json", { ...rel, observed_at: ago(120), status: "started" }))).toBe(0);
       expect(run("record", URL, receipt("ok.json", { ...rel, observed_at: ago(100), status: "succeeded" }))).toBe(0);
+    });
+
+    it("does not complete the corrected path with a previous workflow's success", () => {
+      const previous = plan("github-actions");
+      const corrected = { ...previous, release: { ...previous.release, identifier: "actual" } };
+      expect(run("record", URL, receipt("d.json", direct()))).toBe(0);
+      expect(run("replan", URL, receipt("correct.json", { type: "delivery_plan_correction", observed_at: ago(1), merge_sha: merge,
+        approval_base_sha: A, approval_head_sha: B, previous_delivery_plan_sha256: deliveryPlanDigest(previous),
+        reason_code: "incorrect-release-path", evidence: ["wrong workflow"], delivery_plan: corrected }))).toBe(0);
+      expect(run("complete", URL)).toBe(2);
+      expect(lastJson().missing).toEqual(["successful release"]);
+      expect(readLedger(ledger)[0].status).toBe("merged_waiting_release");
     });
 
     it("completes from a read-only check without a 30-minute window or SIEM signals", () => {

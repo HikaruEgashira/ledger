@@ -30,7 +30,7 @@ const plan = (identifier: string) => ({
   monitoring: { window_minutes: 30, signals: [{ name: "errors", source: "siem", healthy_when: "low", failure_when: "high" }] },
   recovery: { preferred_strategy: "rollback", procedure: ["revert"], verification: ["check"], human_boundaries: [] },
 });
-const row = { url: URL, live: { headRefOid: B } };
+const row = { url: URL, live: { headRefOid: B, baseRefOid: A } };
 const check = (identifier: string, payload: unknown = WORKFLOWS) => () => requireReleaseWorkflow(row, plan(identifier), answer(payload));
 
 describe("ghWorkflowNames", () => {
@@ -51,6 +51,21 @@ describe("ghWorkflowNames", () => {
 });
 
 describe("requireReleaseWorkflow", () => {
+  it("accepts a match alongside an unreadable file or only on the current base", () => {
+    const partial = tree([{ name: "bad.yml", text: "name: [" }, { name: "ok.yml", text: "name: Publish" }]);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(check("Publish", partial)).not.toThrow();
+      requireReleaseWorkflow(row, plan("Terraform"), args => answer(args.includes(`expression=${A}:.github/workflows`) ? WORKFLOWS : partial)(args));
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+  it("lists candidates from both refs only after checking both", () => {
+    const base = tree([{ name: "publish.yml", text: "name: Publish" }]);
+    expect(() => requireReleaseWorkflow(row, plan("invalid"), args =>
+      answer(args.includes(`expression=${A}:.github/workflows`) ? base : WORKFLOWS)(args)))
+      .toThrow('workflow names: ".github/workflows/ci.yaml", "Publish", "Terraform"');
+  });
   it("accepts the exact workflow name", () => expect(check("Terraform")).not.toThrow());
   it("accepts the file path of a workflow without a name", () => expect(check(".github/workflows/ci.yaml")).not.toThrow());
   it("does not look anything up for a release that is not github-actions", () => {
@@ -61,7 +76,7 @@ describe("requireReleaseWorkflow", () => {
   });
   it("rejects an identifier that differs only in case and lists the candidates", () => {
     expect(check("terraform")).toThrow(
-      `delivery.release.identifier "terraform" is not a workflow name at ${B}; workflow names there: ".github/workflows/ci.yaml", "Terraform"`,
+      `delivery.release.identifier "terraform" is not a workflow name at the PR head or base; workflow names: ".github/workflows/ci.yaml", "Terraform"`,
     );
   });
   it("rejects the file name of a workflow that has a name", () => expect(check(".github/workflows/terraform.yml")).toThrow("is not a workflow name"));
@@ -73,17 +88,22 @@ describe("requireReleaseWorkflow", () => {
     ["truncated JSON", check("Terraform", '{"data":'), "workflow lookup returned invalid JSON"],
     ["GraphQL errors", check("Terraform", { ...WORKFLOWS, errors: [{ message: "x" }] }), "workflow lookup returned no repository data"],
     ["a missing repository", check("Terraform", { data: { repository: null } }), "workflow lookup returned no repository data"],
-    ["a missing directory", check("Terraform", { data: { repository: { object: null } } }), `.github/workflows does not exist at ${B}`],
     ["a file in place of the directory", check("Terraform", { data: { repository: { object: { __typename: "Blob" } } } }), ".github/workflows is not a directory"],
-    ["a directory without workflow files", check("Terraform", tree([{ name: "README.md" }])), ".github/workflows has no workflow files"],
     ["a truncated file", check("Terraform", tree([{ name: "terraform.yml", text: "name: Terraform\n", isTruncated: true }])), "cannot read .github/workflows/terraform.yml: GitHub truncated its content"],
     ["a file without text", check("Terraform", tree([{ name: "terraform.yml", text: null, isBinary: true }])), "cannot read .github/workflows/terraform.yml: GitHub returned no text for it"],
-    ["invalid YAML", check("Terraform", tree([{ name: "terraform.yml", text: "name: Terraform\n" }, { name: "bad.yml", text: "name: [unclosed\n" }])), "cannot read .github/workflows/bad.yml: it is not valid YAML"],
+    ["invalid YAML", check("Terraform", tree([{ name: "bad.yml", text: "name: [unclosed\n" }])), "cannot read .github/workflows/bad.yml: it is not valid YAML"],
     ["a file that is not a mapping", check("Terraform", tree([{ name: "list.yml", text: "- a\n" }])), "cannot read .github/workflows/list.yml: it is not a YAML mapping"],
     ["a name that is not a string", check("Terraform", tree([{ name: "n.yml", text: "name: [Terraform]\n" }])), "cannot read .github/workflows/n.yml: its name is not a string"],
   ];
-  it.each(unreadable)("rejects with the reason on %s", (_, run, reason) => {
-    expect(run).toThrow("cannot verify delivery.release.identifier against the workflows at the PR head: " + reason);
+  it.each(unreadable)("reports uncertainty without blocking indefinitely on %s", (_, run, reason) => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(run).not.toThrow();
+      expect(warn.mock.calls[0]?.[0]).toContain(reason);
+    } finally { warn.mockRestore(); }
+  });
+  it("rejects an empty workflow directory on both refs", () => {
+    expect(check("Terraform", tree([]))).toThrow("workflow names: (none)");
   });
 });
 
@@ -135,8 +155,8 @@ describe("approve", () => {
     expect(() => commandApprove({ ledger, url: URL })).toThrow('"terraform" is not a workflow name');
     expect(out).toEqual([]);
   });
-  it("a dry run rejects when the workflows cannot be read", () => {
+  it("a dry run rejects when neither ref has a workflows directory", () => {
     const { ledger } = ready("Terraform", { data: { repository: { object: null } } });
-    expect(() => commandApprove({ ledger, url: URL })).toThrow(".github/workflows does not exist");
+    expect(() => commandApprove({ ledger, url: URL })).toThrow("workflow names: (none)");
   });
 });

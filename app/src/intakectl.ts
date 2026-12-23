@@ -141,9 +141,11 @@ export function scopeDismissal(row: Obj, scope: string, runs: () => RunRecord[])
   const r = row.relevance;
   if (row.status !== "dismissed" || row.intake?.source !== POLLER_SOURCE ||
       r?.verdict !== "dismissed" || r.by !== "agent") return false;
-  if ("judge_scope" in r) return !!r.judge_scope && r.judge_scope !== scope;
+  // Owned all-PR scopes accept hits without a judge. Older automatic
+  // dismissals predate the flag, so only a recorded all-PR verdict stands.
+  if ("judge_scope" in r) return !!r.judge_scope && (r.judge_scope !== scope || r.judge_all !== true);
   const prior = /^PR in review scope (.+) detected by review poller$/.exec(row.intake.reason)?.[1] ?? row.intake.scope;
-  if (!prior || prior === scope) return false;
+  if (!prior) return false;
   const at = Date.parse(r.at);
   const records = runs().filter(e => e.kind === "judge" && e.url === row.url);
   return records.some(start => start.event === "start" && start.session_id && Date.parse(start.at) <= at &&

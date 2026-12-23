@@ -722,7 +722,9 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url,
-          ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope } : {}), ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
+          ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope,
+            QUEUE_JUDGE_ALL: String(!!cfg.scopes?.some((s: Row) => s.name === job.scope && s.owned && s.all)) } : {}),
+          ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
         const access = accessEnv(job, cfg);
         const args = runnerFor(command).shellEnv(command, { ...marks, ...access });
         const env: NodeJS.ProcessEnv = {

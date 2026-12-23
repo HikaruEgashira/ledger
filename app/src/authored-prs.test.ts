@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test, setSystemTime } from "bun:test";
 import * as store from "./lib/store.ts";
 import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, withThreadBlocker, type Reviewers } from "./authored-prs.ts";
 
@@ -367,6 +367,24 @@ test("a park ends at its follow-up time with a new job key, and backs off when p
   expect(wait(park(ledger, "u", "waits: approval"))).toBe(2);
 });
 
+test("a signing retry parks locally and returns to the queue without a question", () => {
+  const path = pj(mkdtempSync(pj(tmpdir(), "signing-")), "authored_prs");
+  const row = arow({});
+  writeAuthored(path, [row]);
+  const jobs = () => queuePlan({}, authoredTargets(readAuthored(path), readDispatched(path), {}, readParked(path))
+    .map(t => ({ ...t, kind: "authored" as const })), Date.now(), () => false).start;
+  expect(jobs()).toHaveLength(1);
+  const wait = park(path, "u", "retry: signing");
+  expect(jobs()).toEqual([]);
+  expect(readDispatched(path)).toEqual({});
+  try {
+    setSystemTime(new Date(wait.follow_up_at!));
+    expect(jobs()).toHaveLength(1);
+    park(path, "u", "waits: approval");
+    expect(jobs()).toEqual([]);
+  } finally { setSystemTime(); }
+});
+
 test("parks without a follow-up time fall due from when they were set, except a human's Hold", () => {
   const row = arow({ url: "u", head_sha: "h" });
   const old = { head: "h", activity: activityKey(row), at: new Date(Date.now() - 14 * DAY).toISOString() };
@@ -592,6 +610,21 @@ test("close failures survive retries and a definitive refusal restores the quest
   expect(closeFailure(rows[0], readDecisions(path))).toBeNull();
 });
 
+test("a temporary 401 keeps Close PR pending until the next successful sync", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "close-")), path = pj(dir, "authored_prs");
+  writeAuthored(path, [arow({})]);
+  store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason: "which?", at: "2026-01-01", question_id: "id" } });
+  expect(() => decidePending(path, "u", "h", "id", CLOSE, false, () => { throw Error("HTTP 401: Bad credentials"); })).toThrow();
+  expect(readDispatched(path)).toEqual({});
+  expect(authoredTargets(readAuthored(path), {}, readDecisions(path))).toEqual([]);
+  let attempts = 0;
+  resumeCloses(path, () => { attempts++; });
+  resumeCloses(path, () => { attempts++; });
+  expect(attempts).toBe(1);
+  expect(readDecisions(path).u.close_failure).toBeUndefined();
+  expect(readHistory(path)).toHaveLength(1);
+});
+
 test("a crash after remote close is reconciled without a second write or a duplicate answer", () => {
   const dir = mkdtempSync(pj(tmpdir(), "close-")), path = pj(dir, "authored_prs");
   const row = arow({ repository: "o/r", pr_number: 1 });
@@ -772,6 +805,29 @@ test.each(["Hold", "question"])("finds a reply pushed out of the first page duri
   park(path, url, "wait", true);
   expect(check(path, url, true, run)).toBe(0);
   expect(starts()).toEqual([]);
+});
+
+test("Hold snapshots a human comment behind twenty bots in the same second", () => {
+  const root = mkdtempSync(pj(tmpdir(), "reply-split-")), path = pj(root, "authored_prs");
+  const url = "https://github.com/acme/app/pull/1";
+  const at = "2026-01-01T00:00:00Z";
+  setSystemTime(new Date(at));
+  try {
+    const bot = { createdAt: at, author: { __typename: "Bot", login: "ci" } };
+    const comments = [{ id: "before", createdAt: at, author: { __typename: "User", login: "alice" } }];
+    const run = (args: string[]) => JSON.stringify({ data: { repository: { pullRequest: {
+      ...base, url, state: "OPEN", headRefOid: "h", number: 1, repository: { nameWithOwner: "acme/app" }, author: { login: "me" },
+      comments: args.includes("cursor=older") ? { nodes: comments, pageInfo: { hasPreviousPage: false } }
+        : { nodes: Array(20).fill(bot), pageInfo: { hasPreviousPage: true, startCursor: "older" } },
+    } } } });
+    expect(check(path, url, false, run)).toBe(START_AUTHORED);
+    park(path, url, "Hold", true);
+    expect(check(path, url, false, run)).toBe(0);
+    expect(authoredTargets(readAuthored(path), {}, {}, readParked(path))).toEqual([]);
+    comments.push({ ...comments[0]!, id: "after" });
+    expect(check(path, url, false, run)).toBe(START_AUTHORED);
+    expect(authoredTargets(readAuthored(path), {}, {}, readParked(path))).toHaveLength(1);
+  } finally { setSystemTime(); }
 });
 
 test("a configured User account cannot answer a question by comment or review", () => {

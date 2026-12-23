@@ -24,8 +24,8 @@ The job is done when one of these conditions holds:
 - every eligible prior reviewer is requested again (`re-request`, see `re_request`), or the PR is ready to merge, or
 - you dispatched the PR to the human (see below), or
 - you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
-  when the next move is someone else's (approval, a base fix, an answer you carried out)
-  but GitHub still shows the ball on the author. A push, reviewer activity, a human comment or the follow-up time (2 days, doubling while nothing changes) unparks it.
+  when signing or access temporarily fails, or when the next move is someone else's
+  (approval, a base fix, an answer you carried out) but GitHub still shows the ball on the author. A push, reviewer activity, a human comment or the follow-up time (2 days, doubling while nothing changes) unparks it.
 
 The queue verifies this with a live re-check after you exit:
 
@@ -49,12 +49,15 @@ guard that "might help" is a hypothesis, not a fix, and does not ship.
 Work in a dedicated clone or worktree of the PR head branch under
 `respond-workspaces/<owner>/<repo>-<number>` (gitignored). Never use the
 read-only review checkouts under `repositories/`. Commit with the repository's
-normal signing and push with a normal non-force push to the PR head branch. If
-signing or authentication fails, stop and dispatch; never bypass it, and never comment about missing access on the PR.
+normal signing and push with a normal non-force push to the PR head branch.
+Never bypass signing or authentication or mention access problems on the PR.
+For a temporary failure, record the failed step locally with
+`bun app/src/authored-prs.ts park <URL> --note "retry: <step>"`.
+The queue retries at follow-up. Resume the step without sending a reminder.
 
 The job already sets `GHTKN_APP` to the write app: keep it for every `gh` and `git push`. The write you need is the
 only test of write access. `ghtkn auth` has no `status`: it reads the word as an app name and answers
-`app is not found in the config` while access works. Dispatch on `auth` only with the error of a refused write.
+`app is not found in the config` while access works. Dispatch on `auth` only when the error confirms a need for personal authentication or a new grant.
 
 ## What to do, by reason
 
@@ -89,7 +92,7 @@ only test of write access. `ghtkn auth` has no `status`: it reads the word as an
   2. Read who may approve from `gh api repos/<owner>/<repo>/actions/runs/<run-id>/pending_deployments` and the repository's docs. Leave the approval itself to them.
   3. Ask one eligible approver who has not pushed to the branch, with the run URLs, where this repository takes such requests. A request that already went unanswered goes to a different person or the documented fallback channel.
   4. `park <URL> --note "waits: <who> to approve <run URL>"`.
-- A park that came back (its note is in `parked <URL>`): check the thing the note names in its live state before anything else. When it happened, continue; when it can no longer happen (cancelled run, closed PR, reviewer gone), restart or replace it; when it is still open and the note is `waits: approval`, check the live review status and park again with the same note if approval is still pending, without sending a reminder. For other open waits, remind the person and park again. Answer the human comment that ended the park, if one did.
+- A park that came back (its note is in `parked <URL>`): check the thing the note names in its live state before anything else. When it happened, continue; when it can no longer happen (cancelled run, closed PR, reviewer gone), restart or replace it; when it is still open and the note is `waits: approval`, check the live review status and park again with the same note if approval is still pending, without sending a reminder. For a `retry:` note, retry the step and park again if still unavailable. For other open waits, remind the person and park again. Answer the human comment that ended the park, if one did.
 - `conflicting`: merge the base branch into the head branch and resolve keeping
   the PR's intent. Never dispatch a conflict: take both sides when they are independent (e.g. dependency bumps plus this PR's additions), and regenerate generated files (lockfiles, `dist/`) with the repo's own commands instead of hand-merging them.
   The conflict is yours to finish even when it is semantic (the base merged a policy or design that contradicts this PR): what already landed on the base wins, because it was reviewed and merged. Keep the base's side, then re-apply only the part of this PR that still fits it (including follow-ups the base requires, such as matching required check names); rewrite the PR title and description to the narrowed scope, which is the one exception to the no-description-edit rule below. Before closing the PR in the prompt, verify that the current base already contains every intended change in the original head. Compare the original diff and description with the landed base PR and confirm the resolved tree matches the base. An empty diff after discarding changes is insufficient. Recheck the live author against the authenticated user, non-draft status, and both SHAs immediately before closing. Only when all of these checks pass, close it with a comment naming the base PR that superseded it. A pending conflict dispatch for this PR is obsolete: carry this out instead of waiting for the answer.
@@ -135,7 +138,7 @@ apology ("おっしゃる通りです", "ご指摘ありがとうございます
 
 ## Dispatch to the human and human decisions
 
-Read [../respond-tasks/references/human-decisions.md](../respond-tasks/references/human-decisions.md) with `<ctl>` = `bun app/src/authored-prs.ts` and `<ref>` = the PR URL. Before anything else, run `bun app/src/authored-prs.ts decision <URL>`; a decision for the current head is the human's answer to carry out. A change that would drift from the PR description (scope expansion, different approach, behavior change the description does not promise) stays out of this PR and goes to an Issue as under "Judging review comments"; never edit the description to make it fit. Dispatch it only when a row of the Escalation scope table applies. Never exit leaving the PR on your side undispatched.
+Read [../respond-tasks/references/human-decisions.md](../respond-tasks/references/human-decisions.md) with `<ctl>` = `bun app/src/authored-prs.ts` and `<ref>` = the PR URL. Before anything else, run `bun app/src/authored-prs.ts decision <URL>`; a decision for the current head is the human's answer to carry out. A change that would drift from the PR description (scope expansion, different approach, behavior change the description does not promise) stays out of this PR and goes to an Issue as under "Judging review comments"; never edit the description to make it fit. Dispatch it only when a row of the Escalation scope table applies. Record temporary failures with `park` as described above.
 
 ## Never
 
