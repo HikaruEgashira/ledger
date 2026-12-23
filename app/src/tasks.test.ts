@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
@@ -367,6 +367,61 @@ describe("owed replies (Group.lean)", () => {
   const ticket = T("jira:SEC-1", "jira", { ball: "theirs" });
   const thread = T("slack:C1:1.1", "slack", { links: ["https://x.atlassian.net/browse/SEC-1"] });
   const permalink = "https://x.slack.com/archives/C1/p1000000002000000?thread_ts=1.1&cid=C1";
+  it("an exit probe never consumes a member, and only the group read by show can settle", () => {
+    const dir = mkdtempSync(join(tmpdir(), "task-version-"));
+    try {
+      const path = join(dir, "tasks");
+      const run = (command: string, ...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), command, ticket.id, "--ledger", path, ...args]);
+      const show = () => JSON.parse(run("show").stdout.toString()).version;
+      const verify = () => run("check", "--verify-only").exitCode;
+      expect(verify()).not.toBe(0);
+      expect(existsSync(join(dir, "review-factory.db"))).toBe(false);
+      const fresh = { ...thread, ball: "triage" as const, activity: at };
+      writeTasks(path, [ticket, fresh]);
+      const initial = readTasks(path);
+      const old = show();
+      expect(old).toBeString();
+      expect(verify()).toBe(1);
+      expect(verify()).toBe(1);
+      expect(readTasks(path)).toEqual(initial);
+      expect(taskTargets(readTasks(path))).toHaveLength(1);
+      writeTasks(path, [ticket, { ...fresh, activity: "2026-12-11T12:00:00Z" }]);
+      const newer = readTasks(path);
+      for (const args of [[], ["--seen", old]]) {
+        expect(run("check", ...args).exitCode).toBe(1);
+        expect(run("record", "--ball", "theirs", "--follow-up", "2099-01-01T00:00:00Z", ...args).exitCode).toBe(1);
+        expect(readTasks(path)).toEqual(newer);
+      }
+      expect(verify()).toBe(1);
+      expect(run("check", "--seen", show()).exitCode).toBe(0);
+      const covered = readTasks(path);
+      expect(covered[1]).toMatchObject({ ball: "theirs", owes: { to: ticket.id } });
+      expect(verify()).toBe(0);
+      expect(run("check", "--seen", show()).exitCode).toBe(0);
+      expect(readTasks(path)).toEqual(covered);
+      expect(taskTargets(covered)).toHaveLength(0);
+      const due = { ...covered[1]!, follow_up_at: at };
+      writeTasks(path, [ticket, due]);
+      expect(verify()).toBe(1);
+      expect(readTasks(path)[1]?.follow_up_at).toBe(at);
+      expect(run("record", "--seen", show(), "--ball", "theirs", "--follow-up", "2099-01-01T00:00:00Z").exitCode).toBe(0);
+      expect(verify()).toBe(0);
+      expect(taskTargets(readTasks(path))).toHaveLength(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("a link added by record cannot cover a thread absent from show", () => {
+    const dir = mkdtempSync(join(tmpdir(), "task-link-"));
+    try {
+      const path = join(dir, "tasks");
+      const member = { ...thread, links: [], ball: "triage" as const, activity: at };
+      writeTasks(path, [ticket, member]);
+      const run = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), ...args, "--ledger", path]);
+      const seen = JSON.parse(run("show", ticket.id).stdout.toString()).version;
+      expect(run("record", ticket.id, "--seen", seen, "--link", permalink, "--ball", "theirs", "--follow-up", "2099-01-01T00:00:00Z").exitCode).toBe(0);
+      expect(run("check", ticket.id, "--verify-only").exitCode).toBe(1);
+      expect(readTasks(path)[1]?.ball).toBe("triage");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("GR2: grouping keeps a conversation open with a reply owed, and closes the rest", () => {
     const rows = settleMembers([ticket, thread, T("slack:C2:2.2", "slack", { via: "keyword", links: ["https://x.atlassian.net/browse/SEC-1"] })], "jira:SEC-1", at);
     const m = rows.find((r) => r.id === "slack:C1:1.1")!;
