@@ -596,7 +596,12 @@ query($owner: String!, $repo: String!, $n: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     viewerDefaultMergeMethod
-    pullRequest(number: $n) { ${PR_FIELDS} }
+    pullRequest(number: $n) {
+      ${PR_FIELDS}
+      timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, AUTO_MERGE_ENABLED_EVENT]) {
+        nodes { __typename ... on AutoMergeDisabledEvent { actor { login } } }
+      }
+    }
   }
 }`;
 const METHOD: Record<string, string> = { MERGE: "--merge", SQUASH: "--squash", REBASE: "--rebase" };
@@ -605,6 +610,7 @@ export type MergeCheck = { ok: true; method: string; now: boolean; admin?: boole
 // Enable auto-merge only on the user's own open, non-draft PR at the exact head recorded in the list.
 export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultMethod: string, adminAfterHours?: number, nowMs = Date.now()): MergeCheck {
   if (!live || live.state !== "OPEN") return { ok: false, reason: `not open (${live?.state ?? "missing"})` };
+  if (disabledByViewer(live, viewer)) return { ok: false, reason: "auto-merge disabled by author" };
   if (live.author?.login !== viewer) return { ok: false, reason: "not authored by viewer" };
   if (live.headRefOid !== row.head_sha) return { ok: false, reason: "head changed since sync" };
   if (row.reason === "draft" || live.isDraft !== false) return { ok: false, reason: "draft" };
@@ -697,9 +703,23 @@ export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
 }
 
-// Heads whose enable attempt failed (e.g. auto-merge disallowed); retried only after a new push.
+function disabledByViewer(live: any, viewer: string): boolean {
+  const event = live?.timelineItems?.nodes?.[0];
+  return !live?.autoMergeRequest && event?.__typename === "AutoMergeDisabledEvent" && event.actor?.login === viewer;
+}
+
+// Old rows stored only a SHA. There is no way to know whether that failure was permanent.
+type EnableFailure = string | { head: string; retryAt: number | null };
+function retryEnable(row: AuthoredRow, failure?: EnableFailure): boolean {
+  return typeof failure !== "object" || failure.head !== row.head_sha || (failure.retryAt !== null && Date.now() >= failure.retryAt);
+}
+function enableFailure(head: string, message: string): EnableFailure {
+  const permanent = /auto.merge (?:is )?(?:not (?:allowed|enabled)|disabled)|resource not accessible|not authorized|permission denied|must have (?:push|write) access/i.test(message);
+  return { head, retryAt: permanent ? null : Date.now() + 120_000 };
+}
+
 const failedPath = (ledger: string) => join(dirname(ledger), "authored_auto_merge_failed");
-function readFailed(ledger: string): Record<string, string> {
+function readFailed(ledger: string): Record<string, EnableFailure> {
   return store.map(failedPath(ledger));
 }
 
@@ -714,13 +734,13 @@ function gh(args: string[]): string {
   return r.stdout;
 }
 
-function merge(path: string, urls: string[], yes: boolean): number {
+export function merge(path: string, urls: string[], yes: boolean, run = gh): number {
   const all = readAuthored(path);
   const failedHeads = readFailed(path);
   const after = Number(localConfig().authored_admin_merge_after_hours) || undefined;
   const targets = urls.length
     ? urls.map((u) => all.find((r) => r.url === u) ?? ({ url: u } as AuthoredRow))
-    : all.filter((r) => r.changed_files !== 0 && r.reason !== "draft" && (r.reason === "mergeable" || adminEligible(r, after) || (!r.auto_merge && failedHeads[r.url] !== r.head_sha)));
+    : all.filter((r) => r.changed_files !== 0 && r.reason !== "draft" && (r.reason === "mergeable" || adminEligible(r, after) || (!r.auto_merge && retryEnable(r, failedHeads[r.url]))));
   // Any stacked target is resolved to its top member so the stack is evaluated once.
   const queue: AuthoredRow[] = [];
   for (const r of targets) {
@@ -742,10 +762,15 @@ function merge(path: string, urls: string[], yes: boolean): number {
     }
     let v: ReturnType<typeof mergeView>;
     try {
-      v = mergeView(row.repository, row.pr_number);
+      v = mergeView(row.repository, row.pr_number, run);
     } catch (e) {
       console.log(`skip\t${row.url}\t${(e as Error).message}`);
       failed++;
+      continue;
+    }
+    const holds = readParked(path);
+    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => isParked(m, holds) && followUpAt(holds[m.url]!) === null)) {
+      console.log(`skip\t${row.url}\tHold`);
       continue;
     }
     const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod, plan.kind === "single" ? after : undefined);
@@ -761,7 +786,11 @@ function merge(path: string, urls: string[], yes: boolean): number {
         continue;
       }
       try {
-        for (const member of plan.members) if (member !== row) assertLiveAuthored(member);
+        for (const member of plan.members) if (member !== row) {
+          const current = mergeView(member.repository, member.pr_number, run);
+          assertLiveAuthored(member, () => current);
+          if (disabledByViewer(current.live, current.viewer)) throw new Error(`auto-merge disabled by author: ${member.url}`);
+        }
         // gh stack merge: atomic all-or-nothing merge of every member up to the top PR.
         const r = exec(["gh", "stack", "merge", String(row.pr_number), "--yes", c.method], {
           timeoutMs: 600_000,
@@ -780,11 +809,14 @@ function merge(path: string, urls: string[], yes: boolean): number {
       continue;
     }
     try {
-      land(row.url, row.head_sha, c.method, c.now, gh, c.admin);
+      // A newly ready cached row can be blocked again by the time we read GitHub.
+      if (!urls.length && !c.now && !retryEnable(row, failedHeads[row.url])) continue;
+      land(row.url, row.head_sha, c.method, c.now, run, c.admin);
+      delete failedHeads[row.url];
       console.log(`${c.admin ? "admin-merged" : c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
     } catch (e) {
       console.log(`fail\t${row.url}\t${(e as Error).message}`);
-      if (!c.now) failedHeads[row.url] = row.head_sha;
+      if (!c.now) failedHeads[row.url] = enableFailure(row.head_sha, (e as Error).message);
       failed++;
     }
   }
