@@ -587,7 +587,7 @@ const SCRIPT = 'run "$@"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 const AUTHORED_SCRIPT = '"$QUEUE_BUN" "$QUEUE_AUTHORED" precheck "$QUEUE_URL"; c=$?; [ "$c" -eq ' + START_AUTHORED + ' ] || { echo $c > "$QUEUE_EXIT_FILE"; exit $c; }; run "$@"; "$QUEUE_BUN" "$QUEUE_AUTHORED" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 /** Appends the collected evidence to the prompt (the last argument), so a judge needs one command (the verdict) and a review starts at the diff. */
 export const EVIDENCE_SCRIPT = 'ctx=$("$QUEUE_BUN" "$QUEUE_EVIDENCE" "$QUEUE_URL"); [ $? -eq ' + SETTLED + ' ] && { echo 0 > "$QUEUE_EXIT_FILE"; exit 0; }; n=$#; i=0; for a in "$@"; do i=$((i+1)); [ $i -eq 1 ] && set --; [ $i -eq $n ] && a="$a$ctx"; set -- "$@" "$a"; done; ' + SCRIPT;
-const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
+const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL" --verify-only; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 // An escalation is done only when its current cycle carries an investigation record.
 const SECURITY_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 

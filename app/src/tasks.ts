@@ -69,7 +69,9 @@ export interface TaskRow {
   recheck_streak?: number;
   /** Source activity seen at the last recheck. */
   recheck_activity?: string;
-  /** Rechecks that judged the open question still worth keeping; STALE_EVALS of them end in a give-up. */
+  /** Only an explicit worker check starts the bounded sequence for this question and activity. */
+  evaluated_activity?: string;
+  /** Recheck rounds, including unchanged intervals after the worker's evaluation. */
   rechecks?: number;
   note?: string;
   /** Related items (other sources' items, GitHub PRs) this request also lives in; shared links group tasks. */
@@ -244,12 +246,16 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
     if (!old) {
       by.set(i.id, { ...i, ...follow, intake_at: now, synced_at: now });
       changed.push(i.id);
+    } else if (old.ball === "human" && !old.answer) {
+      // Keep the question visible even if sync classifies the new message as done.
+      if (newer(i.activity, old.activity)) {
+        by.set(i.id, { ...old, title: i.title, activity: i.activity, summary: i.summary, prs: i.prs ?? old.prs,
+          via: keepVia(old, i), synced_at: now, recheck_activity: old.activity, rechecks: 0,
+          evaluated_activity: undefined, recheck_streak: 0, rechecked_at: undefined });
+        changed.push(i.id);
+      } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now });
     } else if (i.ball === "done" && awaitingReviews(old)) {
       by.set(i.id, { ...old, title: i.title, synced_at: now });
-    } else if (newer(i.activity, old.activity) && old.ball === "human" && !old.answer) {
-      // A pending question waits for the human; new activity is context for the answer, not a reason to act alone.
-      by.set(i.id, { ...old, activity: i.activity, title: i.title, via: keepVia(old, i), synced_at: now });
-      changed.push(i.id);
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
       by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, wait_for: undefined, ...follow, synced_at: now });
@@ -309,26 +315,41 @@ export const RECHECK_MS = 2 * 86_400_000;
 const recheckMs = (r: TaskRow) => RECHECK_MS * 2 ** Math.min(r.recheck_streak ?? 0, 3);
 /** Rechecks before a still-open human task is given up as stale, so evaluation ends (Autonomy.lean `staleBound`). */
 export const STALE_EVALS = 3;
-const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r));
-export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && (r.rechecks ?? 0) < STALE_EVALS;
-/** Human tasks whose evaluations ran out: closed as stale without another evaluation. */
-export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
-  rows.filter((r) => waitingHuman(r, now) && (r.rechecks ?? 0) >= STALE_EVALS).map((r) => r.id);
-/** A due recheck whose source shows no activity since the question was last read: nothing new to read, so it counts without a worker. */
-export const quietRecheck = (r: TaskRow, now = Date.now()) => recheckDue(r, now) && r.recheck_activity !== undefined && r.recheck_activity === r.activity;
-/** Due rechecks of unchanged sources, recorded without a worker (members with fresh activity still wake the primary). */
-export const quietRechecks = (rows: TaskRow[], now = Date.now()) => {
+const unread = (r: TaskRow) => r.recheck_activity !== undefined && r.recheck_activity !== r.activity;
+// Older rows can include automatic ticks but no evidence that a worker evaluated this question.
+const rounds = (r: TaskRow) => !unread(r) && r.evaluated_activity === r.activity ? r.rechecks ?? 0 : 0;
+const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !r.blocked_on &&
+  (unread(r) ? !(now - activityMs(r.activity) < QUIET_MS) : !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r)));
+export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && rounds(r) < STALE_EVALS;
+/** A fresh linked conversation or outstanding reply still needs the primary. */
+function idlePrimaries(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
   const gs = groups(rows), byId = new Map(rows.map((r) => [r.id, r]));
-  return rows.filter((r) => isPrimary(gs, r.id) && quietRecheck(r, now) && !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.owes)).map((r) => r.id);
-};
-/** A recheck that left the question standing: counts one evaluation; unchanged activity backs off (2,4,8,16 days), new activity resets. */
+  return rows.filter((r) => due(r) && isPrimary(gs, r.id) &&
+    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.owes)).map((r) => r.id);
+}
+export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
+  idlePrimaries(rows, (r) => waitingHuman(r, now) && rounds(r) >= STALE_EVALS && !awaitingReviews(r) && !r.owes);
+/** Only an unchanged question already read by a worker can advance without another one. */
+export const quietRecheck = (r: TaskRow, now = Date.now()) => recheckDue(r, now) && rounds(r) > 0;
+/** Due rechecks of unchanged sources, recorded without a worker (members with fresh activity still wake the primary). */
+export const quietRechecks = (rows: TaskRow[], now = Date.now()) =>
+  idlePrimaries(rows, (r) => quietRecheck(r, now));
+/** One round after an explicit evaluation or during a later unchanged interval. */
 export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
   ...r,
   rechecked_at: at,
-  rechecks: (r.rechecks ?? 0) + 1,
+  evaluated_activity: r.activity,
+  rechecks: rounds(r) + 1,
   recheck_streak: r.recheck_activity === r.activity ? (r.recheck_streak ?? 0) + 1 : 0,
   recheck_activity: r.activity,
 });
+export function dispatchQuestion(r: TaskRow, question: string, options: string[], at: string): TaskRow {
+  if (r.ball === "human" && !r.answer && r.question === question &&
+      JSON.stringify(r.options ?? []) === JSON.stringify(options)) return r;
+  return { ...r, ball: "human", question, options, answer: undefined, follow_up_at: undefined,
+    rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
+}
+
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
   const rows = inScope(all, now, true);
@@ -769,7 +790,7 @@ function closeStale(path: string): void {
   withLedgerLock(path, () => {
     const rows = readTasks(path), ids = new Set(staleGaveUp(rows));
     if (!ids.size) return;
-    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: ${STALE_EVALS}回評価しても human のまま gave up` } : r)));
+    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: 担当の評価後も新着・回答なし（再確認計${STALE_EVALS}回）` } : r)));
     for (const id of ids) console.log(`stale-gave-up\t${id}`);
   });
   withLedgerLock(path, () => {
@@ -880,13 +901,14 @@ if (import.meta.main) {
       pr: { type: "string", multiple: true },
       asked: { type: "string" },
       "blocked-on": { type: "string" },
+      "verify-only": { type: "boolean" },
     },
   });
   const path = v.ledger!;
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
@@ -1012,7 +1034,7 @@ if (import.meta.main) {
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
-    update(path, id!, (r) => ({ ...r, ...withLinks(r, v.link), ball: "human", question, options: v.option ?? [], answer: undefined, follow_up_at: undefined, rechecked_at: new Date().toISOString(), recheck_streak: 0, recheck_activity: r.activity }));
+    update(path, id!, (r) => dispatchQuestion({ ...r, ...withLinks(r, v.link) }, question, v.option ?? [], new Date().toISOString()));
     settleGroup(path, id!);
     console.log(`dispatched\t${id}`);
     process.exit(0);
@@ -1029,10 +1051,13 @@ if (import.meta.main) {
     process.exit(0);
   }
   // A recheck that left the question standing restarts its timer, so it is not read again at once.
-  const r = recheckDue(readTasks(path).find((r) => r.id === id) ?? ({} as TaskRow))
-    ? update(path, id!, (x) => restartRecheck(x, new Date().toISOString()))
-    : readTasks(path).find((r) => r.id === id);
-  const ok = settled(r);
+  // The queue verifies the worker's result even on failure. That probe is never an evaluation.
+  const current = readTasks(path).find((r) => r.id === id);
+  const r = !v["verify-only"] && current && recheckDue(current)
+    ? update(path, id!, (x) => x.activity === current.activity && x.question === current.question && recheckDue(x)
+        ? restartRecheck(x, new Date().toISOString()) : x)
+    : current;
+  const ok = settled(r) && !(r && recheckDue(r) && !quietRecheck(r));
   // A run that left the primary settled covers its members even when it had nothing new to record.
   if (ok) settleGroup(path, id!);
   console.log(`${ok ? "done" : "still-mine"}\t${id}\t${r?.ball ?? "missing"}`);

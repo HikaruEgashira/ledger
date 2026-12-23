@@ -172,12 +172,12 @@ Follow [references/human-decisions.md](references/human-decisions.md) with `<ctl
 
 ### Recheck of an open question
 
-A task whose ball is already `human` with an unanswered `question` reaches you every 2 days as a recheck. Read the source and what it links to again, live, and judge whether the question still stands:
+A task whose ball is already `human` with an unanswered `question` is rechecked after two days or once new source activity has been quiet for ten minutes. The question and options remain visible until resolved or replaced. A new message does not authorize an action that requires the user's answer. Read the source and what it links to again, live, and judge whether the question still stands:
 
 - Settled without me (someone answered, the deadline passed, the PR merged, the access now works, the decision memory now covers it): carry it out as the rest of this skill says and `record` the ball (`done`, or `theirs` with a follow-up), naming what settled it in the note.
 - Changed: dispatch the new question instead.
 - Stale: weigh priority and importance (impact if dropped, deadline, who is blocked). Low enough to drop: `record --ball done --note "stale: gave up (<why it can be dropped>)"`.
-- Still open as asked and worth keeping: change nothing and run `check`; it restarts the recheck timer and counts one evaluation. After `STALE_EVALS` evaluations the task is closed as stale without another one. Never re-dispatch the same question or post anything in the source.
+- Still open as asked and worth keeping: change nothing and run `check`; it records your evaluation and restarts the timer. Later unchanged intervals count toward `STALE_EVALS` with exponential backoff. The next deadline closes the unchanged task. A new message or changed question resets the count. Never re-dispatch the same question or post anything in the source.
 
 ## Guardrails
 
