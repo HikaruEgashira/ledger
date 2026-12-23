@@ -19,6 +19,7 @@ const PR_FIELDS = `
   repository { nameWithOwner defaultBranchRef { name } }
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { enabledAt }
+  reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 100) { nodes { id commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
@@ -50,6 +51,8 @@ export interface AuthoredRow {
   responded_reviewers: string[];
   auto_merge: boolean;
   changed_files?: number;
+  unresolved_thread?: string;
+  behind_base?: string;
   head_sha: string;
   base_ref?: string;
   head_ref?: string;
@@ -162,7 +165,8 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
   const commented = humanCommentAt(n);
   const rv = reviewers(n);
   const legacy = typeof accepted === "string" && accepted === n.headRefOid && FAILED.has(checks ?? "");
-  const reason = classify({ ...n, checks: legacy ? null : effective.state }, rv);
+  const unresolved = n.reviewThreads?.nodes?.find((t: any) => t?.isResolved === false);
+  const reason = classify({ ...n, unresolvedThreads: !!unresolved, checks: legacy ? null : effective.state }, rv);
   return {
     url: n.url,
     repository: n.repository.nameWithOwner,
@@ -176,6 +180,8 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
     responded_reviewers: rv.responded.map((r) => `${r.login}:${r.state}${r.canPush ? "" : ":no-push"}`),
     auto_merge: !!n.autoMergeRequest,
     changed_files: n.changedFiles,
+    ...(reason === "unresolved_threads" && unresolved?.id ? { unresolved_thread: unresolved.id } : {}),
+    ...(reason === "behind" && n.baseRefOid ? { behind_base: n.baseRefOid } : {}),
     head_sha: n.headRefOid,
     base_ref: n.baseRefName,
     head_ref: n.headRefName,
@@ -202,6 +208,29 @@ function graphql(args: string[]): any {
   }
   if (r.code !== 0) throw new Error(`gh api graphql failed${r.timedOut ? " (timeout)" : ""}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout);
+}
+
+/** A resolved first page does not prove that a blocked PR has no outstanding conversations. */
+export function withThreadBlocker(n: any, run = gh): any {
+  if (n?.mergeStateStatus !== "BLOCKED") return n;
+  let threads = n.reviewThreads;
+  const seen = new Set<string>();
+  while (threads?.pageInfo?.hasNextPage && !threads.nodes.some((t: any) => t?.isResolved === false)) {
+    const cursor = threads.pageInfo.endCursor;
+    if (!cursor || seen.has(cursor)) throw new Error("invalid review thread cursor");
+    seen.add(cursor);
+    const [owner, repo] = n.repository.nameWithOwner.split("/");
+    const query = `query($owner:String!, $repo:String!, $n:Int!, $cursor:String!) {
+      repository(owner:$owner,name:$repo) { pullRequest(number:$n) { headRefOid
+        reviewThreads(first:100,after:$cursor) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
+      } }
+    }`;
+    const pr = JSON.parse(run(["api", "graphql", "-f", "query=" + query, "-F", "owner=" + owner, "-F", "repo=" + repo,
+      "-F", "n=" + n.number, "-f", "cursor=" + cursor])).data.repository.pullRequest;
+    if (pr.headRefOid !== n.headRefOid) throw new Error("PR changed while reading review threads");
+    threads = pr.reviewThreads;
+  }
+  return { ...n, reviewThreads: threads };
 }
 
 // A failed page keeps the pages already read; newest first, so a later failure costs the least-active PRs.
@@ -251,7 +280,14 @@ function sync(path: string): AuthoredRow[] {
   const sup = readCiSuppressed(path);
   const { nodes, error } = fetchAll();
   const before = new Map(readAuthored(path).map((r) => [r.url, r]));
-  const fresh = nodes.map((n) => toRow(keepConflict(n, before.get(n.url)), now, sup)).sort((a, b) => a.url.localeCompare(b.url));
+  const fresh = nodes.map((n) => {
+    try {
+      return toRow(keepConflict(withThreadBlocker(n), before.get(n.url)), now, sup);
+    } catch (error) {
+      console.warn(`thread lookup failed for ${n.url}: ${error}`);
+      return toRow(keepConflict(n, before.get(n.url)), now, sup);
+    }
+  }).sort((a, b) => a.url.localeCompare(b.url));
   if (error) {
     console.error(`warn: authored sync partial (${fresh.length} fresh): ${error}`);
     const rows = mergePartial(fresh, readAuthored(path));
@@ -333,7 +369,7 @@ export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>
 
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
 export const activityKey = (row: AuthoredRow, includeFailures = true) => [
-  row.reason, ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
+  row.reason, ...(row.behind_base ? [row.behind_base] : []), ...(row.unresolved_thread ? [row.unresolved_thread] : []), ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
   ...(includeFailures && row.reason === "ci_failed" ? (row.ci_failures ?? []).map((f) => f.id).sort() : []),
 ].join(",");
 
@@ -493,7 +529,7 @@ export function check(path: string, url: string, strict = true, run = gh): numbe
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(keepConflict(live, all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
+  const row = toRow(keepConflict(withThreadBlocker(live, run), all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.isDraft || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
@@ -525,7 +561,9 @@ export function park(path: string, url: string, note: string, hold = false): Par
   if (!note.trim()) throw new Error("--note is required");
   const p = readParked(path);
   const now = Date.now();
-  const n = samePark(row, p[url]) && parkEnded(row, p, now)?.by === "due" ? (p[url]!.follow_ups ?? 0) + 1 : samePark(row, p[url]) ? (p[url]!.follow_ups ?? 0) : 0;
+  const ended = parkEnded(row, p, now);
+  const n = samePark(row, p[url]) && ended?.by !== "comment"
+    ? (p[url]!.follow_ups ?? 0) + Number(ended?.by === "due") : 0;
   p[url] = {
     head: row.head_sha,
     activity: activityKey(row, !hold),

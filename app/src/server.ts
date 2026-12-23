@@ -16,7 +16,7 @@ import type { Card } from "../webui/dashboard.ts";
 import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
-import { CONCURRENCY, pausedUntil, readQueue, tick, whenJudged } from "./queue.ts";
+import { CONCURRENCY, pausedUntil, queueByMember, readQueue, tick, whenJudged } from "./queue.ts";
 import { githubBudget, LIMITS_UNKNOWN } from "./lib/github-budget.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
@@ -307,9 +307,9 @@ function events(req: Request): Response {
 }
 
 function rows(): Response {
-  const queue = readQueue(ROOT);
+  const queue = queueByMember(readQueue(ROOT));
   const tag = (url: string) => {
-    const j = queue[url];
+    const j = queue.get(url);
     return j ? { state: j.state, attempts: j.attempts, started_at: j.started_at ?? null, next_at: j.next_at ?? null } : null;
   };
   const review: Card[] = readLedger(args.ledger).map((row) => ({ kind: "review", ...toCard(row), queue: tag(row.url) }));

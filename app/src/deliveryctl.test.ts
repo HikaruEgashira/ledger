@@ -1,3 +1,4 @@
+import * as util from "./lib/util.ts";
 import { summarize } from "./operational-snapshot.ts";
 import { sha256, stableStringify } from "./lib/util.ts";
 import { execFileSync } from "node:child_process";
@@ -132,6 +133,38 @@ exit 1
     expect(run("due", "--auto")).toBe(0);
     expect(readFileSync(calls, "utf8")).toBe("lookup\nlookup\n");
     expect(out).toEqual([]);
+  });
+
+  it("defers only a timed-out fetch and continues with the next delivery", () => {
+    seed("github-actions", A);
+    const [first] = readLedger(ledger);
+    seed("not_applicable", B);
+    const [second] = readLedger(ledger);
+    writeLedger(ledger, [first, { ...second, pr_number: 2, url: URL.replace("pull/1", "pull/2") }]);
+    writeFileSync(join(root, "runs.json"), JSON.stringify([{ headSha: B, createdAt: ago(30), attempt: 1, databaseId: 8 }]));
+    const exec = util.exec;
+    let fetches = 0;
+    spyOn(util, "exec").mockImplementation((cmd, opts) => {
+      if (cmd[0] !== "git" || !cmd.includes("fetch")) return exec(cmd, opts);
+      fetches++;
+      return { code: 1, stdout: "", stderr: "", timedOut: true };
+    });
+    expect(run("due", "--auto")).toBe(0);
+    const [timedOut, completed] = readLedger(ledger);
+    expect(timedOut.last_error).toContain("repository fetch timed out");
+    expect(Date.parse(timedOut.delivery.next_check_at)).toBeGreaterThan(Date.now() + 9 * 60_000);
+    expect(timedOut.delivery.investigation).toBeUndefined();
+    expect(completed.status).toBe("completed");
+    expect(run("due", "--auto")).toBe(0);
+    expect(fetches).toBe(1);
+    timedOut.delivery.next_check_at = ago(1);
+    writeLedger(ledger, [timedOut, completed]);
+    writeFileSync(join(root, "runs.json"), "[]");
+    expect(run("due", "--auto")).toBe(0);
+    const [retried] = readLedger(ledger);
+    expect(retried.last_error).toBeNull();
+    expect(retried.delivery.next_check_at).toBeUndefined();
+    expect(retried.delivery.investigation).toBeUndefined();
   });
 
   it("queues a missing workflow for investigation and resumes after correction", () => {

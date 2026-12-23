@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as store from "./lib/store.ts";
-import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
+import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, withThreadBlocker, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({
@@ -359,6 +359,9 @@ test("a park ends at its follow-up time with a new job key, and backs off when p
   expect(responded(row, {}, due)).toBe(false);
   expect(authoredTargets([row], {}, {}, due)[0]!.updated).not.toBe(authoredTargets([row], {})[0]!.updated);
   expect(wait(park(ledger, "u", "waits: approval"))).toBe(4);
+  const afterComment = { ...row, commented_at: new Date(Date.now() + 10).toISOString() };
+  store.setRows(ledger, [afterComment]);
+  expect(wait(park(ledger, "u", "waits: approval"))).toBe(2);
 });
 
 test("parks without a follow-up time fall due from when they were set, except a human's Hold", () => {
@@ -535,4 +538,19 @@ test("replacing a question on the same head rejects old choices before close or 
   expect(answer(next).question).toBe("second");
   expect(() => answer(next)).toThrow("stale");
   expect(closed).toBe(1);
+});
+
+test("approved PRs with a stale base or an outstanding thread return to the author", () => {
+  const approved = { ...base, url: "u", number: 1, repository: { nameWithOwner: "o/r" }, headRefOid: "h",
+    latestReviews: { nodes: [{ author: { login: "a" }, state: "APPROVED", authorCanPushToRepository: true }] } };
+  const pages = { nodes: [{ isResolved: true }], pageInfo: { hasNextPage: true, endCursor: "c" } };
+  const live = withThreadBlocker({ ...approved, reviewThreads: pages }, () => JSON.stringify({ data: { repository: {
+    pullRequest: { headRefOid: "h", reviewThreads: { nodes: [{ id: "t", isResolved: false }] } } } } }));
+  const row = toRow(live, "");
+  expect(row).toMatchObject({ reason: "unresolved_threads", unresolved_thread: "t", status: "mine_changes_requested" });
+  expect(authoredTargets([row], {})).toHaveLength(1);
+  expect(toRow({ ...approved, mergeStateStatus: "BEHIND" }, "")).toMatchObject({ reason: "behind", status: "mine_changes_requested" });
+  for (const old of [approved, { ...approved, reviewThreads: { nodes: [{ isResolved: true }] } }])
+    expect(toRow(old, "")).toMatchObject({ reason: "blocked", status: "mine_review_requested" });
+  expect(toRow({ ...live, mergeStateStatus: "CLEAN" }, "").reason).toBe("mergeable");
 });

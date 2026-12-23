@@ -43,8 +43,8 @@ Linking can make another task the primary (a system of record such as a ticket l
 Grouping never closes a conversation someone asked me in (`formal/Formal/Group.lean`): the member stays `theirs` with `owes` set and the reply is owed in its own thread. For each member with `owes`, verify the outcome. If PRs answer the request, wait for all of them to merge and include their links. If no PR was needed, record what you verified in `--note`. Follow the connector’s instructions to reply in that thread with the request and the outcome. Reuse the permalink if the answer is already there.
 
 ```sh
-bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --pr <merged PR URL> [--pr ...]
-bun app/src/tasks.ts reply <member ID> --url <permalink of the posted reply> --note "<evidence of resolution without a PR>"
+bun app/src/tasks.ts reply <member ID> --seen <version> --url <permalink of the posted reply> --pr <merged PR URL> [--pr ...]
+bun app/src/tasks.ts reply <member ID> --seen <version> --url <permalink of the posted reply> --note "<evidence of resolution without a PR>"
 ```
 
 `reply` checks the thread permalink and verifies every supplied PR on GitHub, even when a note is present. Neither the member (`record --ball done`) nor the primary can be closed while a reply is owed.

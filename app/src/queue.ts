@@ -303,6 +303,21 @@ export function readQueue(root: string): Queue {
   return store.map(queuePath(root));
 }
 
+/** Index a delivery group by each PR it represents as well as its queue key.
+ * A running member can outlive a regrouping and still owns the work until exit. */
+export function queueByMember(queue: Queue): Map<string, Job> {
+  const entries = new Map(Object.entries(queue));
+  for (const job of Object.values(queue)) {
+    if (job.kind !== "delivery") continue;
+    for (const url of job.members ?? []) {
+      const previous = entries.get(url);
+      if (!previous || job.state === "running" || (previous.state !== "running" && job.state !== "done"))
+        entries.set(url, job);
+    }
+  }
+  return entries;
+}
+
 function writeQueue(root: string, q: Queue) {
   store.setMap(queuePath(root), q);
 }
@@ -631,7 +646,7 @@ function startBudget(root: string, running: number, now: number): number {
 }
 
 /** plan increments attempts after the gate. Check the command that will actually start, including escalation. */
-function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
+export function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
   const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
   // The last attempt can use a different runner. Keep the launch-time guard in argv too.

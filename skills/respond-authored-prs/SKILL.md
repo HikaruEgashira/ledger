@@ -109,6 +109,8 @@ Own stacked PRs (base→head chained in one repo) are approved first and merged 
   GitHub's request history and only re-requests individuals previously requested on this PR.
   Do it even while CI still runs. If no prior request can be verified, park for review if needed.
   A failed request with unchanged feedback parks for a later check. Recheck GitHub before retrying.
+- `behind`: recheck the base and head, then bring the base into the PR using the same stack boundaries as for conflicts.
+- `unresolved_threads`: inspect all unresolved discussions including bot comments. Apply the review-comment procedure below. If another protection rule is the remaining blocker, park with its actual reason.
 - `needs_reviewer`: nobody is pending and no approval counts. When approval is
   required, `park <URL> --note "waits: approval"`.
 

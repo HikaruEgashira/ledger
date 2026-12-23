@@ -18,7 +18,7 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 - `authored`: the user's PRs in `mine_changes_requested` / `mine_ready_to_merge`.
 - `task`: tasks with ball `triage`.
 
-An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for two cadences past its last start) and `worker_failing` (the runner failed several times in a row).
+A waiting job without a retry time ages from its enqueue time or last finish. Active holds and occupied worker slots defer the diagnosis. Running jobs, recent retries and jobs finished since the item last changed count as moving. For a shared delivery job, `stalled` lists all members once. Reviving any member resets the shared job unless it is still running. Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for three cadences past its last start) and `worker_failing` (the runner failed several times in a row).
 
 A `delivery_read_access` fact identifies a missing observation reader. Keep the row unresolved and visible. Reviving the queue cannot supply the evidence.
 

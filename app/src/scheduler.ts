@@ -1,10 +1,10 @@
 // Periodic jobs run by serve itself instead of one launchd agent each: syncs, pollers and model tier updates (every N worker runs).
 // Built-in jobs are listed here; config [jobs.<name>] overrides one (every_seconds, at_hour, every_runs, enabled)
 // and a [jobs.<name>] with a `cmd` and no built-in of that name adds a new one. Output goes to logs/<log>.log / .error.log.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import * as store from "./lib/store.ts";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export interface Job {
   name: string;
@@ -71,10 +71,26 @@ export function due(job: Job, last: number, now: number, cfg: Record<string, any
 interface State { last: Record<string, number>; pid: Record<string, number> }
 const statePath = (root: string) => join(root, "scheduler");
 const readState = (root: string): State => ({ last: {}, pid: {}, ...store.doc<Partial<State>>(statePath(root), {}) });
-const alive = (pid: number | undefined) => {
-  if (!pid) return false;
-  try { process.kill(pid, 0); return true; } catch { return false; }
-};
+/** The stored PID may have been reused since the last scheduler tick.
+ * lstart is local time to the second, and the command distinguishes same-second starts. */
+export function sameProcess(line: string, argv: string[], last: number): boolean {
+  const match = /^(\w{3}\s+\w{3}\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.+)$/.exec(line.trim());
+  if (!match) return false;
+  const started = Date.parse(match[1]!);
+  const cmd = match[2]!;
+  const normalized = [basename(argv[0]!), ...argv.slice(1)].join(" ");
+  return started >= Math.floor(last / 1000) * 1000 && started <= last + 5000 &&
+    (cmd === normalized || cmd.endsWith("/" + normalized));
+}
+
+function alive(pid: number | undefined, argv: string[], last: number): boolean {
+  if (!pid || pid < 1) return false;
+  try { process.kill(pid, 0); } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+  const ps = spawnSync("ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="],
+    { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 5000 });
+  // If process inspection is unavailable, avoid duplicating a live sync.
+  return ps.status !== 0 || sameProcess(ps.stdout, argv, last);
+}
 
 /** Interval jobs that should have started three cadences ago and did not (serve down or wedged), with their last start. */
 export function stalled(root: string, cfg: Record<string, any>, now = Date.now()): { name: string; last: string | null }[] {
@@ -92,17 +108,22 @@ export function tick(root: string, cfg: Record<string, any>, now = Date.now(), b
     // First sight of a run-count job starts its count now instead of firing on the whole history.
     if (j.everyRuns && !s.last[j.name]) s.last[j.name] = now;
     const since = j.everyRuns ? starts.filter((t) => t > (s.last[j.name] ?? 0)).length : 0;
-    if (alive(s.pid[j.name]) || !due(j, s.last[j.name] ?? 0, now, cfg, since)) continue;
+    if (!due(j, s.last[j.name] ?? 0, now, cfg, since)) continue;
     const [head, ...rest] = j.cmd;
     const argv = head!.startsWith("bun:") ? [bun, join(root, head!.slice(4)), ...rest] : [head!, ...rest];
+    if (alive(s.pid[j.name], argv, s.last[j.name] ?? 0)) continue;
     mkdirSync(join(root, "logs"), { recursive: true });
     const out = openSync(join(root, "logs", `${j.log}.log`), "a"), err = openSync(join(root, "logs", `${j.log}.error.log`), "a");
     try {
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: ["ignore", out, err], detached: true, env: process.env });
+      // Bound built-in syncs at three periods of the slowest built-in sync.
+      // Only the child we launched is signalled, never a PID restored from disk.
+      const timeout = j.log.startsWith("review-") ? 30 * MIN : undefined;
+      const launchedAt = Date.now();
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: ["ignore", out, err], detached: true, env: process.env, timeout });
       child.on("error", (e) => console.error(`error: job ${j.name}: ${e.message}`));
       child.unref();
       s.pid[j.name] = child.pid ?? 0;
-      s.last[j.name] = now;
+      s.last[j.name] = Math.max(now, launchedAt);
       started.push(j.name);
     } finally {
       closeSync(out); closeSync(err);

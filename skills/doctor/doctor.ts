@@ -8,7 +8,10 @@ import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
-import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
+import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
+import { backlogHeld } from "../../app/src/delivery-work.ts";
+import { readRuns, runGate, runPolicy } from "../../app/src/lib/run-budget.ts";
+import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHold, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { activityMs, groups, readTasks, taskTargets, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
@@ -68,9 +71,11 @@ function owed() {
 }
 export function stalled(job: Job | undefined, changed: string | null, now: number, grace: number) {
   const since = Date.parse(changed ?? "");
-  if (job?.state === "running" && pidAlive(job.pid || 0)) return false;
-  const next = Date.parse(job?.next_at ?? "");
-  if (job?.state === "waiting" && (Number.isNaN(next) ? now : next) > now - grace) return false;
+  if (job?.state === "running" && job.pid && pidAlive(job.pid)) return false;
+  if (job?.state === "waiting") {
+    const times = [job.next_at, job.enqueued_at, job.finished_at, job.rate_limited_until];
+    if (times.some(t => Date.parse(t ?? "") > now - grace)) return false;
+  }
   if (job?.state === "done" && Date.parse(job.finished_at ?? "") >= since) return false;
   return !(now - since < grace);
 }
@@ -84,24 +89,38 @@ function scan(hours: number) {
   const health = doc<Record<string, any>>(join(root,"worker_health"), {});
   if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
   const queue = readQueue(root);
+  const byMember = queueByMember(queue), reported = new Set<Job>();
+  const cfg = localConfig(), checks = readWorkerReadiness(root).runners;
+  const runs = readRuns(root, now), gate = runGate(runs, runPolicy(cfg), now);
+  const backlog = backlogHeld(runs, now, Object.values(queue).filter(j => j.kind === "delivery"));
+  const running = Object.values(queue).filter(j => j.state === "running" && j.pid && pidAlive(j.pid));
+  const paused = pausedUntil(root) > now;
   for (const [key,item] of owed()) {
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
     if (item.observation_hold) {
       facts.push({ kind:"delivery_read_access", item:key, status:item.status, reason:item.observation_hold });
       continue;
     }
-    const job = queue[key];
+    const job = byMember.get(key);
     if (Object.hasOwn(held,key) || !stalled(job,item.since,now,hours*3600000)) continue;
-    const fields = ["state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;
+    if (job?.state === "waiting" && (paused || gate(job) || providerHold(root, job, now, cfg, checks) === "provider_rate_limit" ||
+        (backlog && job.scope === "delivery-backlog") || running.length >= CONCURRENCY ||
+        (job.kind && running.filter(j => j.kind === job.kind).length >= (job.kind === "delivery" ? 1 : AUTHORED_CONCURRENCY)))) continue;
+    if (job && reported.has(job)) continue;
+    if (job) reported.add(job);
+    const fields = ["url","members","state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;
     facts.push({ kind:"stalled", item:key, ...item, job:job ? Object.fromEntries(fields.map(k => [k,job[k] ?? null])) : null });
   }
   if (!facts.length) facts.push({ kind:"healthy", owed_checked:true });
   facts.forEach(emit);
 }
 export function resetJobs(queue: Queue, urls: string[]) {
+  const byMember = queueByMember(queue), reset = new Set<Job>();
   for (const url of urls) {
-    const job = queue[url];
+    const job = byMember.get(url);
     if (!job) { emit({ skip:url, reason:"no queue job; the gap is upstream (intake, ledger status, targets)"}); continue; }
+    if (reset.has(job) || (job.state === "running" && job.pid && pidAlive(job.pid))) continue;
+    reset.add(job);
     job.state = "waiting";
     job.attempts = 0;
     for (const key of ["peer_ok","next_at","pid","exit_code"] as const) delete job[key];
