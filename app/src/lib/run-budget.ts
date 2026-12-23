@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { events } from "./runner.ts";
 
 export interface RunRecord {
+  delivery_backlog?: boolean;
   decision?: { at: string; by: "human" | "auto" };
   origin?: import("../security-escalations.ts").OriginCheck;
   launch?: { profile_selected: boolean | null; deny_list_present: boolean | null; runner_configured: boolean };

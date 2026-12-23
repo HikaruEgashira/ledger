@@ -18,7 +18,7 @@ import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type Scope
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
-import { deliveryArgs, deliveryTargets } from "./delivery-work.ts";
+import { backlogHeld, deliveryArgs, deliveryTargets } from "./delivery-work.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, hasConfirmedApproval, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
@@ -66,6 +66,7 @@ export interface Job {
   exit_code?: number | null;
   evidence?: string | null;
   revivals?: number;
+  delivery_rechecks?: number;
   /** Another worker succeeded since this job's latest failure, so that failure is the PR's own and an outage revival does not apply. */
   peer_ok?: boolean;
   /** Model override this attempt ran on; "default" means the kind's configured command. */
@@ -223,7 +224,10 @@ export function plan(
     const target = want.get(url);
     if (target?.kind === "delivery" && r.job && (r.job.state === "done" || r.job.state === "exhausted")) {
       // Unchanged evidence is revisited slowly, including after an exhausted retry budget.
-      next[url] = { ...r.job, state: "waiting", attempts: 0, next_at: new Date(now + 7 * 86400_000).toISOString() };
+      const rounds = r.job.delivery_rechecks ?? 0;
+      const days = 7 * 2 ** Math.min(rounds, 2);
+      next[url] = { ...r.job, state: "waiting", attempts: 0, delivery_rechecks: rounds + 1,
+        next_at: new Date(now + days * 86400_000).toISOString() };
       continue;
     }
     if (target?.kind === "triage" && r.job?.state === "done") {
@@ -330,7 +334,7 @@ export function argv(root: string, job: Job, config = localConfig(join(root, "co
   const command = jobCommand(job, config);
   const tierFor = (scope: string) => (esc ? undefined : tierOf(scope));
   if (job.kind === "delivery") {
-    const args = deliveryArgs(command, job.url);
+    const args = deliveryArgs(command, job.url, job.members);
     if (!args) throw new Error("runner cannot enforce delivery restrictions");
     return args;
   }
@@ -521,7 +525,7 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       }
     }
   }
-  if (code !== 0 && !job.rate_limited_until && job.kind && job.session_id) {
+  if (code !== 0 && !job.rate_limited_until && job.kind && job.kind !== "delivery" && job.session_id) {
     // The check says the ball is still mine; a final message that only promises to wait is not an outcome.
     const last = finalMessage(output, session);
     if (needsNudge(last)) {
@@ -631,7 +635,7 @@ function providerHold(root: string, job: Job, now: number, cfg: Record<string, a
   const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
   // The last attempt can use a different runner. Keep the launch-time guard in argv too.
-  if (job.kind === "delivery" && !deliveryArgs(command, job.url)) return runner.name + "_delivery_deny_list";
+  if (job.kind === "delivery" && !deliveryArgs(command, job.url, job.members)) return runner.name + "_delivery_deny_list";
   if (job.kind === "security" && !securityArgs(oneShot(command, ""))) return `${runner.name}_security_deny_list`;
   if (check && !checks[JSON.stringify(check.cmd)]?.ready) return `${runner.name}_preflight`;
   const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, runner.name), {});
@@ -672,11 +676,13 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     ...security.map((t) => ({ ...t, kind: "security" as const })),
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
-  const gate = runGate(readRuns(root, now), runPolicy(cfg), now);
+  const runs = readRuns(root, now);
+  const holdBacklog = backlogHeld(runs, now);
+  const gate = runGate(runs, runPolicy(cfg), now);
   const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now), (j) => logHold(j.url, holdBacklog && (j as Job).scope === "delivery-backlog" ? "delivery_backlog" : providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
@@ -748,6 +754,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           const target: Target | undefined = wanted.find((item) => item.url === job.url && item.kind === job.kind && item.head === job.head && item.updated === job.updated);
           const security = job.kind === "security";
           const run: Parameters<typeof appendRun>[1] = { event: "start", at: new Date().toISOString(), url: job.url, head: job.head, updated: job.updated, trigger: triggers.get(job.url), kind: job.kind ?? "review", session_id: job.session_id, model: job.model, ...(job.provider ? { provider: job.provider } : {}),
+            ...(job.scope === "delivery-backlog" ? { delivery_backlog: true } : {}),
             decision: target?.decision, origin: target?.origin,
             launch: { runner_configured: !!args[0], profile_selected: security ? !!env.AWS_PROFILE : null,
               deny_list_present: security ? args.includes("--disallowedTools") && DENIED_TOOLS.every((tool) => args.includes(tool)) : null },

@@ -2,7 +2,8 @@
 // Record and close merge-to-release delivery lifecycle receipts.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import * as store from "./lib/store.ts";
+import { dirname, isAbsolute, join } from "node:path";
 import { type Program, runProgram } from "./lib/cli.ts";
 import {
   exec,
@@ -602,6 +603,7 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   // without replaying every failing run or fabricating recovery/observation evidence.
   if (previous?.status === "failed") runs = runs.filter(r => r.status === "completed" && r.conclusion === "success");
   runs.sort((a, b) => time(start(a)) - time(start(b)));
+  if (previous?.status === "failed") runs.reverse(); // Prefer one common successful successor.
   let cancelled: Obj | undefined;
   for (const run of runs) {
     fetchCommits(row, [mergeSha, String(run.headSha)], fetched);
@@ -627,12 +629,27 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
   return null;
 }
 
+/** A SIEM interval starts at the actual success, even when reconciled much later.
+ * A plan naming direct checks can be verified immediately. */
+export function monitoringEnd(row: Obj, p: Obj): number | null {
+  if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status) ||
+      Array.isArray(p?.monitoring?.signals) && p.monitoring.signals.every((s: Obj) => s?.source === "direct")) return null;
+  const successes = (row.delivery?.receipts ?? []).filter((e: Obj) =>
+    ["release", "recovery"].includes(e.type) && e.status === "succeeded");
+  const at = Math.max(...successes.map((e: Obj) => Date.parse(e.observed_at)).filter(Number.isFinite));
+  return Number.isFinite(at) ? at + Math.max(30, p?.monitoring?.window_minutes ?? 30) * 60_000 : null;
+}
+
 const waiting = (status: string) => ["merged_waiting_release", "release_in_progress"].includes(status);
 
 function commandDueAuto(args: Args): void {
   const fetched = new Set<string>();
   const runCache: ReleaseRunCache = new Map();
   // Revisit historical abandonments incrementally, without migrating the ledger.
+  const rollout = join(dirname(args.ledger), "delivery_rollout");
+  const saved = store.doc<number | null>(rollout, null);
+  const installed = saved ?? Date.now();
+  if (saved === null) store.setDoc(rollout, installed);
   let historical = 0, backlog = 0;
   for (const row of readLedger(args.ledger)) {
     const legacy = row.status === "delivery_abandoned";
@@ -643,7 +660,13 @@ function commandDueAuto(args: Args): void {
     }
     if (Date.parse(row.delivery?.next_check_at) > Date.now() && !row.delivery?.investigation?.startsWith("no successor")) continue;
     if (legacy && historical++ >= 2) continue;
-    if (!legacy && !waiting(row.status) && !row.delivery?.next_check_at && backlog++ >= 2) continue;
+    const beforePlan = row.approval.delivery_plan;
+    const beforeEnd = monitoringEnd(row, beforePlan);
+    const old = legacy || row.delivery?.abandoned || row.delivery?.backlog ||
+      (beforeEnd !== null ? beforeEnd <= installed :
+        (waiting(row.status) && beforePlan.release?.mode !== "external" ? !!timeoutReason(row, installed) :
+        Date.parse(row.delivery?.receipts?.at(-1)?.observed_at ?? row.delivery?.merge?.merged_at) <= installed));
+    if (old && !legacy && !waiting(row.status) && !row.delivery?.next_check_at && backlog++ >= 2) continue;
     let reason: string | null = null;
     let missing = false;
     let current = row;
@@ -674,6 +697,15 @@ function commandDueAuto(args: Args): void {
         if (!updateDelivery(args.ledger, current, r => { r.status = deriveDeliveryStatus(receipts); })) continue;
         current = findRow(readLedger(args.ledger), row.url);
       }
+      const end = monitoringEnd(current, p);
+      if (end !== null && Date.now() < end) {
+        updateDelivery(args.ledger, current, r => {
+          delete r.delivery.investigation;
+          r.delivery.next_check_at = new Date(end).toISOString();
+        });
+        continue;
+      }
+      // External release evidence has no automatic provider. Hand it off at merge.
       reason ??= timeoutReason(current);
       if (!waiting(current.status) || p.release.mode === "external") reason ??= current.status;
     } catch (e) {
@@ -704,6 +736,7 @@ function commandDueAuto(args: Args): void {
       } else delete delivery.missing_workflow;
       if (reason) {
         delivery.investigation = reason;
+        delivery.backlog = !!old;
         delivery.next_check_at = new Date(Date.now() + (waiting(r.status) ? 10 * 60_000 : 6 * 3600_000)).toISOString();
       } else {
         delete delivery.investigation;
@@ -819,6 +852,9 @@ export function commandRecord(args: Args): void {
     if (row.status === "completed") fail("cannot add a receipt to a completed delivery");
     if (existing.some((r) => receiptTime(r) === observed))
       fail("delivery receipt observed_at timestamps must be unique");
+    if (type === "release" && (receipt as Obj).status === "succeeded" &&
+        existing.some(r => r.type === "release" && r.status === "failed" && receiptTime(r) < observed))
+      delivery.recovery_candidate = { ...receiptSummary(receipt as Obj), sha256: digest };
     entries.push({
       path: rel,
       sha256: digest,
