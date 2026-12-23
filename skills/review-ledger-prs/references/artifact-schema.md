@@ -93,8 +93,17 @@ or `direct` for a read-only check of the changed function on the released target
 `direct` signals only.
 
 For `github-actions`, `delivery.release.identifier` is the exact workflow name
-reported by `gh run view --json workflowName`. Monitoring signal names must be
-unique. `human_boundaries` accepts only these fixed reason codes:
+reported by `gh run view --json workflowName`: the `name:` of the workflow file,
+or its path (`.github/workflows/deploy.yml`) when it has no `name:`. The match is
+case-sensitive, so `terraform` does not name a workflow called `Terraform`.
+`reviewctl approve` checks this, with and without `--execute`, against the
+`.github/workflows/*.yml` and `*.yaml` files at the PR head SHA. It refuses the
+approval and lists the workflow names found there when none equals the
+identifier, and refuses with the reason when it cannot read them (lookup
+failure, missing directory, truncated or invalid YAML file). Read the name from
+the workflow file at the head SHA instead of guessing it from the file name.
+
+Monitoring signal names must be unique. `human_boundaries` accepts only these fixed reason codes:
 
 - `irreversible-data-loss`
 - `legal-privacy-customer-notification`
