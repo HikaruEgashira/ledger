@@ -44,7 +44,8 @@ describe("error triage", () => {
   it("keeps unresolved refusals and interrupted writes visible and respects the worker cap", () => {
     const errors = ["delivery monitoring gave up after 7d", "guarded review withdrawal started; write outcome is not yet confirmed",
       "commit-bound request-changes write was rejected (HTTP 422): gh: Unprocessable Entity (HTTP 422)",
-      "commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)"];
+      "commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)",
+      "commit-bound approval write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)"];
     const targets = errorTargets(errors.map((msg, i) => row(i, msg)));
     expect(targets.flatMap(t => t.members)).toHaveLength(errors.length);
     expect(plan({}, targets, 0, () => false, 50, 1).start).toHaveLength(1);

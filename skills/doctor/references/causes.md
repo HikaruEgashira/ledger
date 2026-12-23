@@ -47,6 +47,12 @@
 - Recovery: restore the integration's repository access and pull request review write permission, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for every affected row.
 - Fix: Unresolved permission errors remain in triage. The access grant itself is configured outside this repository.
 
+## Approval write rejected: integration cannot access the resource (HTTP 403)
+- Symptom: `error` with `commit-bound approval write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)`.
+- Confirm: read the exact PR and review list with `gh pr view URL --json state,headRefOid,reviews,reviewDecision`; compare the live head to `approval.head_sha`. An empty review list at that head confirms the approval did not land. This is a repository-access or pull-request-review-write permission rejection, not a transient API outage.
+- Recovery: restore the integration's access to the repository and permission to write pull request reviews, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for each affected row. Until access is restored, leave the row in `error`; retrying the approval cannot recover it.
+- Fix: the access grant is configured outside this repository. Keep the error visible for triage rather than classifying a permission rejection as an outage.
+
 ## Evidence path escapes the workspace (foreign ROOT)
 - Symptom: `error` with `evidence_path escapes the workspace` while `evidence_path` is a plain `review-artifacts/records/<name>.json`.
 - Confirm: loading the row from the main checkout succeeds (`loadArtifact(row)`); the error was written on 2026-11-30 when reviewctl ran from a `/private/tmp/...t3-worktrees...` copy whose `ROOT` resolved the artifact outside itself (the same run also wrote the ENOENT rows above).
@@ -67,6 +73,12 @@
 - Cause: a transient host or network routing outage prevented the worker from reaching GitHub.
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL` after connectivity returns; sync refreshes the live PR state and clears the stale error.
 - Fix: `UNAVAILABLE_RE` now classifies `no route to host` as a shared outage so rows are retried by sync, and `known-errors.ts` id `github-network-no-route` prevents a new triage for this signature.
+
+## GitHub GraphQL HTTP/2 connection could not be established
+- Symptom: an error row has `Post "https://api.github.com/graphql": http2: client conn could not be established`, sometimes preceded by aqua metadata timestamp warnings.
+- Cause: a transient host or network failure prevented the GitHub CLI HTTP/2 client from establishing its connection. Aqua timestamp warnings are filesystem metadata noise and do not explain the API failure.
+- Recovery: reconcile the PR's current state with read-only GitHub evidence, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` after connectivity returns.
+- Fix: classify this connection error with the other shared outages in `UNAVAILABLE_RE`, so full sync retries affected rows and known-error triage suppresses repeats.
 
 ## "Could not resolve to a Repository" on an existing repo
 - Symptom: `error` with `GraphQL: Could not resolve to a Repository with the name '<org>/<repo>'. (repository)`.
