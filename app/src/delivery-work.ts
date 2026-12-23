@@ -53,7 +53,8 @@ export function deliveryArgs(command: string[], url: string, members?: string[])
     "Use skills/review-ledger-prs/references/delivery-lifecycle.md for receipt formats. Only read-only verification, " +
     "recording verified evidence via deliveryctl.ts record, complete or replan, and corrective PRs are in scope. " +
     "Check for an existing fix before opening one. Only file a code Issue if an automated coding agent can fix it and you can state the target and acceptance criteria. " +
-    "For production actions verify there is no successful successor, then for each affected member run " +
+    "For production actions, including manual external releases and releases without success after seven days, " +
+    "verify the need for an operation and that there is no successful successor, then for each affected member run " +
     "bun app/src/deliveryctl.ts dispatch <PR_URL> --reason-code production-action --execute to record it locally. " +
     "Never file an Issue for an operator action. Never merge, enable auto-merge, rerun a workflow, deploy, roll back, " +
     "change production, request a reviewer or execute the plan's recovery procedure. Leave missing evidence unresolved.";

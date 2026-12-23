@@ -184,8 +184,9 @@ ordered, after merge, and not in the future.
 
 When recovery requires a production change or workflow rerun, the background
 worker verifies the current state and checks for a successful successor.
-For an unresolved incident or a cancelled or skipped run without a successor,
-run `bun app/src/deliveryctl.ts dispatch <PR_URL> --reason-code production-action --execute`
+This includes unresolved incidents, cancelled or skipped runs without a successor,
+manual external releases and releases still missing success after seven days.
+When the investigation confirms an operation is needed, run `bun app/src/deliveryctl.ts dispatch <PR_URL> --reason-code production-action --execute`
 for each affected PR. Omit `--execute` to preview. This local dispatch saves
 the approved procedure, verification and current evidence in the ledger.
 The board and doctor group PRs sharing a release attempt. A successful
