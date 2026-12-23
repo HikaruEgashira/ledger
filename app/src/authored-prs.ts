@@ -767,7 +767,8 @@ export function park(path: string, url: string, note: string, hold = false): Par
     comment_ids: row.comment_ids,
     note: note.trim().slice(0, 500),
     at: new Date(now).toISOString(),
-    follow_up_at: hold ? null : new Date(now + FOLLOW_UP_MS * 2 ** Math.min(n, 4)).toISOString(),
+    // A temporary signing or access failure clears by itself, so its retry does not back off for days.
+    follow_up_at: hold ? null : new Date(now + (note.trim().startsWith("retry:") ? 60 * 60_000 : FOLLOW_UP_MS * 2 ** Math.min(n, 4))).toISOString(),
     follow_ups: n,
   };
   writeMap(parkPath(path), p);

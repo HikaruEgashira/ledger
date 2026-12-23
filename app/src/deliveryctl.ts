@@ -737,7 +737,10 @@ function autoRelease(ledger: string, row: Obj, history: ReturnType<typeof plans>
     return compareReleaseRuns(finish, previous) > 0 && time(start(r)) <= time(r.updatedAt) &&
       compareReceipts(finish, previous) > 0;
   };
-  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && successor(r));
+  // A plan corrected back to an earlier path lists runs whose result is already on record.
+  const recorded = (r: Obj) => entries.some(e => e.type === "release" && e.status !== "started" &&
+    e.release_id === String(r.databaseId) && e.release_attempt === r.attempt);
+  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && !recorded(r) && successor(r));
   if (prior) {
     const pinned = listed.find(matches) ?? githubRun(row, prior.release_id, prior.release_attempt);
     if (!matches(pinned)) fail("cannot verify the previously started release attempt");

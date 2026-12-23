@@ -97,9 +97,9 @@ reported by `gh run view --json workflowName`: the `name:` of the workflow file,
 or its path (`.github/workflows/deploy.yml`) when it has no `name:`. The match is
 case-sensitive, so `terraform` does not name a workflow called `Terraform`.
 `reviewctl approve` checks this, with and without `--execute`, against the
-`.github/workflows/*.yml` and `*.yaml` files at the PR head and current base.
-An exact match on either ref suffices. If both lists are complete and neither
-matches, approval fails with the available names. An incomplete lookup warns
+`.github/workflows/*.yml` and `*.yaml` files of the tree that merging the PR produces, or
+of the PR head when GitHub has no such tree. If that list is complete and has no
+match, approval fails with the available names. An incomplete lookup warns
 with the cause and known names. It cannot establish absence, and a permanently
 unreadable unrelated file would otherwise block approval indefinitely.
 Check the workflow source when available. After merge, delivery still verifies

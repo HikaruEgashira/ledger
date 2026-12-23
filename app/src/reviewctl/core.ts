@@ -710,11 +710,11 @@ function workflowName(path: string, entry: Obj): string {
 }
 
 /** Keep verified names even when another blob is unreadable. */
-export function ghWorkflowNames(repository: string, headSha: string, run: GhRunner = runGh, errors: string[] = []): string[] {
-  if (!isSha(headSha)) throw new ReviewCtlError("head SHA is invalid");
+export function ghWorkflowNames(repository: string, rev: string, run: GhRunner = runGh, errors: string[] = []): string[] {
+  if (!isSha(rev) && !/^refs\/pull\/\d+\/merge$/.test(rev)) throw new ReviewCtlError("workflow revision is invalid");
   const [owner, name] = repository.split("/");
   const result = run(
-    ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `expression=${headSha}:${WORKFLOW_DIR}`, "-f", `query=${WORKFLOWS_QUERY}`],
+    ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `expression=${rev}:${WORKFLOW_DIR}`, "-f", `query=${WORKFLOWS_QUERY}`],
     { timeoutSec: 30 },
   );
   if (result === "timeout") throw new ReviewCtlError("workflow lookup timed out");
@@ -731,7 +731,7 @@ export function ghWorkflowNames(repository: string, headSha: string, run: GhRunn
   const tree = payload.data.repository.object;
   if (tree === null) return [];
   if (!isObj(tree) || tree.__typename !== "Tree" || !Array.isArray(tree.entries))
-    throw new ReviewCtlError(`${WORKFLOW_DIR} is not a directory at ${headSha}`);
+    throw new ReviewCtlError(`${WORKFLOW_DIR} is not a directory at ${rev}`);
   const files = tree.entries.filter((e: unknown) => isObj(e) && e.type === "blob" && /\.ya?ml$/.test(String(e.name)));
   const names: string[] = [];
   for (const file of files) {
@@ -745,15 +745,18 @@ export function ghWorkflowNames(repository: string, headSha: string, run: GhRunn
   return names;
 }
 
+/** The tree that a merge would produce decides: it has what main added since and lacks what the PR removes.
+ * GitHub has no such tree for a conflicting PR, so the head stands in for it. */
 export function requireReleaseWorkflow(row: Obj, delivery: Obj, run: GhRunner = runGh): void {
   const release = delivery.release;
   if (release.mode !== "github-actions") return;
-  const [repo] = parsePrUrl(row.url);
+  const [repo, number] = parsePrUrl(row.url);
   const names = new Set<string>(), errors: string[] = [];
-  for (const sha of new Set<string>([row.live.headRefOid, row.live.baseRefOid])) {
+  for (const rev of [`refs/pull/${number}/merge`, row.live.headRefOid as string]) {
     try {
-      for (const name of ghWorkflowNames(repo, sha, run, errors)) names.add(name);
+      for (const name of ghWorkflowNames(repo, rev, run, errors)) names.add(name);
       if (names.has(release.identifier)) return;
+      if (names.size) break;
     } catch (e) {
       if (!(e instanceof ReviewCtlError)) throw e;
       errors.push(e.message);
@@ -762,10 +765,10 @@ export function requireReleaseWorkflow(row: Obj, delivery: Obj, run: GhRunner = 
   const candidates = [...names].sort(compareStrings).map(n => JSON.stringify(n)).join(", ") || "(none)";
   const field = `delivery.release.identifier ${JSON.stringify(release.identifier)}`;
   if (errors.length) {
-    console.warn(`Cannot verify ${field} at head and base: ${[...new Set(errors)].join("; ")}. Known workflow names: ${candidates}`);
+    console.warn(`Cannot verify ${field}: ${[...new Set(errors)].join("; ")}. Known workflow names: ${candidates}`);
     return;
   }
-  throw new ReviewCtlError(`${field} is not a workflow name at the PR head or base; workflow names: ${candidates}`);
+  throw new ReviewCtlError(`${field} is not a workflow name once this PR is merged; workflow names: ${candidates}`);
 }
 
 export function validateArtifact(
