@@ -524,6 +524,33 @@ export function park(path: string, url: string, note: string, hold = false): Par
   return p[url]!;
 }
 
+/** Reviewers who answered without approving and are not requested again: the PR is out of their queue until they are. */
+export const awaitingReRequest = (row: AuthoredRow): string[] =>
+  row.responded_reviewers.map((r) => r.split(":")).filter(([, state]) => state !== "APPROVED").map(([login]) => login!);
+
+/** After their feedback is handled, puts the PR back in those reviewers' queue; no message is sent to anyone. */
+export function reRequest(path: string, url: string, run = gh, view?: typeof mergeView): void {
+  check(path, url, true, run);
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (!row) throw new Error(`not in authored list: ${url}`);
+  const logins = awaitingReRequest(row);
+  if (!logins.length) return console.log(`nobody-to-re-request\t${url}`);
+  assertLiveAuthored(row, view);
+  run(["api", "-X", "POST", `repos/${row.repository}/pulls/${row.pr_number}/requested_reviewers`, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])]);
+  console.log(`re-requested\t${url}\t${logins.join(",")}`);
+  check(path, url, true, run);
+}
+
+const APPROVAL_WAIT = /\bapprovals?\b|\bre-?review\b|承認|再レビュー|レビュー待ち/i;
+/** A worker's park. Waiting for an approval nobody is asked for never ends, so it is refused until the reviewers are requested again. */
+export function workerPark(path: string, url: string, note: string, run = gh): Park {
+  check(path, url, true, run);
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (row?.reason === "re_request" && APPROVAL_WAIT.test(note))
+    throw new Error(`${awaitingReRequest(row).join(", ")} reviewed and is not requested again: handle the feedback, then run re-request ${url}`);
+  return park(path, url, note);
+}
+
 function dispatch(path: string, url: string, question: string, options: string[], scope: Gate): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
@@ -754,14 +781,15 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL --check-id ID --reason TEXT|park URL --note TEXT|parked URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "re-request"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "re-request"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL --check-id ID --reason TEXT|re-request URL|park URL --note TEXT|parked URL}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
   if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1], values["check-id"] ?? "", values.reason ?? ""), 0));
-  if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
+  if (cmd === "park") process.exit((workerPark(values.ledger!, positionals[1]!, values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
+  if (cmd === "re-request") process.exit((reRequest(values.ledger!, positionals[1]!), 0));
   if (cmd === "parked") {
     const k = readParked(values.ledger!)[positionals[1]!];
     if (k) console.log(`note\t${k.note}\nhead\t${k.head}\nat\t${k.at}\nfollow_up_at\t${followUpAt(k) ?? "none"}`);

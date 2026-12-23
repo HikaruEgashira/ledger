@@ -21,7 +21,7 @@ The job is done when one of these conditions holds:
 
 - you closed the fully superseded PR as described under `conflicting`, or
 
-- every requested review is already pending, or the PR is ready to merge, or
+- every reviewer who responded is requested again (`re-request`, see `re_request`), or the PR is ready to merge, or
 - you dispatched the PR to the human (see below), or
 - you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
   when the next move is someone else's (approval, a base fix, an answer you carried out)
@@ -100,13 +100,15 @@ Stack members are only PRs that are authored by the authenticated user and not d
 
 Own stacked PRs (base→head chained in one repo) are approved first and merged together later. Pushing fixes and resolving threads on any member is in scope.
 - `re_request`: a reviewer responded without an approval that counts. Handle
-  every unresolved thread and review comment, then check the live PR again.
-  When approval is the remaining blocker, `park <URL> --note "waits: approval"`.
+  every unresolved thread and review comment, then run
+  `bun app/src/authored-prs.ts re-request <URL>`. It returns the PR to those reviewers' review queue on GitHub.
+  Do it even while CI still runs. `park` refuses to wait for an approval until this is done.
 - `needs_reviewer`: nobody is pending and no approval counts. When approval is
   required, `park <URL> --note "waits: approval"`.
 
-The owner asked on 2026-11-29 to stop sending review requests. That applies to
-initial requests and re-requests. Reply to existing review comments as usual.
+The owner asked on 2026-11-29 to stop messaging people for reviews: reminders, nudges and request messages
+in chat or comments, and picking new reviewers. `re-request` is separate: it only restores the review state of
+someone who already reviewed, and it is part of answering them.
 
 ## Judging review comments (including CodeRabbit and other bots)
 

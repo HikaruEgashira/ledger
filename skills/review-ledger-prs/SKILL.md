@@ -161,7 +161,7 @@ When the queue prompt says a dependency bot (dependabot, renovate) opened the PR
 
 - Check out the head branch in a worktree under `respond-workspaces/` (`gh q get <owner/repo>`, then `gh wt add`).
 - Apply every open change request and fix failing CI caused by the bump (regenerate lockfiles and exported requirements, adapt code to the new version). Stay within the dependency change; never widen the bump.
-- Commit and push to the same head branch with `GHTKN_APP=<write_app>` and reply on each change request with what was done.
+- Commit and push to the same head branch with `GHTKN_APP=<write_app>` and reply on each change request with what was done, then re-request review from its author on GitHub.
 - The new head re-enters the queue; review it then. If a blocker cannot be fixed on the branch (e.g. the bump itself is unsafe), send `request-changes`/comment explaining why instead of holding silently.
 
 ## Review reporting
