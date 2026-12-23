@@ -970,3 +970,108 @@ it("bounds a repository outage to one fetch per pass and hands off a repeated ti
   expect(run("due", "--auto")).toBe(0);
   expect(deliveryTargets(readLedger(ledger))).toEqual([]);
 });
+
+describe("deploy_not_started evidence", () => {
+  const workflow = (deploy = "environment: production") => `
+name: deploy
+on: push
+jobs:
+  build: { runs-on: ubuntu-latest, steps: [] }
+  ship:
+    name: Ship
+    needs: build
+    ${deploy}
+`;
+  const job = (name: string, conclusion: string | null, status = "completed") => ({ name, status, conclusion });
+  const skipped = [job("build", "failure"), job("Ship", "skipped")];
+  let headSha: string;
+  let calls: string;
+
+  function github(jobs: object[] | null, source: string | null = workflow(), over: object = {}, total = jobs?.length) {
+    const put = (name: string, value: unknown) => writeFileSync(join(root, name), typeof value === "string" ? value : JSON.stringify(value));
+    const failed = { attempt: 2, databaseId: 7, headSha, createdAt: ago(60), startedAt: ago(50), updatedAt: ago(40),
+      url: "u", workflowName: "deploy", status: "completed", conclusion: "failure" };
+    put("runs.json", [failed]);
+    put("run.json", { ...failed, url: "u/attempts/2" });
+    put("attempt.json", { head_sha: headSha, event: "push", path: ".github/workflows/deploy.yml", ...over });
+    if (source !== null) put("workflow.yml", source);
+    if (jobs) put("jobs.json", { total_count: total, jobs });
+    put("gh", `#!/bin/sh
+echo "$*" >> "${calls}"
+case "$1 $2" in
+"run view") cat "${root}/run.json";;
+"run list") cat "${root}/runs.json";;
+"api repos/example-org/x/actions/runs/7/attempts/2") cat "${root}/attempt.json";;
+"api repos/example-org/x/actions/runs/7/attempts/2/jobs?per_page=100") cat "${root}/jobs.json";;
+"api repos/example-org/x/contents/.github/workflows/deploy.yml?ref=${headSha}") cat "${root}/workflow.yml";;
+*) exit 1;;
+esac
+`);
+  }
+  const claim = (over: object = {}) => receipt("claim.json", { type: "release", merge_sha: headSha, observed_at: ago(40),
+    status: "failed", release_id: "7", release_attempt: 2, release_identifier: "deploy", environment: "production",
+    commit_sha: headSha, release_url: "u/attempts/2", evidence: ["run"], deploy_not_started: true, ...over });
+  /** Reconciles the failed run and returns the receipt it recorded. */
+  function reconciled() {
+    expect(run("due", "--auto")).toBe(0);
+    const [row] = readLedger(ledger);
+    expect(row.status).toBe("recovering");
+    expect(row.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "failed"]);
+    return JSON.parse(readFileSync(join(root, row.delivery.receipts[1].path), "utf8"));
+  }
+
+  beforeEach(() => {
+    headSha = git("rev-parse", "HEAD");
+    calls = join(root, "calls");
+    seed("github-actions", headSha);
+  });
+
+  it("records a failure whose deploy job never started, without changing the completion gate", () => {
+    github(skipped);
+    const failed = reconciled();
+    expect(failed.deploy_not_started).toBe(true);
+    const { deploy_not_started: _, ...unproven } = failed;
+    const p = plan("github-actions");
+    expect(completionGaps([failed], p)[0]).toEqual(completionGaps([unproven], p)[0]);
+  });
+
+  const unproven: [string, () => void][] = [
+    ["the deploy job failed after starting", () => github([job("build", "success"), job("Ship", "failure")])],
+    ["the deploy job was cancelled", () => github([job("build", "success"), job("Ship", "cancelled")])],
+    ["one matrix deploy job started", () => github([job("Ship (a)", "skipped"), job("Ship (b)", "failure")])],
+    ["the job results are unavailable", () => github(null)],
+    ["the job list is truncated", () => github(skipped, workflow(), {}, 101)],
+    ["the workflow definition is unavailable", () => github(skipped, null)],
+    ["the workflow definition is broken", () => github(skipped, "jobs: [")],
+    ["no job declares the environment", () => github(skipped, workflow("environment: staging"))],
+    ["the deploy job is missing from the run", () => github([job("build", "failure")])],
+    ["the environment is an expression", () => github(skipped, workflow("environment: ${{ inputs.env }}"))],
+    ["a reusable workflow that may deploy started", () => github([...skipped, job("other / run", "success")],
+      workflow() + "  other: { uses: ./.github/workflows/other.yml }\n")],
+    ["the event runs another workflow definition", () => github(skipped, workflow(), { event: "pull_request_target" })],
+  ];
+  it.each(unproven)("records no evidence and rejects the claim when %s", (_name, setup) => {
+    setup();
+    expect(run("record", URL, claim())).not.toBe(0);
+    expect(out.at(-1)).toContain("deploy_not_started is not proven");
+    expect(readLedger(ledger)[0].delivery.receipts ?? []).toEqual([]);
+    expect(reconciled()).not.toHaveProperty("deploy_not_started");
+  });
+
+  it("accepts a proven claim once and keeps the recorded receipt valid without the job results", () => {
+    github(skipped, workflow("environment: { name: Production }"));
+    expect(run("record", URL, claim())).toBe(0);
+    const before = readFileSync(calls, "utf8").split("\n").filter((l) => l.startsWith("api ")).length;
+    expect(run("complete", URL)).toBe(2);
+    expect(readFileSync(calls, "utf8").split("\n").filter((l) => l.startsWith("api "))).toHaveLength(before);
+  });
+
+  it("rejects other values and statuses, and still accepts a receipt without the field", () => {
+    github(skipped);
+    for (const over of [{ deploy_not_started: false }, { deploy_not_started: "yes" }, { status: "started" }]) {
+      expect(run("record", URL, claim(over))).not.toBe(0);
+      expect(out.at(-1)).toContain("error: deploy_not_started ");
+    }
+    expect(run("record", URL, claim({ deploy_not_started: undefined }))).toBe(0);
+  });
+});

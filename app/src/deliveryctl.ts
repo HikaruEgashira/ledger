@@ -275,6 +275,85 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   return payload as Obj;
 }
 
+const UNPROVEN = "deploy_not_started is not proven: ";
+
+function ghApi(args: string[], what: string): string {
+  const r = runGh(["api", ...args]);
+  if (r === "timeout") return fail(`${UNPROVEN}${what} lookup timed out`);
+  if (r.returncode) fail(`${UNPROVEN}${what} lookup failed: ${r.stderr.trim() || r.stdout.trim()}`);
+  return r.stdout;
+}
+
+function ghApiObject(path: string, what: string): Obj {
+  let value: unknown;
+  try {
+    value = JSON.parse(ghApi([path], what));
+  } catch (e) {
+    if (e instanceof ReviewCtlError) throw e;
+  }
+  return isObj(value) ? value : fail(`${UNPROVEN}${what} response was invalid`);
+}
+
+/** Display names of the jobs that deploy to the environment. A reusable workflow or an
+ * environment expression may hide a deployment, so those jobs must not have started either. */
+function deployJobNames(source: string, environment: string): string[] {
+  let workflow: unknown;
+  try {
+    workflow = Bun.YAML.parse(source);
+  } catch {
+    fail(UNPROVEN + "workflow definition is not valid YAML");
+  }
+  const jobs = isObj(workflow) && isObj(workflow.jobs) ? workflow.jobs : {};
+  const names: string[] = [];
+  let identified = false;
+  for (const [id, job] of Object.entries(jobs)) {
+    if (!isObj(job)) continue;
+    const target = String((isObj(job.environment) ? job.environment.name : job.environment) ?? "");
+    const deploys = target.toLowerCase() === environment.toLowerCase(); // GitHub ignores case here.
+    if (!deploys && !job.uses && !target.includes("${{")) continue;
+    identified ||= deploys;
+    names.push(String(job.name ?? id));
+  }
+  if (!identified) fail(`${UNPROVEN}no job declares the ${environment} environment`);
+  return names;
+}
+
+/** Throws unless GitHub shows that every deploy job of this exact attempt was skipped.
+ * Cancelled or failed jobs may have run, so only `skipped` proves that nothing started. */
+function verifyDeployNotStarted(repository: string, runId: string, attempt: number, commitSha: string, environment: string): void {
+  const base = `repos/${repository}/actions/runs/${runId}/attempts/${attempt}`;
+  const run = ghApiObject(base, "workflow run");
+  if (run.head_sha !== commitSha) fail(UNPROVEN + "workflow run head SHA does not match");
+  // Pull request events do not run the workflow file stored at head_sha.
+  if (typeof run.event !== "string" || run.event.startsWith("pull_request"))
+    fail(UNPROVEN + "the workflow definition of this event is unknown");
+  const path = String(run.path).replace(/@.*$/, "");
+  if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) fail(UNPROVEN + "workflow path is unknown");
+  const source = ghApi([`repos/${repository}/contents/${encodeURI(path)}?ref=${commitSha}`,
+    "-H", "Accept: application/vnd.github.raw+json"], "workflow definition");
+  const names = deployJobNames(source, environment);
+  const { jobs, total_count } = ghApiObject(`${base}/jobs?per_page=100`, "workflow jobs");
+  if (!Array.isArray(jobs) || !jobs.every(isObj) || jobs.length !== total_count)
+    return fail(UNPROVEN + "workflow job list is incomplete");
+  for (const name of names) {
+    // Matrix jobs append " (values)" and reusable workflows append " / job".
+    const found = jobs.filter((j) => j.name === name || [" (", " / "].some((s) => String(j.name).startsWith(name + s)));
+    if (!found.length) fail(`${UNPROVEN}job ${name} is not in the run`);
+    if (found.some((j) => j.status !== "completed" || j.conclusion !== "skipped"))
+      fail(`${UNPROVEN}job ${name} was not skipped`);
+  }
+}
+
+function deployNotStarted(row: Obj, p: Obj, run: Obj): boolean {
+  try {
+    verifyDeployNotStarted(row.repository, String(run.databaseId), run.attempt, run.headSha, p.release.environment);
+    return true;
+  } catch (e) {
+    if (e instanceof ReviewCtlError) return false; // Missing evidence never blocks recording the failure itself.
+    throw e;
+  }
+}
+
 const attemptUrl = (run: Obj) => String(run.url).replace(/\/attempts\/\d+$/, "") + "/attempts/" + run.attempt;
 const supersededRun = (run: Obj) => run.status === "completed" && ["cancelled", "skipped"].includes(run.conclusion);
 
@@ -290,6 +369,11 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
   if (!isSha(r.commit_sha)) fail("release commit_sha must be a 40-hex SHA");
   stringList(r.evidence, "release evidence");
   const releaseUrl = nonempty(r.release_url, "release_url");
+  if ("deploy_not_started" in r) {
+    if (r.deploy_not_started !== true) fail("deploy_not_started must be true or omitted");
+    if (status !== "failed" || p.release.mode !== "github-actions")
+      fail("deploy_not_started requires a failed GitHub Actions release");
+  }
   if (p.release.mode === "github-actions") {
     const attempt = r.release_attempt;
     if (!isInt(attempt) || typeof attempt === "boolean" || attempt < 1)
@@ -310,6 +394,9 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
     if (recording && status === "failed" && supersededRun(run)) fail("cancelled or skipped run is not a failed release");
     if (status === "failed" && (run.status !== "completed" || run.conclusion == null || run.conclusion === "success"))
       fail("GitHub Actions run does not confirm a failed release");
+    // The ledger binds the receipt digest, so the claim is proven once, when it is recorded.
+    if (recording && r.deploy_not_started)
+      verifyDeployNotStarted(row.repository, releaseId, attempt, r.commit_sha, p.release.environment);
   }
   if (!offline && status === "succeeded") verifyReleaseAncestry(row, mergeSha, r.commit_sha);
 }
@@ -626,7 +713,9 @@ function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, run
     if (!matches(run)) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
     if (run.status !== "completed") return null;
     const final = run.conclusion === "success" ? "succeeded" : "failed";
-    writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, final, run.updatedAt));
+    const receipt = releaseReceipt(row, p, mergeSha, run, final, run.updatedAt);
+    if (final === "failed" && deployNotStarted(row, p, run)) receipt.deploy_not_started = true;
+    writeAndRecord(ledger, row, receipt);
     return final === "failed" ? "release failed" : null;
   }
   if (cancelled && Date.now() >= Date.parse(cancelled.updatedAt) + CANCELLATION_GRACE_MS)
