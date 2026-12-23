@@ -669,15 +669,16 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   recordFinished(root);
   const q = settleExits(readQueue(root), readExit(root));
   for (const j of Object.values(q)) if (j.state === "running" && j.exit_code != null) adoptRunSession(root, j);
+  const delivery = deliveryTargets(rows, store.doc(join(root, "delivery_rollout"), -Infinity));
   const wanted = [
-    ...errorTargets(rows), ...targets(rows), ...deliveryTargets(rows),
+    ...errorTargets(rows), ...targets(rows), ...delivery,
     ...authored.map((t) => ({ ...t, kind: "authored" as const })),
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
     ...security.map((t) => ({ ...t, kind: "security" as const })),
   ];
   const cfg = localConfig(join(root, "config/config.toml"));
   const runs = readRuns(root, now);
-  const holdBacklog = backlogHeld(runs, now);
+  const holdBacklog = backlogHeld(runs, now, delivery);
   const gate = runGate(runs, runPolicy(cfg), now);
   const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));

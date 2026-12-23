@@ -603,6 +603,58 @@ it("reconciles a subsequent green workflow before dispatch, keeping the previous
   expect(lastJson().missing).toContain("incident impact and containment receipt");
 });
 
+it("retains the original backlog across a successor window and repairs false flags before the next check", () => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  const urls = [URL, URL.replace("pull/1", "pull/2")];
+  const [seeded] = readLedger(ledger);
+  writeLedger(ledger, urls.map((url, i) => ({ ...seeded, url, pr_number: i + 1 })));
+  const first = { attempt: 1, databaseId: 7, headSha, createdAt: ago(90), updatedAt: ago(80),
+    workflowName: "deploy", status: "completed", conclusion: "failure", url: "u" };
+  writeFileSync(join(root, "run-7-1.json"), JSON.stringify(first));
+  for (const url of urls) {
+    const rel = { url, type: "release", merge_sha: headSha, release_id: "7", release_attempt: 1, release_identifier: "deploy",
+      environment: "production", commit_sha: headSha, release_url: "u", evidence: ["run"] };
+    for (const status of ["started", "failed"]) {
+      const at = status === "started" ? first.createdAt : first.updatedAt;
+      expect(run("record", url, receipt(url.slice(-1) + status + ".json", { ...rel, observed_at: at, status }))).toBe(0);
+    }
+  }
+  // Keep the mock near real time. nowMicros is monotone across the entire process.
+  const installed = Date.now() + 10;
+  setSystemTime(new Date(installed));
+  const next = { ...first, databaseId: 8, createdAt: ago(40), updatedAt: new Date(installed - 30 * 60_000 + 50).toISOString(), conclusion: "success", url: "v" };
+  writeFileSync(join(root, "runs.json"), JSON.stringify([next]));
+  writeFileSync(join(root, "run-8-1.json"), JSON.stringify(next));
+  expect(run("due", "--auto")).toBe(0);
+  const during = readLedger(ledger);
+  for (const row of during) {
+    expect(row.status).toBe("post_release_monitoring");
+    expect(row.delivery.backlog).toBe(true);
+    expect(row.delivery.investigation).toBeUndefined();
+    expect(Date.parse(row.delivery.next_check_at)).toBe(installed + 50);
+  }
+  expect(deliveryTargets(during)).toEqual([]);
+  setSystemTime(new Date(installed + 51));
+  expect(run("due", "--auto")).toBe(0);
+  const after = readLedger(ledger);
+  const grouped = deliveryTargets(after);
+  expect(grouped).toHaveLength(1);
+  expect(grouped[0]).toMatchObject({ scope: "delivery-backlog", members: urls, priority: 1100 });
+  for (const row of after) {
+    expect(Date.parse(row.delivery.next_check_at)).toBeGreaterThan(Date.now());
+    row.delivery.backlog = false;
+  }
+  writeLedger(ledger, after);
+  expect(deliveryTargets(after, installed)).toEqual(grouped);
+  expect(backlogHeld([{ kind: "delivery", event: "start", at: ago(1), url: URL }], Date.now(), grouped)).toBe(true);
+  expect(run("due", "--auto")).toBe(0);
+  expect(readLedger(ledger).map(row => row.delivery.backlog)).toEqual([true, true]);
+  expect(deliveryTargets(readLedger(ledger))).toEqual(grouped);
+  // A genuine post-rollout failure is new work.
+  expect(deliveryTargets(after, installed - 120_000).map(j => j.scope)).toEqual(["delivery", "delivery"]);
+});
+
 it("spreads historical work over passes without starving later rows", () => {
   seed("github-actions", A, "delivery_abandoned", 12 * 1440);
   const [r] = readLedger(ledger);
