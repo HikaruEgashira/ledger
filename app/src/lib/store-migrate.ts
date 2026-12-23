@@ -43,7 +43,6 @@ export const LEGACY: Record<string, [string, Shape]> = {
   "logs/monitor-view-cache.json": ["monitor_view_cache", "doc"],
   "logs/sync-outage.json": ["sync_outage", "doc"],
   "logs/tiers/learned.json": ["tier_learned", "doc"],
-  "logs/retro/state.json": ["retro_state", "doc"],
 };
 
 const lines = (body: string) => body.split(/\r?\n/).filter((l) => l.trim()).flatMap((l) => {

@@ -1,4 +1,4 @@
-// Periodic jobs run by serve itself instead of one launchd agent each: syncs, pollers and the retro (every N worker runs).
+// Periodic jobs run by serve itself instead of one launchd agent each: syncs, pollers and model tier updates (every N worker runs).
 // Built-in jobs are listed here; config [jobs.<name>] overrides one (every_seconds, at_hour, every_runs, enabled)
 // and a [jobs.<name>] with a `cmd` and no built-in of that name adds a new one. Output goes to logs/<log>.log / .error.log.
 import { spawn } from "node:child_process";
@@ -20,8 +20,7 @@ export interface Job {
 }
 
 const MIN = 60_000;
-/** The retro improves every other worker, so it runs on their volume, not the clock (user decision, 2026-12-16). */
-export const RETRO_EVERY_RUNS = 100;
+export const TIERS_EVERY_RUNS = 100;
 /** The jobs one launchd agent each used to run (launchd/*.plist.in before 2026-12-15), same commands, cadence and logs. */
 export function builtins(cfg: Record<string, any>): Job[] {
   return [
@@ -32,7 +31,7 @@ export function builtins(cfg: Record<string, any>): Job[] {
     { name: "team-poller", cmd: ["bun:app/src/review-poller.ts"], everyMs: MIN, log: "review-team-poller" },
     { name: "decide-gh", cmd: ["bun:app/src/decide-gh.ts", "sync"], everyMs: MIN, log: "review-decide-gh" },
     { name: "code-sync", cmd: ["bun:app/src/lib/code-version.ts", "follow"], everyMs: 10 * MIN, log: "review-code-sync" },
-    { name: "retro", cmd: ["/bin/zsh", "scripts/daily-retro.sh"], everyRuns: RETRO_EVERY_RUNS, log: "review-retro" },
+    { name: "tiers", cmd: ["bun:app/src/lib/tiers.ts"], everyRuns: TIERS_EVERY_RUNS, log: "review-tiers" },
   ];
 }
 

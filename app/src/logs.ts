@@ -28,7 +28,7 @@ export const SOURCES: Record<string, string> = {
   "direct.error": "logs/review-direct-sync.error.log",
   serve: "logs/reviewctl-serve.log",
   "serve.error": "logs/reviewctl-serve.error.log",
-  "retro.error": "logs/review-retro.error.log",
+  "tiers.error": "logs/review-tiers.error.log",
 };
 
 export function classify(text: string): Level {

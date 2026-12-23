@@ -106,7 +106,7 @@ launchd_label_prefix = "com.example"
 # Syncs and pollers run inside serve (app/src/scheduler.ts). Override or turn one off, or add your own:
 # [jobs.task-sync]
 # every_seconds = 300
-# [jobs.retro]
+# [jobs.tiers]
 # enabled = false
 # [jobs.my-sync]            # a name with no built-in adds a job; "bun:" runs a repo script with serve's bun
 # cmd = ["bun:app/src/my-sync.ts"]
@@ -127,11 +127,10 @@ worker_command = [
   "-p",
   "/review-ledger-prs Process the ledger targets exactly once, then exit.",
 ]
-# Per-kind runner overrides (review, authored, task, triage, security, retro); unlisted kinds use worker_command.
+# Per-kind runner overrides (review, authored, task, triage, security, batch); unlisted kinds use worker_command.
 # escalate: the stronger runner (e.g. --model opus) that takes every last attempt and every escalation; a review escalation ends there in approve or request-changes.
-# retro_pr_app = "owner/app"   # GHTKN_APP the daily retro opens its PR with
 # [worker_commands]
-# retro = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
+# batch = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
 
 # Team scopes polled by app/src/review-poller.ts. Use exactly one of repo or authors (+ repos); optional title narrows by PR title.
 [[scopes]]

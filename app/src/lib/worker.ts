@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 // Build one configured runner call from config worker_commands.<kind>, falling back to worker_command.
 import { join, resolve } from "node:path";
 import { localConfig } from "./org.ts";
@@ -40,10 +39,4 @@ export async function probeRunners(cfg: Record<string, any>, exec: (cmd: string[
   }
   return checks;
 }
-export const workerCommand = (kind = "retro"): string[] => commandFor(localConfig(join(ROOT, "config/config.toml")), kind);
-
-if (import.meta.main) {
-  const prompt = await Bun.stdin.text();
-  const p = Bun.spawn(oneShot(workerCommand(), prompt, BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
-  process.exit(await p.exited);
-}
+export const workerCommand = (kind = "batch"): string[] => commandFor(localConfig(join(ROOT, "config/config.toml")), kind);
