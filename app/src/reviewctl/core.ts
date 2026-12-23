@@ -818,13 +818,22 @@ export function unsupportedChangeRequest(row: Obj, reasons: string[], root = ROO
   return reasons.length === 1 && reasons[0] === "review evidence requests changes" && (!artifact || !blockingFindings(artifact).length);
 }
 
+/** Actions timestamps have second precision. Order tied runs numerically, then attempts, then start before finish. */
+export function compareReceipts(a: Obj, b: Obj): number {
+  const elapsed = parseTime(a.observed_at) - parseTime(b.observed_at);
+  if (elapsed || a.type !== "release" || b.type !== "release") return elapsed;
+  const left = String(a.release_id), right = String(b.release_id);
+  return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0) ||
+    (a.release_attempt ?? 0) - (b.release_attempt ?? 0) ||
+    Number(b.status === "started") - Number(a.status === "started");
+}
+
 export function deriveDeliveryStatus(receipts: unknown): string {
   if (!Array.isArray(receipts) || receipts.some((r) => !isObj(r)))
     throw new ReviewCtlError("delivery receipts ledger field is invalid");
-  const keyed = receipts.map((r, i) => [parseTime(r.observed_at), i, r] as const);
-  keyed.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   let status = "merged_waiting_release";
-  for (const [, , receipt] of keyed) {
+  for (const receipt of [...receipts].sort(compareReceipts)) {
+    parseTime(receipt.observed_at);
     const type = receipt.type;
     if (type === "release") {
       const next = (
