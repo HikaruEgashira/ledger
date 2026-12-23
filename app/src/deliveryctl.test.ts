@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn, setDefaultTimeout } from "bun:test";
-import { errorTargets, triagePrompt } from "./error-triage.ts";
+import { deliveryTargets, deliveryArgs } from "./delivery-work.ts";
+import { plan as queuePlan } from "./queue.ts";
 import { completionGaps, timeoutReason, main, removePartialPacks, setRoot } from "./deliveryctl.ts";
 import {
   MINUTE,
@@ -132,7 +133,7 @@ exit 1
     expect(out).toEqual([]);
   });
 
-  it("routes a missing workflow to triage once and queries only the corrected path", () => {
+  it("queues a missing workflow for investigation and resumes after correction", () => {
     seed("github-actions", A);
     const calls = join(root, "lookups");
     writeFileSync(join(root, "gh"), `#!/bin/sh
@@ -144,10 +145,9 @@ exit 1
     const row = readLedger(ledger)[0];
     expect(row.status).toBe("merged_waiting_release");
     expect(row.last_error).toContain("replan");
-    const jobs = errorTargets([row]);
+    const jobs = deliveryTargets([row]);
     expect(jobs).toHaveLength(1);
-    expect(triagePrompt(jobs[0]!)).toContain("deliveryctl.ts replan");
-    expect(jobs[0]!.members).toEqual([URL]);
+    expect(jobs[0]!.url).toBe(URL);
     expect(run("due", "--auto")).toBe(0);
     expect(readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(1);
     const corrected = plan("github-actions");
@@ -158,12 +158,13 @@ exit 1
       reason_code: "incorrect-release-path", evidence: ["workflow renamed"], delivery_plan: corrected,
     };
     expect(run("replan", URL, receipt("plan.json", correction))).toBe(0);
-    expect(errorTargets(readLedger(ledger))).toEqual([]);
+    expect(deliveryTargets(readLedger(ledger))).toEqual([]);
     expect(run("replan", URL, receipt("other.json", { ...correction, evidence: ["another correction"] }))).not.toBe(0);
     expect(run("due", "--auto")).toBe(0);
     expect(readFileSync(calls, "utf8").trim().split("\n")[1]).toContain("--workflow publish");
     const closed = readLedger(ledger)[0];
-    expect(closed.status).toBe("delivery_abandoned");
+    expect(closed.status).toBe("merged_waiting_release");
+    expect(deliveryTargets([closed])).toHaveLength(1);
     expect(closed.last_error).toContain("correction unavailable");
   });
 
@@ -190,7 +191,7 @@ exit 1
     }
   });
 
-  it("waits past day three for release, then records the timeout and stops dispatch", () => {
+  it("queues an investigation after seven days without abandoning the release", () => {
     seed("github-actions", A, "merged_waiting_release", 4 * 1440);
     writeFileSync(join(root, "runs.json"), "[]");
     expect(run("due", "--auto")).toBe(0);
@@ -200,31 +201,30 @@ exit 1
     writeLedger(ledger, [row]);
     expect(run("due", "--auto")).toBe(0);
     const stopped = readLedger(ledger)[0];
-    expect(stopped.status).toBe("delivery_abandoned");
-    expect(stopped.delivery.abandoned.reason).toContain("7 days");
-    expect(stopped.last_error).toBe(stopped.delivery.abandoned.reason);
-    out.length = 0;
+    expect(stopped.status).toBe("merged_waiting_release");
+    expect(stopped.delivery.investigation).toContain("7 days");
+    expect(deliveryTargets([stopped])).toHaveLength(1);
     expect(run("due")).toBe(0);
-    expect(out).toEqual([]);
+    expect(lastJson().url).toBe(URL);
   });
 
-  it("expires an uncorrected workflow without another lookup", () => {
+  it("rechecks an uncorrected workflow and keeps the job visible", () => {
     seed("github-actions", A, "merged_waiting_release", 8 * 1440);
     const row = readLedger(ledger)[0];
     row.delivery.missing_workflow = "deploy";
     writeLedger(ledger, [row]);
     expect(run("due", "--auto")).toBe(0);
-    expect(lastJson().reason).toContain("without correction");
-    expect(errorTargets(readLedger(ledger))).toEqual([]);
+    expect(deliveryTargets(readLedger(ledger))).toHaveLength(1);
   });
 
-  it("bounds a delivery whose plan correction file is gone", () => {
+  it("investigates a missing correction without abandoning the delivery", () => {
     seed("github-actions", A, "post_release_monitoring", 8 * 1440);
     const rows = readLedger(ledger);
     rows[0].delivery.plan_correction = { path: "delivery-artifacts/missing.json", sha256: "0".repeat(64) };
     writeLedger(ledger, rows);
     expect(run("due", "--auto")).toBe(0);
-    expect(readLedger(ledger)[0].status).toBe("delivery_abandoned");
+    expect(readLedger(ledger)[0].status).toBe("post_release_monitoring");
+    expect(deliveryTargets(readLedger(ledger))).toHaveLength(1);
   });
 
   it("keeps dispatching an old recovering delivery to the agent", () => {
@@ -234,6 +234,7 @@ exit 1
     expect(row.status).toBe("recovering");
     expect(row.last_error ?? "").not.toContain("gave up");
     expect(out.join("\n")).toContain('"status":"recovering"');
+    expect(deliveryTargets([row])).toHaveLength(1);
   });
 
   it("abandons merges we never approved", () => {
@@ -243,6 +244,8 @@ exit 1
     writeLedger(ledger, rows);
     expect(run("due", "--auto")).toBe(0);
     expect(readLedger(ledger)[0].status).toBe("delivery_abandoned");
+    expect(run("due", "--auto")).toBe(0);
+    expect(deliveryTargets(readLedger(ledger))).toEqual([]);
   });
 
   it("records a GitHub Actions release and observation, then completes", () => {
@@ -415,6 +418,7 @@ exit 1
       list(cancelled);
       expect(run("due", "--auto")).toBe(0);
       expect(readLedger(ledger)[0].status).toBe(started ? "release_in_progress" : "merged_waiting_release");
+      expect(deliveryTargets(readLedger(ledger))).toHaveLength(1);
       const replacement = { ...first, databaseId: 8, createdAt: ago(9), status: "completed", conclusion: "success", updatedAt: ago(8) };
       list(replacement, cancelled);
       expect(run("due", "--auto")).toBe(0);
@@ -492,4 +496,100 @@ it("replays frozen recovery offline and rejects altered sequence, digest or byte
   row.delivery.completion_sha256 = digest;
   writeFileSync(entries[0].path, "{}");
   expect(check()).toBe(false);
+});
+
+it.each(["merged_waiting_release", "delivery_abandoned"])("reconciles a late success from %s, then queues only observation", (status) => {
+  const merge = git("rev-parse", "HEAD~1"), headSha = git("rev-parse", "HEAD");
+  seed("github-actions", merge, status, 9 * 1440);
+  expect(deliveryTargets(readLedger(ledger))).toEqual([]);
+  const r = { attempt: 1, databaseId: 7, headSha, createdAt: ago(4000), updatedAt: ago(3900),
+    url: "u", workflowName: "deploy", status: "completed", conclusion: "success" };
+  writeFileSync(join(root, "runs.json"), JSON.stringify([r]));
+  writeFileSync(join(root, "run.json"), JSON.stringify({ ...r, url: "u/attempts/1" }));
+  expect(run("due", "--auto")).toBe(0);
+  const [result] = readLedger(ledger);
+  expect(result.status).toBe("post_release_monitoring");
+  expect(result.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "succeeded"]);
+  const jobs = deliveryTargets([result]);
+  expect(jobs).toHaveLength(1);
+  expect(run("due", "--auto")).toBe(0);
+  expect(deliveryTargets(readLedger(ledger))).toEqual(jobs);
+  expect(run("record", URL, receipt("obs.json", { type: "observation", merge_sha: merge, observed_at: ago(50),
+    phase: "post_release", status: "healthy", started_at: ago(95), ended_at: ago(55), log_source: "siem", issues: [],
+    signals: [{ name: "errors", source: "siem", healthy: true, evidence: "flat" }] }))).toBe(0);
+  expect(run("due", "--auto")).toBe(0);
+  expect(readLedger(ledger)[0].status).toBe("completed");
+  expect(deliveryTargets(readLedger(ledger))).toEqual([]);
+});
+
+it("records a pinned success missing from the list with the original attempt URL", () => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  const r = { attempt: 2, databaseId: 7, headSha, createdAt: ago(120), startedAt: ago(90), url: "u", workflowName: "deploy", status: "in_progress" };
+  writeFileSync(join(root, "runs.json"), JSON.stringify([r]));
+  writeFileSync(join(root, "run.json"), JSON.stringify({ ...r, url: "u/attempts/2" }));
+  expect(run("due", "--auto")).toBe(0);
+  writeFileSync(join(root, "runs.json"), "[]");
+  writeFileSync(join(root, "run.json"), JSON.stringify({ ...r, url: "u/attempts/2", status: "completed", conclusion: "success", updatedAt: ago(80) }));
+  expect(run("due", "--auto")).toBe(0);
+  const row = readLedger(ledger)[0];
+  expect(row.status).toBe("post_release_monitoring");
+  expect(row.delivery.receipts.map((e: any) => e.release_attempt)).toEqual([2, 2]);
+});
+
+it("does not dispatch a fresh cancellation or invent a failed receipt", () => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  writeFileSync(join(root, "runs.json"), JSON.stringify([{ attempt: 1, databaseId: 7, headSha, createdAt: ago(5),
+    updatedAt: ago(1), status: "completed", conclusion: "cancelled" }]));
+  expect(run("due", "--auto")).toBe(0);
+  expect(deliveryTargets(readLedger(ledger))).toEqual([]);
+  expect(readLedger(ledger)[0].delivery.receipts ?? []).toEqual([]);
+});
+
+it("uses the normal start budget, a single delivery slot and slow unchanged retries", () => {
+  seed("github-actions", A, "recovering");
+  expect(run("due", "--auto")).toBe(0);
+  const [r] = readLedger(ledger);
+  const jobs = deliveryTargets([r, { ...r, url: URL + "2" }]);
+  expect(jobs.length).toBe(2);
+  const review = { url: "pr", priority: 50, scope: "team", head: A, updated: "" };
+  expect(queuePlan({}, jobs, 0, () => false, 100, 100, () => 0).start).toEqual([]);
+  const first = queuePlan({}, [...jobs, review], 0, () => false, 100, 100);
+  expect(first.start.map(j => j.url)).toEqual(["pr", URL]);
+  const job = first.start[1]!;
+  job.exit_code = 0;
+  const settled = queuePlan(first.queue, jobs, 1, () => false);
+  expect(settled.start.map(j => j.url)).toEqual([URL + "2"]);
+  expect(settled.queue[URL].state).toBe("waiting");
+  expect(Date.parse(settled.queue[URL].next_at!)).toBeGreaterThan(86400000);
+  expect(deliveryArgs(["claude", "-p", "x"], URL)).toContain("Bash(gh pr merge:*)");
+});
+
+it("reconciles a subsequent green workflow before dispatch, keeping the previous failure and recovery gates", () => {
+  const headSha = git("rev-parse", "HEAD");
+  seed("github-actions", headSha);
+  const first = { attempt: 1, databaseId: 7, headSha, createdAt: ago(90), updatedAt: ago(80),
+    workflowName: "deploy", status: "completed", conclusion: "failure", url: "u" };
+  const next = { ...first, databaseId: 8, createdAt: ago(50), updatedAt: ago(40), conclusion: "success", url: "v" };
+  writeFileSync(join(root, "runs.json"), JSON.stringify([next, first]));
+  for (const r of [first, next])
+    writeFileSync(join(root, "run-" + r.databaseId + "-1.json"), JSON.stringify({ ...r, url: r.url + "/attempts/1" }));
+  expect(run("due", "--auto")).toBe(0);
+  const [r] = readLedger(ledger);
+  expect(r.delivery.receipts.map((e: any) => e.status)).toEqual(["started", "failed", "started", "succeeded"]);
+  expect(deliveryTargets([r])).toHaveLength(1);
+  expect(run("complete", URL)).toBe(2);
+  expect(lastJson().missing).toContain("incident impact and containment receipt");
+});
+
+it("spreads historical work over passes without starving later rows", () => {
+  seed("github-actions", A, "delivery_abandoned", 12 * 1440);
+  const [r] = readLedger(ledger);
+  writeLedger(ledger, [1, 2, 3].map(n => ({ ...r, url: URL + n, pr_number: 10 + n })));
+  writeFileSync(join(root, "runs.json"), "[]");
+  expect(run("due", "--auto")).toBe(0);
+  expect(deliveryTargets(readLedger(ledger))).toHaveLength(2);
+  expect(run("due", "--auto")).toBe(0);
+  expect(deliveryTargets(readLedger(ledger))).toHaveLength(3);
 });

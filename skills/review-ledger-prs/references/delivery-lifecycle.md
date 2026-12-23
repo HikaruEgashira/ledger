@@ -16,11 +16,7 @@ approved
 
 ## Deadlines and blockers
 
-Release waits expire seven days after the latest merge, correction or release start.
-A missing workflow suspends lookups for that identifier and goes to triage while correction is possible.
-A successful release or recovery starts the approved monitoring window at the later of observation and recording.
-There are three further days to supply evidence. Active recovery has no timeout.
-`delivery_abandoned` records a reason and time and does not establish successful delivery.
+The seven-day release wait and three days after the monitoring window are investigation thresholds. Reconciliation continues for approved plans, including historical abandonments. A cancellation or skip without a successor after ten minutes calls for investigation. The queue reads outstanding work from `delivery.investigation` after reconciliation. An automatic investigator can verify read-only, record evidence, or open an Issue or corrective PR. Never execute a rollback, production change, merge or workflow rerun in that role.
 
 ## Required receipts
 

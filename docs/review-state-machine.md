@@ -36,7 +36,7 @@
 - GitHub が自分を login で指名している open の PR は、agent を起動せずに `relevant` と記録します。`direct-sync` は未判定の行と `dismissed` の行を `queued` にし、judge の run は agent の起動前に指名を確かめます。poller は `owned = true` の scope で受け付けた候補を自動で `relevant` と記録します。その他の scope の一致やチーム宛ての依頼は agent が判定します。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
 - `post_release_monitoring` と `recovered_monitoring` は、変更した機能を本番で直接・読み取りで確かめた結果か、30 分以上の SIEM ログの分析のどちらかで完了します。直接確かめた場合は待ち時間がありません。
-- `merged_waiting_release` で workflow が見つからず、未訂正で証跡もなければ、同じ識別子への照会を止めて triage に渡します。根拠のある `replan` は 1 回だけです。
-- GitHub Actions の `cancelled`・`skipped` は失敗として記録しません。開始の記録は残し、次に merge を含む実行を追います。開始と成功は同じ run ID と attempt で照合します。
-- リリース待ちは merge・計画訂正・リリース開始のうち最後の時点から 7 日です。リリースまたは復旧の成功後は、最新の成功の観測と記録の遅い方から計画の監視時間を確保し、その後 3 日間は証跡を受け付けます。`recovering` は期限の対象外です。
-- 計画なし、期限超過、または workflow が存在せず訂正できない場合は `delivery_abandoned` に移り、`delivery.abandoned` と `last_error` に理由を残します。
+- workflow が見つからない場合も照合を続けます。未訂正で証跡がないときだけ、担当者は根拠に基づき `replan` で計画を 1 回訂正できます。
+- GitHub Actions の開始・結果は run ID と attempt、workflow、URL、merge の包含関係を照合します。直近 50 件から外れた開始済み run は個別に取得します。取り消し・スキップ後、後続がなければ 10 分で調査に回します。
+- リリース待ち 7 日、監視期間後 3 日は調査の目安です。日数で追跡を終了しません。計画のない行だけを `delivery_abandoned` に移し、旧行で計画があれば 1 回の照合で最大 2 件ずつ結果を確認します。
+- 照合後に残った仕事を `delivery.investigation` に保存します。キューは通常の予算と並列枠で優先度を下げ、同時に 1 件まで起動します。新しい証跡がなければ正常終了・試行枠消費後の再調査は 7 日後です。担当者は読み取り、証跡の記録、Issue・修正 PR 作成までを行います。

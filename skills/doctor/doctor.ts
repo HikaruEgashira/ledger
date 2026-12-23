@@ -42,7 +42,7 @@ export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> 
 }
 
 export function owedReview(r: Record<string, any>): boolean {
-  if (r.status === "recovering") return true;
+  if (r.status === "recovering" || (r.status !== "completed" && r.delivery?.investigation)) return true;
   return ["queued", "error", "approval_pending_verification"].includes(r.status) &&
     (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft;
 }

@@ -44,7 +44,7 @@ const edges: Edge[] = [
   { from: "changes_requested", to: "queued", bend: 40, label: "作者の返信", detail: "core.ts applyLive: AUTHOR_REPLIED" },
   { from: "ready_to_approve", to: "approval_pending_verification", label: "approve 投稿", detail: "commands.ts commandApprove: evaluate が approve のとき投稿" },
   { from: "approval_pending_verification", to: "approved", label: "承認後を確認", detail: "commands.ts commandRecord: 承認後にスレッドと証跡を取り直した" },
-  { from: REEVAL, to: "approved", bend: -70, label: "確認済みの承認", detail: "core.ts applyLive と commands.ts commandRecord: 現在の証跡を再確認し、既存の承認を照合" },
+  { from: REEVAL, to: "approved", bend: -70, label: "確認済みの承認", detail: "core.ts applyLive と commands.ts commandRecord・commandApprove: 現在の証跡を再確認し、既存の承認を照合" },
   { from: REEVAL, to: "escalation", label: "escalation", detail: "core.ts applyLive: 過去の証跡の verdict が escalation" },
   { from: "escalation", to: "ready_to_approve", label: "回答 Approve", bend: -24, detail: "core review.ts answerRow" },
   { from: "escalation", to: "changes_requested", label: "回答 Request changes", bend: 40, detail: "core review.ts answerRow" },
@@ -62,7 +62,9 @@ const edges: Edge[] = [
   { from: "post_release_monitoring", to: "completed", label: "complete", detail: "deliveryctl.ts commandComplete: 証跡がそろった" },
   { from: "recovered_monitoring", to: "completed", label: "complete", detail: "deliveryctl.ts commandComplete" },
   { from: "release_in_progress", to: "completed", label: "deploy webhook", detail: "core review.ts applyRelease: deploy 成功が merge commit を含む" },
-  { from: POST, to: "delivery_abandoned", label: "計画なし・期限切れ等", detail: "deliveryctl.ts abandon: 計画なし、リリース待ち 7 日超、監視期限後 3 日超、workflow 訂正不可。訂正可能なら merged_waiting_release で triage" },
+  { from: POST, to: "delivery_abandoned", label: "承認済み計画なし", detail: "deliveryctl.ts abandon: 計画のある行は期限超過でも調査を継続" },
+  { from: "delivery_abandoned", to: POST, bend: 40, label: "旧行の照合", detail: "deliveryctl.ts commandDueAuto: 承認済みの計画と照合できた結果から追跡を再開" },
+  { from: "recovering", to: "post_release_monitoring", bend: -48, label: "後続のリリース成功", detail: "以前の失敗は保持。完了には復旧の証跡も必要" },
 ];
 
 export const reviewStates: Spec = {

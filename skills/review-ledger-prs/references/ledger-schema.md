@@ -87,6 +87,6 @@ reviewed again.
 After merge, the CLI advances the row through
 `merged_waiting_release`, `release_in_progress`, `post_release_monitoring`,
 `recovering`, `recovered_monitoring`, and finally `completed`. A missing workflow awaiting correction is recorded in `delivery.missing_workflow`.
-Missing plans, expired deadlines and uncorrectable missing workflows become
+Only merges without approved plans now become
 `delivery_abandoned` with `delivery.abandoned.{reason,at}` and `last_error`. The `delivery`
-field contains the merge identity and SHA-256-bound lifecycle receipt ledger.
+field contains the merge identity and SHA-256-bound lifecycle receipt ledger. Its optional `investigation` and `next_check_at` track unresolved work and the next automatic check. Historical abandonments with plans remain eligible for reconciliation.

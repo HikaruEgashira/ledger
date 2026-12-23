@@ -37,16 +37,8 @@ export function signature(msg: string): string {
 const hash = (s: string) => new Bun.CryptoHasher("sha1").update(s).digest("hex").slice(0, 12);
 
 export function errorTargets(rows: Row[], known: KnownError[] = KNOWN_ERRORS): TriageTarget[] {
-  const corrections: TriageTarget[] = [];
   const groups = new Map<string, { members: string[]; error: string }>();
   for (const r of rows) {
-    if (r.status === "merged_waiting_release" && r.delivery?.missing_workflow &&
-        !r.delivery.plan_correction && !r.delivery.receipts?.length) {
-      const key = hash(JSON.stringify([r.url, r.approval?.delivery_plan_sha256]));
-      corrections.push({ url: TRIAGE_PREFIX + "replan:" + key, kind: "triage", scope: "triage", head: key,
-        updated: "", priority: TRIAGE_PRIORITY, members: [r.url], error: "missing release workflow" });
-      continue;
-    }
     if (r.status !== "error" || r.live?.isDraft || (r.live?.state ?? "OPEN") !== "OPEN") continue;
     const msg = String(r.last_error ?? "");
     if (knownError(r, known)) continue;
@@ -56,7 +48,7 @@ export function errorTargets(rows: Row[], known: KnownError[] = KNOWN_ERRORS): T
     groups.set(sig, g);
   }
   // The key is the signature alone: a new PR hitting the same cause joins the group instead of starting its own triage.
-  return corrections.concat([...groups].map(([sig, g]): TriageTarget => ({
+  return [...groups].map(([sig, g]): TriageTarget => ({
     url: TRIAGE_PREFIX + hash(sig),
     kind: "triage",
     scope: "triage",
@@ -65,14 +57,10 @@ export function errorTargets(rows: Row[], known: KnownError[] = KNOWN_ERRORS): T
     priority: TRIAGE_PRIORITY,
     members: g.members.sort(),
     error: g.error,
-  })));
+  }));
 }
 
 export function triagePrompt(t: { url: string; members?: string[]; error?: string }): string {
-  if (t.url.startsWith(TRIAGE_PREFIX + "replan:"))
-    return `Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and its delivery-lifecycle reference. ` +
-      `For ${t.members?.[0]} only, verify the missing release workflow against the repository. ` +
-      "Use deliveryctl.ts replan once only with evidence of the correct path. Keep the approved environment and monitoring and recovery requirements. Do not edit the ledger directly.";
   return `Read ${skillRef(TRIAGE_SKILL)} and triage exactly this ledger error group (${t.url}), skipping the scan: last_error ${JSON.stringify(t.error ?? "")} on ${(t.members ?? []).join(" ")}. ` +
     "Diagnose the shared cause once, recover every listed row, and fix recurring causes in code. " +
     "Verify recovery for each row. Keep unresolved errors visible unless full sync retries them. Reconcile unknown writes with read-only GitHub evidence before retrying.";

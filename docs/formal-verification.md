@@ -37,7 +37,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | R3 | 最下段から始めた chain は、直らない再発 `len` 回で人へのエスカレーションに着く。chain は done か人のどちらかで終わる | `Formal.Ladder.run_recurs`、`chain_terminates` | 同上 |
 | R4 | 最下段への reset は検証済みの done の後だけ | `Formal.Ladder.reset_only_after_done` | 同上 |
 | R5 | 人にエスカレーションした chain は dispatch されず、再発しても人のまま | `Formal.Ladder.human_not_dispatched`、`human_absorbs_recur` | 同上 (dispatch 停止、held、#decide) |
-| D1 | ローカルのリリース待ちは 7 日。成功後の監視期間を確保し、復旧中は打ち切らない | `Formal.Pr.delivery_window`、`Formal.Pr.delivery_bounded`、`Formal.Pr.recovery_active` | `deliveryctl.ts` `timeoutReason` |
+| D1 | リリース待ち 7 日・監視期間後 3 日は調査の目安。復旧中は期限なし | `Formal.Pr.delivery_window`、`Formal.Pr.delivery_bounded`、`Formal.Pr.recovery_active` | `deliveryctl.ts` `timeoutReason` |
 | P1 | active と終端 (completed、closed、delivery_abandoned) の status は交わらない | `Formal.Pr.terminal_not_active` | `pr.ts` |
 | P2 | pre-merge の status はすべて active | `Formal.Pr.pre_merge_active` | `pr.ts` `PRE_MERGE` |
 | P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | リモートの host `scripts/review-decision.ts` `DECISIONS` |

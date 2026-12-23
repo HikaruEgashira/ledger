@@ -404,10 +404,10 @@ For every `merged_waiting_release` row:
    If evidence proves that the frozen release path is incorrect, use the
    auditable `deliveryctl.ts replan` flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
-   recording any receipt. A missing workflow is routed to triage once for this PR and plan.
+   recording any receipt. The delivery queue handles missing workflows.
    Verify the replacement against the repository before using the single correction.
    Never edit the approved plan or ledger directly.
-2. Observe or trigger the repository-defined release path. Do not equate merge,
+2. Observe the repository-defined release path read-only. Do not equate merge,
    artifact build, or workflow start with release success.
 3. Refresh the local repository, then record `started` and final release
    receipts with the real release identity, deployed revision, and environment.
@@ -426,12 +426,10 @@ For every `merged_waiting_release` row:
    A target without SIEM is verified directly, never left to be abandoned.
    Record `healthy` only when no relevant problem was found; otherwise record
    `degraded` with the detected issues.
-5. On degradation, apply `incident-handling`: establish impact/severity from
-   the observed evidence,
-   contain, choose the pre-reviewed reversible recovery, execute it, and record
-   incident and recovery receipts. After recovery, verify the
-   recovered function directly or monitor the full post-recovery SIEM window,
-   and record a postmortem.
+5. On degradation record impact and observed evidence. The automatic worker
+   may open an Issue or corrective PR. Leave rollback, production changes,
+   merging and workflow reruns outside the job. Verify any observed recovery
+   and record its evidence, post-recovery observation and postmortem.
    When a forward fix is safer than a revert, follow the forward-fix PR flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md). Keep
    the original delivery row in `recovering` until the fix is merged, released,
@@ -443,9 +441,7 @@ For every `merged_waiting_release` row:
    ```
 
 Use `deliveryctl.ts record` for every receipt described in
-`references/delivery-lifecycle.md`. Dispatch a human only for the recovery
-boundaries in that reference, using `deliveryctl.ts dispatch`; continue safe
-containment and evidence collection while waiting.
+`references/delivery-lifecycle.md`. The automatic job leaves unresolved work visible without dispatching a human.
 
 ## Monitor continuously
 
@@ -458,7 +454,7 @@ bun app/src/deliveryctl.ts due --auto
 
 `due --auto` completes `not_applicable` deliveries, records GitHub Actions
 release receipts from the frozen workflow, and prints a deterministic blocker
-only when it first appears or changes. Only printed rows are agent work.
+only when it first appears or changes. The queue reads outstanding work from the ledger independently of this diagnostic output.
 
 Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`, `DRAFTED`,
 `CI_PENDING`, `CI_FAILED`, `CI_INVALIDATED_DECISION`,
@@ -472,9 +468,5 @@ Read its `error` to choose the recovery:
 
 The monitor emits `SYNC_UNAVAILABLE` once per distinct outage and `SYNC_FAILED` once per new error. The server rechecks on the adaptive schedule in `app/src/server.ts`. Recovery can be silent. Check the latest sync and live PR state before acting.
 Never expose deterministic gate or classification logic in author-facing
-review messages. For `due`, dispatch
-only rows whose monitoring window has newly elapsed or whose release, recovery,
-or prior blocker has new evidence; retain an unchanged row without a write or
-repeat investigation. A monitor reports transitions only; the agent performs
-the required review, release, observation, and recovery. Do not start a second
+review messages. The delivery queue deduplicates evidence and schedules follow-up checks. Do not start a second
 persistent monitor when one already exists.
