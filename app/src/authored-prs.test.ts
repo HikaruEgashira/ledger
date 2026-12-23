@@ -162,6 +162,8 @@ test("stackPlan merges stacked PRs only together from the top", () => {
   const all = [a, b, c];
   expect(stackPlan(pr(9, "main", "x"), [pr(9, "main", "x")])).toEqual({ kind: "single" });
   expect(stackPlan(a, all).kind).toBe("skip");
+  const fork = [a, b, pr(4, "a", "d")];
+  for (const member of fork) expect(stackPlan(member, fork)).toMatchObject({ kind: "skip", reason: "stack branches (not linear)" });
   expect(stackPlan(b, all).kind).toBe("skip");
   expect(stackPlan(c, all)).toEqual({ kind: "stack", top: c, members: [a, b, c] });
   expect(stackPlan(c, [{ ...a, changed_files: 0 }, b, c]).kind).toBe("skip");
@@ -511,4 +513,26 @@ test("retry transient auto-merge failures after cooldown, using fresh mergeabili
   park(path, "u", "Hold", true);
   tick();
   expect(writes).toHaveLength(4);
+});
+
+import { decidePending } from "./authored-prs.ts";
+test("replacing a question on the same head rejects old choices before close or save, including legacy rows", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "question-")), path = pj(dir, "authored_prs");
+  const rows = [arow({})];
+  writeAuthored(path, rows);
+  const ask = (reason: string) => {
+    store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason, at: "t" } });
+    return pendingDecisions(rows, readDispatched(path), {})[0]!.question_id!;
+  };
+  const old = ask("first"), next = ask("second");
+  let closed = 0;
+  const answer = (id: string) => decidePending(path, "u", "h", id, CLOSE, false, () => closed++);
+  for (const id of ["", old]) expect(() => answer(id)).toThrow("stale");
+  expect(closed).toBe(0);
+  expect(readDecisions(path)).toEqual({});
+  expect(() => decidePending(path, "u", "h", next, CLOSE, false, () => { throw new Error("failed close"); })).toThrow("failed close");
+  expect(readDecisions(path)).toEqual({});
+  expect(answer(next).question).toBe("second");
+  expect(() => answer(next)).toThrow("stale");
+  expect(closed).toBe(1);
 });

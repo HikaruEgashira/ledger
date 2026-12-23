@@ -163,6 +163,8 @@ export function applyReview(
   if (data.scope && !row.scope) next.scope = data.scope;
   ids(next, data);
   const headChanged = row.live?.head_sha && row.live.head_sha !== pr.head_sha;
+  // Every notification carries the head. A review request can arrive before synchronize.
+  if (headChanged && PRE_MERGE.has(row.status)) next = invalidate(next, "HEAD_CHANGED");
   if (action === "review_requested") {
     next.review_request = {
       ...(row.review_request || {}),
@@ -195,13 +197,6 @@ export function applyReview(
   } else if (action === "converted_to_draft") {
     if (PRE_MERGE.has(row.status) && row.status !== "queued")
       next = invalidate(next, "DRAFTED");
-  } else if (
-    action === "synchronize" &&
-    headChanged &&
-    PRE_MERGE.has(row.status) &&
-    row.status !== "queued"
-  ) {
-    next = invalidate(next, "HEAD_CHANGED");
   }
   if (!statuses.has(next.status))
     throw new Error("Invalid ledger status: " + next.status);

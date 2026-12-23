@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { closeStale, groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { decideTask, closeStale, groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -556,6 +556,20 @@ describe("recheck of open questions", () => {
     expect(taskTargets([row], t + QUIET_MS - 1)).toEqual([]);
     expect(taskTargets([row], t + QUIET_MS)).toHaveLength(1);
     expect(quietRechecks([row], t + QUIET_MS)).toEqual([]);
+  });
+  it("binds answers to the displayed task question, including legacy rows and repeated text", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "question-")), "tasks");
+    const id = (r: TaskRow) => pendingTasks([r], t)[0]!.question_id;
+    const old = id(q);
+    const replaced = dispatchQuestion(q, "changed?", ["A"], now);
+    const sameText = dispatchQuestion(replaced, q.question!, ["A"], now);
+    writeTasks(path, [sameText]);
+    const reply = (key: string) => decideTask(path, q.id, "A", false, "human", key);
+    expect(() => reply(old)).toThrow("stale");
+    expect(() => reply(id(replaced))).toThrow("stale");
+    expect(readTasks(path)[0]?.answer).toBeUndefined();
+    expect(reply(id(sameText)).answer?.choice).toBe("A");
+    expect(() => reply(id(sameText))).toThrow("stale");
   });
   it("counts a new question from zero and requires a worker even on legacy quiet rows", () => {
     const spent = { ...restartRecheck(q, now), rechecks: 5 };

@@ -7,7 +7,7 @@ import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
-import { AUTHORED_LEDGER, assertLiveAuthored, authoredTargets, CLOSE, decide, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
+import { AUTHORED_LEDGER, assertLiveAuthored, authoredTargets, CLOSE, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
 import { examples, readHandled, recommendedKey, watch, writeHandled } from "./auto-decide.ts";
 import { configuredOrg, localConfig } from "./lib/org.ts";
 import { applySso, nextProbeMs, pausePath, probeApps, readWorkerReadiness, SSO_CHECK_MS, ssoApps, writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -366,18 +366,20 @@ function forceSync(req: Request): Response {
 async function answer(req: Request): Promise<Response> {
   if (!sameOriginPost(req)) return new Response("forbidden", { status: 403 });
   try {
-    const { url, head, choice, custom } = (await req.json()) as { url: string; head: string; choice: string; custom?: boolean };
-    if (String(head).startsWith(TASK_HEAD)) return json(decideTask(TASK_LEDGER, String(head).slice(TASK_HEAD.length), String(choice), custom === true));
-    if (!custom && choice === CLOSE) {
+    const { url, head, choice, custom, question_id } = (await req.json()) as { url: string; head: string; choice: string; custom?: boolean; question_id?: string };
+    if (!question_id || typeof choice !== "string" || typeof head !== "string" || typeof url !== "string") throw new Error("question is stale");
+    if (String(head).startsWith(TASK_HEAD)) return json(decideTask(TASK_LEDGER, String(head).slice(TASK_HEAD.length), String(choice), custom === true, "human", question_id));
+    if (custom !== true && choice === CLOSE) {
       if (typeof AUTO_MERGE_APP !== "string" || !AUTO_MERGE_APP) throw new Error("authored_auto_merge_app is not set");
       const rows = readAuthored();
-      const pending = pendingDecisions(rows, readDispatched(), readDecisions()).find((p) => p.url === url && p.head === head);
+      const pending = pendingDecisions(rows, readDispatched(), readDecisions()).find((p) => p.url === url && p.head === head && p.question_id === question_id);
       if (!pending) throw new Error("question is stale");
       assertLiveAuthored(rows.find((r) => r.url === url)!);
-      const r = Bun.spawnSync(["gh", "pr", "close", url], { env: { ...process.env, GHTKN_APP: AUTO_MERGE_APP }, stderr: "pipe" });
-      if (r.exitCode !== 0) throw new Error(`gh pr close failed: ${r.stderr.toString().trim()}`);
     }
-    return json(decide(AUTHORED_LEDGER, url, head, String(choice), custom === true));
+    return json(decidePending(AUTHORED_LEDGER, url, head, question_id, String(choice), custom === true, () => {
+      const r = Bun.spawnSync(["gh", "pr", "close", url], { env: { ...process.env, GHTKN_APP: String(AUTO_MERGE_APP) }, stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(`gh pr close failed: ${r.stderr.toString().trim()}`);
+    }));
   } catch (e) {
     return new Response((e as Error).message, { status: 409 });
   }
@@ -390,7 +392,7 @@ function taskDecisions() {
   const byId = new Map(rows.map((r) => [r.id, r]));
   return pendingTasks(rows).map((t) => {
     const c = taskCard(byId.get(t.id)!);
-    return { url: t.url, repository: c.repository, pr_number: c.pr_number, title: t.title, reason: t.axis, head: TASK_HEAD + t.id, question: t.question, options: t.options, asked_at: byId.get(t.id)!.synced_at, held: t.held };
+    return { url: t.url, repository: c.repository, pr_number: c.pr_number, title: t.title, reason: t.axis, head: TASK_HEAD + t.id, question_id: t.question_id, question: t.question, options: t.options, asked_at: byId.get(t.id)!.synced_at, held: t.held };
   });
 }
 
@@ -399,8 +401,9 @@ async function answerTask(req: Request): Promise<Response> {
   if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json") || !origin || new URL(origin).host !== new URL(req.url).host)
     return new Response("forbidden", { status: 403 });
   try {
-    const { id, choice, custom } = (await req.json()) as { id: string; choice: string; custom?: boolean };
-    return json(decideTask(TASK_LEDGER, String(id), String(choice), custom === true));
+    const { id, choice, custom, question_id } = (await req.json()) as { id: string; choice: string; custom?: boolean; question_id?: string };
+    if (!question_id) throw new Error("question is stale");
+    return json(decideTask(TASK_LEDGER, String(id), String(choice), custom === true, "human", question_id));
   } catch (e) {
     return new Response((e as Error).message, { status: 409 });
   }

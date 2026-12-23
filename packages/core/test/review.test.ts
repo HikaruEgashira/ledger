@@ -89,3 +89,18 @@ test("deployment success preserves legacy merge metadata without inferring compl
   assert.equal(next.delivery.legacy, true);
   assert.deepEqual(next.delivery.release, { ...release, at: "t1" });
 });
+
+test("the first event carrying a new head invalidates old approval regardless of delivery order", () => {
+  const pr = { state: "open", head_sha: "b" };
+  for (const order of [["review_requested", "synchronize"], ["synchronize", "review_requested"], ["review_request_removed", "synchronize"]]) {
+    const old = { status: "approved", live: { head_sha: "a" }, approval: { verification: "verified" }, decision: { action: "approve" } };
+    const first = applyReview(old, { pr, conclusion: order[0] });
+    assert.equal(needsReview(old, first), true);
+    const next = applyReview(first, { pr, conclusion: order[1] });
+    assert.equal(needsReview(first, next), false);
+    assert.equal(next.status, "queued");
+    assert.equal(next.approval.verification, "pending");
+    assert.equal(next.decision, undefined);
+    assert.equal(applyReview({ ...old, status: "completed" }, { pr, conclusion: order[0] }).status, "completed");
+  }
+});
