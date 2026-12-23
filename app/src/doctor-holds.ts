@@ -15,6 +15,7 @@ export function holds(root = ROOT): Record<string, string> {
   const excluded = scopeExcluder();
   const queued = new Set(targets(rows).map((t) => t.url));
   for (const r of rows) {
+    if (r.status === "recovering") continue;
     const { requested, scope } = reviewIntent(r);
     if (r.live?.isDraft) out[r.url] = "draft";
     else if (requestedExcluded(requested, excluded(r.url, scope, r.live?.updatedAt))) out[r.url] = "scope_excluded";

@@ -8,7 +8,7 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 # Review ledger PRs
 
-Missing access (re-authentication, a permission or SSO refusal, a sandbox denial) is never posted to the PR or its author: dispatch it to the human and stop.
+Keep access failures (re-authentication, a permission or SSO refusal, a sandbox denial) off the PR and out of author messages. Report the access error in the worker result so the queue can retry. Do not dispatch a review to a human.
 
 Keep the `pull_requests` table as the sole action-scope boundary. It is a SQLite table, not a file: find a row with
 `bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a
@@ -161,7 +161,7 @@ When the queue prompt says a dependency bot (dependabot, renovate) opened the PR
 
 - Check out the head branch in a worktree under `respond-workspaces/` (`gh q get <owner/repo>`, then `gh wt add`).
 - Apply every open change request and fix failing CI caused by the bump (regenerate lockfiles and exported requirements, adapt code to the new version). Stay within the dependency change; never widen the bump.
-- Commit and push to the same head branch with `GHTKN_APP=<write_app>` and reply on each change request with what was done.
+- Commit and push to the same head branch with `GHTKN_APP=<write_app>` and reply on each change request with what was done, then re-request review only if GitHub's history confirms a previous individual request to that reviewer. GitHub notifies them.
 - The new head re-enters the queue; review it then. If a blocker cannot be fixed on the branch (e.g. the bump itself is unsafe), send `request-changes`/comment explaining why instead of holding silently.
 
 ## Review reporting
@@ -300,10 +300,15 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    Run `gate` within 5 minutes of reading threads and writing the evidence;
    the limits are in `references/policy.md` (Evidence freshness).
 
+When a prior approval has lost its evidence, reread comments, reviews and threads
+since the approval, including omitted pages or truncated text, before recording a
+fresh verdict. Keep the frozen delivery plan. A successful `record` returning
+`approved` verifies the existing approval and needs no second post.
+
 ## Act on the decision
 
 - `approve`: immediately run the guarded command below. It re-syncs live state,
-  refuses stale evidence, writes the review against the exact head
+  refuses stale evidence and binds a standing approval on this head to the current review and delivery plan. If it returns `approved`, no further post is needed. Otherwise it writes against the exact head
   `commit_id`, and leaves the row in
   `approval_pending_verification`.
 
@@ -399,10 +404,10 @@ For every `merged_waiting_release` row:
    If evidence proves that the frozen release path is incorrect, use the
    auditable `deliveryctl.ts replan` flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
-   recording any receipt. A missing workflow is routed to triage once for this PR and plan.
+   recording any receipt. The delivery queue handles missing workflows.
    Verify the replacement against the repository before using the single correction.
    Never edit the approved plan or ledger directly.
-2. Observe or trigger the repository-defined release path. Do not equate merge,
+2. Observe the repository-defined release path read-only. Do not equate merge,
    artifact build, or workflow start with release success.
 3. Refresh the local repository, then record `started` and final release
    receipts with the real release identity, deployed revision, and environment.
@@ -421,12 +426,10 @@ For every `merged_waiting_release` row:
    A target without SIEM is verified directly, never left to be abandoned.
    Record `healthy` only when no relevant problem was found; otherwise record
    `degraded` with the detected issues.
-5. On degradation, apply `incident-handling`: establish impact/severity from
-   the observed evidence,
-   contain, choose the pre-reviewed reversible recovery, execute it, and record
-   incident and recovery receipts. After recovery, verify the
-   recovered function directly or monitor the full post-recovery SIEM window,
-   and record a postmortem.
+5. On degradation record impact and observed evidence. The automatic worker
+   may open an Issue or corrective PR. Leave rollback, production changes,
+   merging and workflow reruns outside the job. Verify any observed recovery
+   and record its evidence, post-recovery observation and postmortem.
    When a forward fix is safer than a revert, follow the forward-fix PR flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md). Keep
    the original delivery row in `recovering` until the fix is merged, released,
@@ -438,9 +441,7 @@ For every `merged_waiting_release` row:
    ```
 
 Use `deliveryctl.ts record` for every receipt described in
-`references/delivery-lifecycle.md`. Dispatch a human only for the recovery
-boundaries in that reference, using `deliveryctl.ts dispatch`; continue safe
-containment and evidence collection while waiting.
+`references/delivery-lifecycle.md`. The automatic job leaves unresolved work visible without dispatching a human.
 
 ## Monitor continuously
 
@@ -453,7 +454,7 @@ bun app/src/deliveryctl.ts due --auto
 
 `due --auto` completes `not_applicable` deliveries, records GitHub Actions
 release receipts from the frozen workflow, and prints a deterministic blocker
-only when it first appears or changes. Only printed rows are agent work.
+only when it first appears or changes. The queue reads outstanding work from the ledger independently of this diagnostic output.
 
 Process every emitted `BASE_CHANGED`, `HEAD_CHANGED`, `PR_UPDATED`, `DRAFTED`,
 `CI_PENDING`, `CI_FAILED`, `CI_INVALIDATED_DECISION`,
@@ -467,9 +468,5 @@ Read its `error` to choose the recovery:
 
 The monitor emits `SYNC_UNAVAILABLE` once per distinct outage and `SYNC_FAILED` once per new error. The server rechecks on the adaptive schedule in `app/src/server.ts`. Recovery can be silent. Check the latest sync and live PR state before acting.
 Never expose deterministic gate or classification logic in author-facing
-review messages. For `due`, dispatch
-only rows whose monitoring window has newly elapsed or whose release, recovery,
-or prior blocker has new evidence; retain an unchanged row without a write or
-repeat investigation. A monitor reports transitions only; the agent performs
-the required review, release, observation, and recovery. Do not start a second
+review messages. The delivery queue deduplicates evidence and schedules follow-up checks. Do not start a second
 persistent monitor when one already exists.

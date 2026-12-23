@@ -21,7 +21,7 @@ The job is done when one of these conditions holds:
 
 - you closed the fully superseded PR as described under `conflicting`, or
 
-- every requested review is already pending, or the PR is ready to merge, or
+- every eligible prior reviewer is requested again (`re-request`, see `re_request`), or the PR is ready to merge, or
 - you dispatched the PR to the human (see below), or
 - you parked it: `bun app/src/authored-prs.ts park <URL> --note "<who or what it waits on>"`
   when the next move is someone else's (approval, a base fix, an answer you carried out)
@@ -51,6 +51,10 @@ Work in a dedicated clone or worktree of the PR head branch under
 read-only review checkouts under `repositories/`. Commit with the repository's
 normal signing and push with a normal non-force push to the PR head branch. If
 signing or authentication fails, stop and dispatch; never bypass it, and never comment about missing access on the PR.
+
+The job already sets `GHTKN_APP` to the write app: keep it for every `gh` and `git push`. The write you need is the
+only test of write access. `ghtkn auth` has no `status`: it reads the word as an app name and answers
+`app is not found in the config` while access works. Dispatch on `auth` only with the error of a refused write.
 
 ## What to do, by reason
 
@@ -100,13 +104,18 @@ Stack members are only PRs that are authored by the authenticated user and not d
 
 Own stacked PRs (base→head chained in one repo) are approved first and merged together later. Pushing fixes and resolving threads on any member is in scope.
 - `re_request`: a reviewer responded without an approval that counts. Handle
-  every unresolved thread and review comment, then check the live PR again.
-  When approval is the remaining blocker, `park <URL> --note "waits: approval"`.
+  every unresolved thread and review comment, then run
+  `bun app/src/authored-prs.ts re-request <URL>`. GitHub notifies the reviewers. The command checks
+  GitHub's request history and only re-requests individuals previously requested on this PR.
+  Do it even while CI still runs. If no prior request can be verified, park for review if needed.
+  A failed request with unchanged feedback parks for a later check. Recheck GitHub before retrying.
+- `behind`: recheck the base and head, then bring the base into the PR using the same stack boundaries as for conflicts.
+- `unresolved_threads`: inspect all unresolved discussions including bot comments. Apply the review-comment procedure below. If another protection rule is the remaining blocker, park with its actual reason.
 - `needs_reviewer`: nobody is pending and no approval counts. When approval is
   required, `park <URL> --note "waits: approval"`.
 
-The owner asked on 2026-11-29 to stop sending review requests. That applies to
-initial requests and re-requests. Reply to existing review comments as usual.
+The owner asked on 2026-11-29 to stop messaging people for reviews: reminders, nudges and request messages
+in chat or comments, and picking new reviewers. `re-request` is limited to previous recipients who reviewed without approving.
 
 ## Judging review comments (including CodeRabbit and other bots)
 

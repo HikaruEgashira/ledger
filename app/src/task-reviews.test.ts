@@ -4,7 +4,7 @@ import { askReviews, ownerTeam, prUrls, reopenOnRequest, reviewVerdict } from ".
 import { loadSources } from "./lib/sources.ts";
 import { targets } from "./queue.ts";
 import { errorTargets } from "./error-triage.ts";
-import { applyReply, releaseUnasked, closeBlocker, merge, staleDone, dropOwnedReviews, foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
+import { applyReply, releaseUnasked, closeBlocker, merge, dropOwnedReviews, foldTaskCards, linkReviews, owedReviews, settleReviews, syncPrompt, validate, type TaskRow } from "./tasks.ts";
 
 const PR = "https://github.com/acme/x/pull/105";
 const second = PR + "2";
@@ -69,7 +69,6 @@ test("incomplete intake and CI waits survive source closure, stale timeouts and 
   const r = row({ ball: "theirs", reviews: [PR], review_asks: [second], review_asked_by: "request" });
   expect(settleReviews([r], [approved], "n")).toEqual([]);
   expect(r.ball).toBe("theirs");
-  expect(staleDone([r], Date.now(), 1)).toEqual([]);
   expect(closeBlocker([r], r.id)).toBeTruthy();
   const member = { ...r, owes: { to: "primary", since: "n" } };
   expect(releaseUnasked([member], () => false).rows[0].ball).toBe("theirs");
@@ -169,4 +168,29 @@ test("a PR already requested from an owner team is not mine", () => {
   expect(dropOwnedReviews(r, [PR], "n")).toBe(true);
   expect(r).toMatchObject({ ball: "done" });
   expect(r.review_asks).toBeUndefined();
+});
+
+test.each(["CLOSED", "MERGED"])("terminal %s drafts settle at intake and on a later read", state => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/draft-terminal-`);
+  try {
+    const ledger = dir + "/pull_requests", url = "https://github.com/example-org/x/pull/105";
+    const view = () => ({ ...live, url, state, isDraft: true });
+    for (let i = 0; i < 2; i++) {
+      expect(askReviews([url], "t", ledger, view).asked).toEqual([url]);
+      expect(reviewVerdict([url], store.rows(ledger))).toBe(url + " " + state.toLowerCase());
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a skipped last ask clears the pending flag even after a new message, and an empty legacy flag never blocks", () => {
+  const r = row({ review_asks: [PR], activity: "1" });
+  const current = merge([r], [{ ...r, activity: "2", ball: "mine" }], "n").rows[0]!;
+  expect(current.review_pending).toBe(true);
+  expect(dropOwnedReviews(current, [PR], "n")).toBe(true);
+  expect(current.review_pending).toBeUndefined();
+  expect(closeBlocker([current], current.id)).toBeNull();
+  expect(closeBlocker([{ ...current, review_pending: true }], current.id)).toBeNull();
+  for (const patch of [{ ball: "human" as const }, { involved: false }, { blocked_on: { source: "jira", since: "n" } }])
+    expect(owedReviews({ ...r, ...patch })).toEqual([]);
 });

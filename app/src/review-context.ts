@@ -19,7 +19,8 @@ const QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
     author { login } title body state isDraft mergeable mergeStateStatus reviewDecision updatedAt baseRefName baseRefOid headRefName headRefOid
     reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
-    latestReviews(first: 50) { nodes { author { login } state submittedAt } }
+    latestReviews(first: 50) { nodes { author { login } state submittedAt body } }
+    comments(last: 30) { totalCount nodes { author { login } body createdAt updatedAt } }
     commits(last: 30) { nodes { commit { messageHeadline } } }
     files(first: 100) { totalCount nodes { path additions deletions } }
     reviewThreads(first: 100) { totalCount nodes { id isResolved isOutdated path line comments(first: 20) { nodes { author { login } body createdAt } } } }
@@ -33,7 +34,7 @@ const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n[
 export function liveSection(data: any, readAt: string): string | null {
   const pr = data?.repository?.pullRequest;
   if (!pr) return null;
-  const { author, reviewRequests, latestReviews, commits, files, reviewThreads, body, ...facts } = pr;
+  const { author, reviewRequests, latestReviews, comments, commits, files, reviewThreads, body, ...facts } = pr;
   const threads: Row[] = reviewThreads?.nodes ?? [];
   const open = threads.filter((t) => !t.isResolved).map(({ isResolved, comments, ...t }) => ({
     ...t, comments: (comments?.nodes ?? []).map((c: any) => ({ by: c?.author?.login ?? null, at: c?.createdAt, body: cut(String(c?.body ?? ""), COMMENT_MAX) })),
@@ -44,7 +45,9 @@ export function liveSection(data: any, readAt: string): string | null {
     JSON.stringify({
       ...facts, author: author?.login ?? null,
       reviewRequests: (reviewRequests?.nodes ?? []).map((n: any) => n?.requestedReviewer?.login ?? (n?.requestedReviewer?.slug ? `team:${n.requestedReviewer.slug}` : "unknown")),
-      latestReviews: (latestReviews?.nodes ?? []).map((n: any) => ({ by: n?.author?.login ?? null, state: n?.state, at: n?.submittedAt })),
+      latestReviews: (latestReviews?.nodes ?? []).map((n: any) => ({ by: n?.author?.login ?? null, state: n?.state, at: n?.submittedAt, body: cut(String(n?.body ?? ""), COMMENT_MAX) })),
+      commentsTotal: comments?.totalCount ?? null,
+      comments: (comments?.nodes ?? []).map((c: any) => ({ by: c?.author?.login ?? null, at: c?.updatedAt ?? c?.createdAt, body: cut(String(c?.body ?? ""), COMMENT_MAX) })),
       commits: (commits?.nodes ?? []).map((n: any) => n?.commit?.messageHeadline),
       files: files?.nodes ?? [], filesTotal: files?.totalCount ?? null,
       body: cut(String(body ?? ""), BODY_MAX),

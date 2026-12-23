@@ -4,10 +4,10 @@ import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { authDiagnostic, accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { probeRunners } from "./lib/worker.ts";
-import { writeWorkerReadiness } from "./lib/token-sso.ts";
+import { readWorkerReadiness, writeWorkerReadiness } from "./lib/token-sso.ts";
 import { alerts } from "./logs.ts";
 import { readRuns, runGate, runPolicy } from "./lib/run-budget.ts";
 import { skillRef } from "./lib/extensions.ts";
@@ -628,6 +628,29 @@ describe("usage limit", () => {
     expect(until).toBeGreaterThanOrEqual(before + CONFIG_PAUSE_MS);
     const s = plan(readQueue(root), [T(1)], before + 1, dead);
     expect(s.queue[T(1).url]).toMatchObject({ state: "waiting", attempts: 0 });
+  });
+  it("isolates authentication failures from tool output and other sessions", () => {
+    const source = readFileSync(join(import.meta.dir, "queue.ts"), "utf8");
+    const revoked = "gh: Resource protected by organization SAML enforcement";
+    const log = [
+      { type: "item.completed", item: { type: "command_execution", aggregated_output: source } },
+      { type: "result", session_id: "other", result: revoked, is_error: true },
+      { type: "result", session_id: "mine", result: "ok", is_error: false },
+    ].map(e => JSON.stringify(e)).join("\n");
+    const root = mkdtempSync(join(tmpdir(), "queue-source-"));
+    const q = plan({}, [T(1)], 0, dead).queue;
+    q[T(1).url]!.pid = 9;
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), source);
+    writeWorkerReadiness(root, []);
+    store.setMap(queuePath(root), q);
+    recordExit(root, T(1).url, 9, 0);
+    expect(readWorkerReadiness(root).ready).toBe(true);
+    expect(pausedUntil(root)).toBeLessThanOrEqual(Date.now());
+    expect(authDiagnostic(source)).toBe("");
+    expect(authDiagnostic(log, "mine").trim()).toBe("ok");
+    expect(authDiagnostic(log, "other")).toContain(revoked);
+    expect(authDiagnostic(JSON.stringify({ type: "turn.failed", error: { message: "ghtkn agent is locked" } }))).toContain("ghtkn agent is locked");
   });
   it("pauses when the write token lost its SAML grant, even on a clean exit", () => {
     const root = mkdtempSync(join(tmpdir(), "queue-saml-"));

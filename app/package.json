@@ -7,7 +7,7 @@
     "test": "GIT_CONFIG_GLOBAL=/dev/null bun test",
     "typecheck": "tsc --noEmit -p .",
     "serve": "bun --no-install src/server.ts",
-    "start": "bun run build && bun --no-install src/server.ts --port 8765 --interval 60",
+    "start": "NODE_USE_SYSTEM_CA=1 bun install --frozen-lockfile; bun run build && bun --no-install src/server.ts --port 8765 --interval 60",
     "diagram": "bun src/diagrams/build.ts"
   },
   "devDependencies": {

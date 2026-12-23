@@ -2,13 +2,17 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { observationHold } from "../../app/src/deliveryctl.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
-import { pidAlive, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
-import { readTasks } from "../../app/src/tasks.ts";
+import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
+import { backlogHeld } from "../../app/src/delivery-work.ts";
+import { readRuns, runGate, runPolicy } from "../../app/src/lib/run-budget.ts";
+import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHold, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
+import { activityMs, groups, readTasks, taskTargets, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
 const root = resolve(import.meta.dir, "../..");
@@ -26,13 +30,33 @@ const emit = (fact: unknown) => console.log(JSON.stringify(fact));
 function serviceState(label: string) {
   return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
 }
-interface Item { source: string; status: string; since: string | null; last_error?: string | null }
+interface Item { observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
+export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> {
+  const items = new Map<string, Item>(), gs = groups(rows), by = new Map(rows.map(r => [r.id, r]));
+  for (const { url: id } of taskTargets(rows, now)) {
+    const r = by.get(id)!;
+    const times = [id, ...gs.get(id)!.members].flatMap(key => {
+      const m = by.get(key)!;
+      return [activityMs(m.activity), ...[m.progress_at, m.recorded_at, m.answer?.at, m.intake_at,
+        m.owes?.since, m.replied?.at, m.follow_up_at].map(t => Date.parse(t ?? ""))];
+    }).filter(t => Number.isFinite(t) && t <= now);
+    items.set(id, { source: "task", status: r.ball, since: times.length ? new Date(Math.max(...times)).toISOString() : null });
+  }
+  return items;
+}
+
+export function owedReview(r: Record<string, any>): boolean {
+  if (r.status === "recovering" || (r.status !== "completed" && r.delivery?.investigation)) return true;
+  return ["queued", "error", "approval_pending_verification"].includes(r.status) &&
+    (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft;
+}
+
 function owed() {
   const items = new Map<string,Item>();
   const ledger = new Map(readLedger(join(root,"pull_requests")).map(r => [r.url,r]));
   for (const [url,r] of ledger) {
-    if (["queued","error","recovering","approval_pending_verification"].includes(r.status) && (r.live?.state ?? "OPEN") === "OPEN" && !r.live?.isDraft)
-      items.set(url,{ source:"ledger", status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
+    if (owedReview(r))
+      items.set(url,{ source:"ledger", observation_hold:observationHold(r), status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
   }
   const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");
   if (search.status !== 0 || !search.stdout.trim())
@@ -42,15 +66,16 @@ function owed() {
   }
   for (const r of readAuthored()) if (["mine_changes_requested","mine_ready_to_merge"].includes(r.status))
     items.set(r.url,{ source:"authored", status:r.status, since:r.updated_at ?? null });
-  for (const r of readTasks()) if (r.ball === "triage")
-    items.set(r.url || r.id,{ source:"task", status:r.ball, since:r.synced_at || r.intake_at || null });
+  if (localConfig().tasks_respond === true) for (const [key, task] of owedTasks(readTasks())) items.set(key, task);
   return items;
 }
 export function stalled(job: Job | undefined, changed: string | null, now: number, grace: number) {
   const since = Date.parse(changed ?? "");
-  if (job?.state === "running" && pidAlive(job.pid || 0)) return false;
-  const next = Date.parse(job?.next_at ?? "");
-  if (job?.state === "waiting" && (Number.isNaN(next) ? now : next) > now - grace) return false;
+  if (job?.state === "running" && job.pid && pidAlive(job.pid)) return false;
+  if (job?.state === "waiting") {
+    const times = [job.next_at, job.enqueued_at, job.finished_at, job.rate_limited_until];
+    if (times.some(t => Date.parse(t ?? "") > now - grace)) return false;
+  }
   if (job?.state === "done" && Date.parse(job.finished_at ?? "") >= since) return false;
   return !(now - since < grace);
 }
@@ -64,20 +89,38 @@ function scan(hours: number) {
   const health = doc<Record<string, any>>(join(root,"worker_health"), {});
   if (health.failing_since) facts.push({ kind:"worker_failing", since:health.failing_since, reason:health.reason ?? null });
   const queue = readQueue(root);
+  const byMember = queueByMember(queue), reported = new Set<Job>();
+  const cfg = localConfig(), checks = readWorkerReadiness(root).runners;
+  const runs = readRuns(root, now), gate = runGate(runs, runPolicy(cfg), now);
+  const backlog = backlogHeld(runs, now, Object.values(queue).filter(j => j.kind === "delivery"));
+  const running = Object.values(queue).filter(j => j.state === "running" && j.pid && pidAlive(j.pid));
+  const paused = pausedUntil(root) > now;
   for (const [key,item] of owed()) {
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
-    const job = queue[key];
+    if (item.observation_hold) {
+      facts.push({ kind:"delivery_read_access", item:key, status:item.status, reason:item.observation_hold });
+      continue;
+    }
+    const job = byMember.get(key);
     if (Object.hasOwn(held,key) || !stalled(job,item.since,now,hours*3600000)) continue;
-    const fields = ["state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;
+    if (job?.state === "waiting" && (paused || gate(job) || providerHold(root, job, now, cfg, checks) === "provider_rate_limit" ||
+        (backlog && job.scope === "delivery-backlog") || running.length >= CONCURRENCY ||
+        (job.kind && running.filter(j => j.kind === job.kind).length >= (job.kind === "delivery" ? 1 : AUTHORED_CONCURRENCY)))) continue;
+    if (job && reported.has(job)) continue;
+    if (job) reported.add(job);
+    const fields = ["url","members","state","attempts","revivals","peer_ok","exit_code","started_at","finished_at","next_at","session_id","pid"] as const;
     facts.push({ kind:"stalled", item:key, ...item, job:job ? Object.fromEntries(fields.map(k => [k,job[k] ?? null])) : null });
   }
   if (!facts.length) facts.push({ kind:"healthy", owed_checked:true });
   facts.forEach(emit);
 }
 export function resetJobs(queue: Queue, urls: string[]) {
+  const byMember = queueByMember(queue), reset = new Set<Job>();
   for (const url of urls) {
-    const job = queue[url];
+    const job = byMember.get(url);
     if (!job) { emit({ skip:url, reason:"no queue job; the gap is upstream (intake, ledger status, targets)"}); continue; }
+    if (reset.has(job) || (job.state === "running" && job.pid && pidAlive(job.pid))) continue;
+    reset.add(job);
     job.state = "waiting";
     job.attempts = 0;
     for (const key of ["peer_ok","next_at","pid","exit_code"] as const) delete job[key];

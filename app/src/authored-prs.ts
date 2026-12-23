@@ -19,8 +19,9 @@ const PR_FIELDS = `
   repository { nameWithOwner defaultBranchRef { name } }
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { enabledAt }
+  reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
-  latestReviews(first: 30) { nodes { state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
+  latestReviews(first: 100) { nodes { id commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
   comments(last: 20) { nodes { createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
@@ -50,6 +51,8 @@ export interface AuthoredRow {
   responded_reviewers: string[];
   auto_merge: boolean;
   changed_files?: number;
+  unresolved_thread?: string;
+  behind_base?: string;
   head_sha: string;
   base_ref?: string;
   head_ref?: string;
@@ -162,7 +165,8 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
   const commented = humanCommentAt(n);
   const rv = reviewers(n);
   const legacy = typeof accepted === "string" && accepted === n.headRefOid && FAILED.has(checks ?? "");
-  const reason = classify({ ...n, checks: legacy ? null : effective.state }, rv);
+  const unresolved = n.reviewThreads?.nodes?.find((t: any) => t?.isResolved === false);
+  const reason = classify({ ...n, unresolvedThreads: !!unresolved, checks: legacy ? null : effective.state }, rv);
   return {
     url: n.url,
     repository: n.repository.nameWithOwner,
@@ -176,6 +180,8 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
     responded_reviewers: rv.responded.map((r) => `${r.login}:${r.state}${r.canPush ? "" : ":no-push"}`),
     auto_merge: !!n.autoMergeRequest,
     changed_files: n.changedFiles,
+    ...(reason === "unresolved_threads" && unresolved?.id ? { unresolved_thread: unresolved.id } : {}),
+    ...(reason === "behind" && n.baseRefOid ? { behind_base: n.baseRefOid } : {}),
     head_sha: n.headRefOid,
     base_ref: n.baseRefName,
     head_ref: n.headRefName,
@@ -202,6 +208,29 @@ function graphql(args: string[]): any {
   }
   if (r.code !== 0) throw new Error(`gh api graphql failed${r.timedOut ? " (timeout)" : ""}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout);
+}
+
+/** A resolved first page does not prove that a blocked PR has no outstanding conversations. */
+export function withThreadBlocker(n: any, run = gh): any {
+  if (n?.mergeStateStatus !== "BLOCKED") return n;
+  let threads = n.reviewThreads;
+  const seen = new Set<string>();
+  while (threads?.pageInfo?.hasNextPage && !threads.nodes.some((t: any) => t?.isResolved === false)) {
+    const cursor = threads.pageInfo.endCursor;
+    if (!cursor || seen.has(cursor)) throw new Error("invalid review thread cursor");
+    seen.add(cursor);
+    const [owner, repo] = n.repository.nameWithOwner.split("/");
+    const query = `query($owner:String!, $repo:String!, $n:Int!, $cursor:String!) {
+      repository(owner:$owner,name:$repo) { pullRequest(number:$n) { headRefOid
+        reviewThreads(first:100,after:$cursor) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
+      } }
+    }`;
+    const pr = JSON.parse(run(["api", "graphql", "-f", "query=" + query, "-F", "owner=" + owner, "-F", "repo=" + repo,
+      "-F", "n=" + n.number, "-f", "cursor=" + cursor])).data.repository.pullRequest;
+    if (pr.headRefOid !== n.headRefOid) throw new Error("PR changed while reading review threads");
+    threads = pr.reviewThreads;
+  }
+  return { ...n, reviewThreads: threads };
 }
 
 // A failed page keeps the pages already read; newest first, so a later failure costs the least-active PRs.
@@ -251,7 +280,14 @@ function sync(path: string): AuthoredRow[] {
   const sup = readCiSuppressed(path);
   const { nodes, error } = fetchAll();
   const before = new Map(readAuthored(path).map((r) => [r.url, r]));
-  const fresh = nodes.map((n) => toRow(keepConflict(n, before.get(n.url)), now, sup)).sort((a, b) => a.url.localeCompare(b.url));
+  const fresh = nodes.map((n) => {
+    try {
+      return toRow(keepConflict(withThreadBlocker(n), before.get(n.url)), now, sup);
+    } catch (error) {
+      console.warn(`thread lookup failed for ${n.url}: ${error}`);
+      return toRow(keepConflict(n, before.get(n.url)), now, sup);
+    }
+  }).sort((a, b) => a.url.localeCompare(b.url));
   if (error) {
     console.error(`warn: authored sync partial (${fresh.length} fresh): ${error}`);
     const rows = mergePartial(fresh, readAuthored(path));
@@ -275,6 +311,7 @@ function sync(path: string): AuthoredRow[] {
 // Heads a worker handed to a human (intent change); the PR waits for the human, not the queue.
 const dispatchPath = (ledger: string) => join(dirname(ledger), "authored_dispatched");
 export interface Dispatch {
+  question_id?: string;
   head: string;
   reason: string;
   at: string;
@@ -332,7 +369,7 @@ export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>
 
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
 export const activityKey = (row: AuthoredRow, includeFailures = true) => [
-  row.reason, ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
+  row.reason, ...(row.behind_base ? [row.behind_base] : []), ...(row.unresolved_thread ? [row.unresolved_thread] : []), ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
   ...(includeFailures && row.reason === "ci_failed" ? (row.ci_failures ?? []).map((f) => f.id).sort() : []),
 ].join(",");
 
@@ -402,6 +439,7 @@ function writeMap(file: string, body: Record<string, unknown>): void {
 }
 
 export interface PendingDecision {
+  question_id?: string;
   url: string;
   repository: string;
   pr_number: number;
@@ -432,11 +470,28 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
       reason: r.reason,
       head: r.head_sha,
       question: q.reason,
+      question_id: q.question_id ?? Bun.SHA256.hash(JSON.stringify([r.url, q.head, q.at, q.reason, q.options]), "hex"),
       options: [...new Set([...(q.options ?? []), RETRY, CLOSE, HOLD])],
       asked_at: q.at,
       held,
     }))
     .sort((a, b) => Number(a.held) - Number(b.held) || a.asked_at.localeCompare(b.asked_at));
+}
+
+/** Validate the displayed generation before any external action. Serialize with
+ * dispatch writes so the question cannot be replaced between closing and recording. */
+export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close?: () => void): Decision {
+  return store.dbFor(path).transaction(() => {
+    const current = pendingDecisions(readAuthored(path), readDispatched(path), readDecisions(path))
+      .find((p) => p.url === url && p.head === head);
+    if (!questionId || current?.question_id !== questionId) throw new Error("question is stale");
+    const answer = decide(path, url, head, choice, custom);
+    if (!custom && choice === CLOSE) {
+      if (!close) throw new Error("missing PR close operation");
+      close();
+    }
+    return answer;
+  }).immediate();
 }
 
 /** Record an answer; HOLD parks the head, any other choice releases it so the queue picks it up again. */
@@ -474,7 +529,7 @@ export function check(path: string, url: string, strict = true, run = gh): numbe
     console.log(`done\t${url}\t${live.state}`);
     return 0;
   }
-  const row = toRow(keepConflict(live, all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
+  const row = toRow(keepConflict(withThreadBlocker(live, run), all.find((r) => r.url === url)), new Date().toISOString(), readCiSuppressed(path));
   writeAuthored(path, [...rows, row].sort((a, b) => a.url.localeCompare(b.url)));
   // GitHub is still computing mergeability; a reason derived from it is not a verdict yet.
   const ok = live.isDraft || (live.mergeable !== "UNKNOWN" && (strict ? responded(row, readDispatched(path), readParked(path)) : row.status !== "mine_changes_requested"));
@@ -506,7 +561,9 @@ export function park(path: string, url: string, note: string, hold = false): Par
   if (!note.trim()) throw new Error("--note is required");
   const p = readParked(path);
   const now = Date.now();
-  const n = samePark(row, p[url]) && parkEnded(row, p, now)?.by === "due" ? (p[url]!.follow_ups ?? 0) + 1 : samePark(row, p[url]) ? (p[url]!.follow_ups ?? 0) : 0;
+  const ended = parkEnded(row, p, now);
+  const n = samePark(row, p[url]) && ended?.by !== "comment"
+    ? (p[url]!.follow_ups ?? 0) + Number(ended?.by === "due") : 0;
   p[url] = {
     head: row.head_sha,
     activity: activityKey(row, !hold),
@@ -524,13 +581,71 @@ export function park(path: string, url: string, note: string, hold = false): Par
   return p[url]!;
 }
 
+/** A review alone is not evidence of a request. Team requests do not authorize individual notifications. */
+export function awaitingReRequest(row: AuthoredRow, run = gh): string[] {
+  const candidates = row.responded_reviewers.map((r) => r.split(":")).filter(([, state]) => state !== "APPROVED").map(([login]) => login!);
+  if (!candidates.length) return [];
+  try {
+    const pages = JSON.parse(run(["api", "--paginate", "--slurp", `repos/${row.repository}/issues/${row.pr_number}/events?per_page=100`]));
+    const prior = new Set(pages.flat().filter((e: any) => e.event === "review_requested").map((e: any) => e.requested_reviewer?.login));
+    return candidates.filter((login) => prior.has(login));
+  } catch {
+    console.warn(`review request history unavailable; no requests sent\t${row.url}`);
+    return [];
+  }
+}
+
+const REQUEST_FAILED = "Review request failed; recheck GitHub before retrying";
+/** GitHub notifies reviewers when they are requested again. */
+export function reRequest(path: string, url: string, run = gh, view?: typeof mergeView): void {
+  check(path, url, true, run);
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (!row) throw new Error(`not in authored list: ${url}`);
+  const logins = awaitingReRequest(row, run);
+  if (!logins.length) return console.log(`nobody-to-re-request\t${url}`);
+  const current = (view ?? mergeView)(row.repository, row.pr_number);
+  assertLiveAuthored(row, () => current);
+  const fresh = toRow(current.live, "", readCiSuppressed(path));
+  if (activityKey(fresh) !== activityKey(row) || fresh.commented_at !== row.commented_at)
+    throw new Error("review activity changed; check again before requesting review");
+  try {
+    run(["api", "-X", "POST", `repos/${row.repository}/pulls/${row.pr_number}/requested_reviewers`, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])]);
+  } catch (error) {
+    // A timeout may have happened after delivery. Reconcile before scheduling another attempt.
+    check(path, url, true, run);
+    const latest = readAuthored(path).find((r) => r.url === url);
+    if (latest?.reason !== "re_request" || latest.head_sha !== row.head_sha ||
+        activityKey(latest) !== activityKey(row) || latest.commented_at !== row.commented_at) throw error;
+    park(path, url, REQUEST_FAILED);
+    console.warn(`re-request failed; parked\t${url}\t${(error as Error).message}`);
+    return;
+  }
+  console.log(`re-requested\t${url}\t${logins.join(",")}`);
+  check(path, url, true, run);
+}
+
+const APPROVAL_WAIT = /^(?:waits?:\s*)?(?:approvals?|承認待ち)$|\b(?:PR|pull request|reviewer|code review) approvals?\b|\bre-?review\b|(?:PR|プルリク|レビュー)の?承認待ち|再レビュー|レビュー待ち/i;
+/** A worker's park. Waiting for an approval nobody is asked for never ends, so it is refused until the reviewers are requested again. */
+export function workerPark(path: string, url: string, note: string, run = gh): Park {
+  check(path, url, true, run);
+  const row = readAuthored(path).find((r) => r.url === url);
+  if (row?.reason === "re_request" && APPROVAL_WAIT.test(note.trim())) {
+    const parked = readParked(path);
+    if (parked[url]?.note === REQUEST_FAILED && isParked(row, parked)) return parked[url]!;
+    const pending = awaitingReRequest(row, run);
+    if (pending.length) throw new Error(`${pending.join(", ")} reviewed and is not requested again: handle the feedback, then run re-request ${url}`);
+  }
+  return park(path, url, note);
+}
+
 function dispatch(path: string, url: string, question: string, options: string[], scope: Gate): void {
   const row = readAuthored(path).find((r) => r.url === url);
   if (!row) throw new Error(`not in authored list: ${url}`);
-  const d = readDispatched(path);
   const reason = gate(url, question, scope);
-  d[url] = { head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
-  writeMap(dispatchPath(path), d);
+  store.updateMap<Dispatch>(dispatchPath(path), (d) => {
+    d[url] = { question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
+    return d;
+  });
   console.log(`dispatched\t${url}`);
 }
 
@@ -539,7 +654,12 @@ query($owner: String!, $repo: String!, $n: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     viewerDefaultMergeMethod
-    pullRequest(number: $n) { ${PR_FIELDS} }
+    pullRequest(number: $n) {
+      ${PR_FIELDS}
+      timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, AUTO_MERGE_ENABLED_EVENT]) {
+        nodes { __typename ... on AutoMergeDisabledEvent { actor { login } } }
+      }
+    }
   }
 }`;
 const METHOD: Record<string, string> = { MERGE: "--merge", SQUASH: "--squash", REBASE: "--rebase" };
@@ -548,6 +668,7 @@ export type MergeCheck = { ok: true; method: string; now: boolean; admin?: boole
 // Enable auto-merge only on the user's own open, non-draft PR at the exact head recorded in the list.
 export function mergeCheck(row: AuthoredRow, live: any, viewer: string, defaultMethod: string, adminAfterHours?: number, nowMs = Date.now()): MergeCheck {
   if (!live || live.state !== "OPEN") return { ok: false, reason: `not open (${live?.state ?? "missing"})` };
+  if (disabledByViewer(live, viewer)) return { ok: false, reason: "auto-merge disabled by author" };
   if (live.author?.login !== viewer) return { ok: false, reason: "not authored by viewer" };
   if (live.headRefOid !== row.head_sha) return { ok: false, reason: "head changed since sync" };
   if (row.reason === "draft" || live.isDraft !== false) return { ok: false, reason: "draft" };
@@ -640,15 +761,30 @@ export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   return { kind: "skip", reason: `stack not ready: ${notReady.map((r) => `#${r.pr_number}:${r.reason}`).join(",")}` };
 }
 
-// Heads whose enable attempt failed (e.g. auto-merge disallowed); retried only after a new push.
+function disabledByViewer(live: any, viewer: string): boolean {
+  const event = live?.timelineItems?.nodes?.[0];
+  return !live?.autoMergeRequest && event?.__typename === "AutoMergeDisabledEvent" && event.actor?.login === viewer;
+}
+
+// Old rows stored only a SHA. There is no way to know whether that failure was permanent.
+type EnableFailure = string | { head: string; retryAt: number | null };
+function retryEnable(row: AuthoredRow, failure?: EnableFailure): boolean {
+  return typeof failure !== "object" || failure.head !== row.head_sha || (failure.retryAt !== null && Date.now() >= failure.retryAt);
+}
+function enableFailure(head: string, message: string): EnableFailure {
+  const permanent = /auto.merge (?:is )?(?:not (?:allowed|enabled)|disabled)|resource not accessible|not authorized|permission denied|must have (?:push|write) access/i.test(message);
+  return { head, retryAt: permanent ? null : Date.now() + 120_000 };
+}
+
 const failedPath = (ledger: string) => join(dirname(ledger), "authored_auto_merge_failed");
-function readFailed(ledger: string): Record<string, string> {
+function readFailed(ledger: string): Record<string, EnableFailure> {
   return store.map(failedPath(ledger));
 }
 
 function gh(args: string[]): string {
   let r = exec(["gh", ...args], { timeoutMs: 120_000 });
-  for (let i = 0; args[0] === "api" && r.code !== 0 && i < 3 && (r.timedOut || /HTTP 5\d\d|timeout/i.test(r.stderr)); i++) {
+  // A timed-out review request may already have notified its recipients.
+  for (let i = 0; args[0] === "api" && !args.includes("POST") && r.code !== 0 && i < 3 && (r.timedOut || /HTTP 5\d\d|timeout/i.test(r.stderr)); i++) {
     Bun.sleepSync(2 ** i * 1000);
     r = exec(["gh", ...args], { timeoutMs: 120_000 });
   }
@@ -656,13 +792,13 @@ function gh(args: string[]): string {
   return r.stdout;
 }
 
-function merge(path: string, urls: string[], yes: boolean): number {
+export function merge(path: string, urls: string[], yes: boolean, run = gh): number {
   const all = readAuthored(path);
   const failedHeads = readFailed(path);
   const after = Number(localConfig().authored_admin_merge_after_hours) || undefined;
   const targets = urls.length
     ? urls.map((u) => all.find((r) => r.url === u) ?? ({ url: u } as AuthoredRow))
-    : all.filter((r) => r.changed_files !== 0 && r.reason !== "draft" && (r.reason === "mergeable" || adminEligible(r, after) || (!r.auto_merge && failedHeads[r.url] !== r.head_sha)));
+    : all.filter((r) => r.changed_files !== 0 && r.reason !== "draft" && (r.reason === "mergeable" || adminEligible(r, after) || (!r.auto_merge && retryEnable(r, failedHeads[r.url]))));
   // Any stacked target is resolved to its top member so the stack is evaluated once.
   const queue: AuthoredRow[] = [];
   for (const r of targets) {
@@ -684,10 +820,15 @@ function merge(path: string, urls: string[], yes: boolean): number {
     }
     let v: ReturnType<typeof mergeView>;
     try {
-      v = mergeView(row.repository, row.pr_number);
+      v = mergeView(row.repository, row.pr_number, run);
     } catch (e) {
       console.log(`skip\t${row.url}\t${(e as Error).message}`);
       failed++;
+      continue;
+    }
+    const holds = readParked(path);
+    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => isParked(m, holds) && followUpAt(holds[m.url]!) === null)) {
+      console.log(`skip\t${row.url}\tHold`);
       continue;
     }
     const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod, plan.kind === "single" ? after : undefined);
@@ -703,7 +844,11 @@ function merge(path: string, urls: string[], yes: boolean): number {
         continue;
       }
       try {
-        for (const member of plan.members) if (member !== row) assertLiveAuthored(member);
+        for (const member of plan.members) if (member !== row) {
+          const current = mergeView(member.repository, member.pr_number, run);
+          assertLiveAuthored(member, () => current);
+          if (disabledByViewer(current.live, current.viewer)) throw new Error(`auto-merge disabled by author: ${member.url}`);
+        }
         // gh stack merge: atomic all-or-nothing merge of every member up to the top PR.
         const r = exec(["gh", "stack", "merge", String(row.pr_number), "--yes", c.method], {
           timeoutMs: 600_000,
@@ -722,11 +867,14 @@ function merge(path: string, urls: string[], yes: boolean): number {
       continue;
     }
     try {
-      land(row.url, row.head_sha, c.method, c.now, gh, c.admin);
+      // A newly ready cached row can be blocked again by the time we read GitHub.
+      if (!urls.length && !c.now && !retryEnable(row, failedHeads[row.url])) continue;
+      land(row.url, row.head_sha, c.method, c.now, run, c.admin);
+      delete failedHeads[row.url];
       console.log(`${c.admin ? "admin-merged" : c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
     } catch (e) {
       console.log(`fail\t${row.url}\t${(e as Error).message}`);
-      if (!c.now) failedHeads[row.url] = row.head_sha;
+      if (!c.now) failedHeads[row.url] = enableFailure(row.head_sha, (e as Error).message);
       failed++;
     }
   }
@@ -754,14 +902,15 @@ if (import.meta.main) {
     },
   });
   const cmd = positionals[0] ?? "list";
-  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
-    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL --check-id ID --reason TEXT|park URL --note TEXT|parked URL}");
+  if (!["sync", "list", "merge", "check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "re-request"].includes(cmd) || (["check", "precheck", "dispatch", "decision", "suppress-ci", "park", "parked", "re-request"].includes(cmd) && !positionals[1]) || (cmd === "dispatch" && !values.reason)) {
+    console.error("usage: authored-prs.ts [--ledger PATH] {sync|list [--all]|merge [--yes] [URL...]|check URL|dispatch URL --reason TEXT [--option TEXT]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decision URL|suppress-ci URL --check-id ID --reason TEXT|re-request URL|park URL --note TEXT|parked URL}");
     process.exit(2);
   }
   if (cmd === "check") process.exit(check(values.ledger!, positionals[1]));
   if (cmd === "precheck") process.exit(check(values.ledger!, positionals[1], false));
   if (cmd === "suppress-ci") process.exit((suppressCi(values.ledger!, positionals[1], values["check-id"] ?? "", values.reason ?? ""), 0));
-  if (cmd === "park") process.exit((park(values.ledger!, positionals[1], values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
+  if (cmd === "park") process.exit((workerPark(values.ledger!, positionals[1]!, values.note ?? ""), console.log(`parked\t${positionals[1]}`), 0));
+  if (cmd === "re-request") process.exit((reRequest(values.ledger!, positionals[1]!), 0));
   if (cmd === "parked") {
     const k = readParked(values.ledger!)[positionals[1]!];
     if (k) console.log(`note\t${k.note}\nhead\t${k.head}\nat\t${k.at}\nfollow_up_at\t${followUpAt(k) ?? "none"}`);

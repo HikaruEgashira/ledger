@@ -45,10 +45,11 @@ export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path
   return limits;
 }
 
+export const LIMITS_UNKNOWN = "GitHub rate limit unavailable";
 /** Unknown limits are not a passing preflight; retry when the next probe can read them. */
 export function githubBudget(running: number, now = Date.now(), cfg: Record<string, any> = localConfig()): Budget {
   const l = fetchLimits(now, cfg.gh_path ?? "gh");
-  if (!l) return { starts: 0, reason: "GitHub rate limit unavailable" };
+  if (!l) return { starts: 0, reason: LIMITS_UNKNOWN };
   const reserve = Number.isInteger(cfg.github_reserve) && cfg.github_reserve >= 0 ? cfg.github_reserve : DEFAULT_RESERVE;
   return budget(l, reserve, PER_WORKER, running);
 }

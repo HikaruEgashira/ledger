@@ -1,10 +1,10 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codeMoved, followMain, headOf, runMergedMain } from "./code-version.ts";
+import { codeMoved, followMain, headOf, restartGate, runMergedMain, syncDeps } from "./code-version.ts";
 
 // Each test spawns git many times, past the default 5 s on a busy host.
 setDefaultTimeout(30_000);
@@ -87,5 +87,52 @@ describe("runMergedMain", () => {
     writeFileSync(join(work, "t"), "mine");
     expect(runMergedMain(work)).toBe("ff_failed");
     expect(readFileSync(join(work, "t"), "utf8")).toBe("mine");
+  });
+});
+
+describe("restartGate", () => {
+  const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=[PII:EMAIL]", ...a], { encoding: "utf8" });
+  const repo = () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-"));
+    git(root, "init", "-q", "-b", "main");
+    git(root, "commit", "-q", "--allow-empty", "-m", "a");
+    return root;
+  };
+  it("restarts without an install when the packages are the same", () => {
+    const root = repo();
+    const restart = restartGate(root, headOf(root), () => {}, () => "offline");
+    expect(restart()).toBe(false);
+    git(root, "commit", "-q", "--allow-empty", "-m", "b");
+    expect(restart()).toBe(true);
+  });
+  it("holds the restart until new packages are installed", () => {
+    const root = repo(), logs: string[] = [], results = ["offline", "offline", null];
+    let installs = 0;
+    const restart = restartGate(root, headOf(root), (l) => logs.push(l), () => results[installs++]!);
+    expect(restart()).toBe(false);
+    expect(installs).toBe(0);
+    mkdirSync(join(root, "app"));
+    writeFileSync(join(root, "app/bun.lock"), "x");
+    git(root, "add", "app/bun.lock");
+    git(root, "commit", "-q", "-m", "b");
+    expect([restart(), restart(), restart()]).toEqual([false, false, true]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("offline");
+  });
+});
+
+describe("syncDeps", () => {
+  it("installs a package the lockfile names and node_modules lacks, and reports a failure", () => {
+    const root = mkdtempSync(join(tmpdir(), "sd-"));
+    for (const d of ["app", "dep"]) mkdirSync(join(root, d));
+    writeFileSync(join(root, "dep/package.json"), '{"name":"dep","version":"1.0.0"}');
+    writeFileSync(join(root, "app/package.json"), '{"name":"app","dependencies":{"dep":"file:../dep"}}');
+    expect(spawnSync(process.execPath, ["install"], { cwd: join(root, "app") }).status).toBe(0);
+    const installed = join(root, "app/node_modules/dep/package.json");
+    rmSync(join(root, "app/node_modules"), { recursive: true });
+    expect(syncDeps(root)).toBeNull();
+    expect(existsSync(installed)).toBe(true);
+    writeFileSync(join(root, "app/package.json"), '{"name":"app","dependencies":{"dep":"file:../missing"}}');
+    expect(syncDeps(root)).toBeTruthy();
   });
 });

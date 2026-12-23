@@ -48,7 +48,7 @@ export const POST_MERGE_STATUSES = new Set([
   "recovered_monitoring",
   "completed",
 ]);
-// delivery_abandoned: merged but out of our delivery scope (not approved by us, or past the monitoring window).
+// delivery_abandoned includes legacy timeouts. Reconcile those with an approved plan in deliveryctl.
 export const ALL_STATUSES = new Set<string>(ALL);
 export const ESCALATION_REASON_CODES = new Set([
   "required-human-identity",
@@ -363,8 +363,12 @@ export function ghView(url: string, timeoutSec = 60): Obj {
   payload.changeRequestReviews = standingChangeRequests(payload.reviews ?? []);
   payload.authorRepliedAt = authorRepliedAt(payload);
   // Keep just the decisive fields. latestReviews can omit the commit oid.
-  payload.reviews = (payload.reviews ?? []).map(({ author, state, commit, submittedAt }: Obj) =>
-    ({ author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
+  payload.reviews = (payload.reviews ?? []).map(({ id, author, state, commit, submittedAt }: Obj) =>
+    ({ id, author: { login: author?.login }, state, commit: { oid: commit?.oid }, submittedAt }));
+  payload.lastDiscussionAt = [
+    ...(payload.comments ?? []).map((c: Obj) => c.updatedAt ?? c.createdAt),
+    ...payload.reviews.filter((r: Obj) => r.state !== "APPROVED").map((r: Obj) => r.submittedAt),
+  ].filter(Boolean).sort().at(-1) ?? null;
   delete payload.comments;
   return payload;
 }
@@ -866,18 +870,31 @@ export function changeRequestActive(row: Obj, live: Obj, reviewedAt?: Micros, ag
   return !blocking.length || blocking.some((r: Obj) => !sameValue(r.commit, cr.head_sha));
 }
 
-/** A standing approval outside the ledger can answer a fresh review without authorizing a merge or deployment. */
-export function selfApprovedHead(row: Obj, selves = new Set<string>((localConfig().exclude_authors ?? []).map((s: string) => s.toLowerCase()))): boolean {
+/** gh pr view may leave the ID and commit blank on latestReviews. Match its decisive review by author and time. */
+export function standingApproval(row: Obj, selves = new Set<string>((localConfig().exclude_authors ?? []).map((s: string) => s.toLowerCase()))): Obj | undefined {
   const live = row.live, head = live?.headRefOid;
-  if (!head) return false;
-  return (live.latestReviews ?? []).some((review: Obj) => {
+  if (!head) return;
+  for (const review of live.latestReviews ?? []) {
     const login = review.author?.login?.toLowerCase();
-    if (!selves.has(login) || review.state !== "APPROVED") return false;
-    if (review.commit?.oid) return review.commit.oid === head;
+    if (!selves.has(login) || review.state !== "APPROVED") continue;
     const last = (live.reviews ?? []).findLast((r: Obj) => r.author?.login?.toLowerCase() === login &&
       ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state));
-    return last?.state === "APPROVED" && last.commit?.oid === head;
-  });
+    if (last && (last.state !== "APPROVED" || last.commit?.oid !== head ||
+        (review.id && last.id && last.id !== review.id) ||
+        (review.submittedAt && last.submittedAt !== review.submittedAt))) continue;
+    if (review.commit?.oid && review.commit.oid !== head) continue;
+    if (last || review.commit?.oid === head) return last ?? review;
+  }
+}
+
+export const selfApprovedHead = (row: Obj, selves?: Set<string>): boolean => !!standingApproval(row, selves);
+
+export function standingReviewMatches(approval: Obj, live: Obj): boolean {
+  if (!approval.standing_login) return true;
+  const reviews = live.latestReviews?.nodes ?? live.latestReviews ?? [];
+  const current = standingApproval({ live: { ...live, latestReviews: reviews } }, new Set([approval.standing_login]));
+  return !!approval.review_id && current?.id === approval.review_id && live.reviewDecision !== "CHANGES_REQUESTED" &&
+    !reviews.some((r: Obj) => r.state === "CHANGES_REQUESTED");
 }
 
 /** Rows and frozen artifacts predating request generations belong to generation zero. */
@@ -897,7 +914,7 @@ export function decisionFor(row: Obj, action: string, reasons: string[], now?: M
 export function hasConfirmedApproval(row: Obj, live: Obj): boolean {
   const approval = row.approval || {};
   return (
-    !!row.evidence_sha256 && currentGeneration(row, approval) &&
+    !!row.evidence_sha256 && currentGeneration(row, approval) && standingReviewMatches(approval, live) &&
     sameValue(approval.base_sha, live.baseRefOid) &&
     sameValue(approval.head_sha, live.headRefOid) &&
     approval.verification === "post-approval-threads-and-live-state" &&
@@ -1125,6 +1142,8 @@ export function applyLive(
     !isBlank(previous.headRefOid) &&
     !isBlank(live.headRefOid) &&
     previous.headRefOid !== live.headRefOid;
+  if (live.state === "OPEN" && previousStatus === "approved" && row.approval?.standing_login && !standingReviewMatches(row.approval, live))
+    invalidate({ event: "APPROVAL_WITHDRAWN", url: row.url });
   if (baseChanged) invalidate({ event: "BASE_CHANGED", url: row.url, base_sha: live.baseRefOid });
   if (headChanged) invalidate({ event: "HEAD_CHANGED", url: row.url, head_sha: live.headRefOid });
   // Back to draft means the author is still working; drop the verdict so the ready PR is reviewed afresh.
@@ -1136,17 +1155,23 @@ export function applyLive(
   // GitHub can serve the pre-approval updatedAt during post-approval verification; the bump that then
   // arrives is this ledger's own approval, and anything up to it preceded that verification.
   // GitHub stamps that bump up to a few seconds after the review's submitted_at (observed: 1s).
+  const discussionChanged = !sameValue(previous.lastDiscussionAt, live.lastDiscussionAt) &&
+    (!isBlank(previous.lastDiscussionAt) || (!isBlank(live.lastDiscussionAt) && !isBlank(previous.updatedAt) &&
+      parseTime(live.lastDiscussionAt) >= parseTime(previous.updatedAt)));
   const ownApprovalUpdate =
     hasConfirmedApproval(row, live) &&
     !isBlank(live.updatedAt) &&
     !isBlank(row.approval?.approved_at) &&
+    !discussionChanged &&
+    sameValue(previous.authorRepliedAt, live.authorRepliedAt) &&
+    (!row.approval.verified_at || parseTime(live.updatedAt) <= parseTime(row.approval.verified_at)) &&
     parseTime(live.updatedAt) <= parseTime(row.approval.approved_at) + OWN_APPROVAL_SLACK;
   // Merging or closing bumps updatedAt; the verdict and its evidence are history now, not stale.
   if (
     live.state === "OPEN" &&
     !isBlank(previous) &&
     DECIDED.has(previousStatus) &&
-    !sameValue(previous.updatedAt, live.updatedAt) &&
+    (!sameValue(previous.updatedAt, live.updatedAt) || discussionChanged) &&
     !ownApprovalUpdate &&
     !baseChanged &&
     !headChanged
@@ -1238,7 +1263,7 @@ const syncError = (e: unknown): string | null => {
 
 // Credential or network outages are agent-wide, not per-PR review work.
 export const UNAVAILABLE_RE =
-  /ghtkn|error connecting to api\.github\.com|HTTP 401|TLS handshake timeout|unexpected EOF|connection reset|operation timed out|refresh token|Bad credentials|SAML enforcement|token's access was revoked|gh auth login|GH_TOKEN environment variable|(?:ip|vpn)-guard:|(?:ipg|vpng)_check|command not found|secondary rate limit|API rate limit (?:already )?exceeded|HTTP 50\d|gh pr view timed out|i\/o timeout|connect: connection refused|can't assign requested address|no route to host|Something went wrong while executing your query/;
+  /ghtkn (?:failed|agent is locked)|error connecting to api\.github\.com|HTTP 401|TLS handshake timeout|unexpected EOF|connection reset|operation timed out|refresh token|Bad credentials|SAML enforcement|token's access was revoked|gh auth login|GH_TOKEN environment variable|(?:ip|vpn)-guard:|(?:ipg|vpng)_check|command not found|secondary rate limit|API rate limit (?:already )?exceeded|HTTP 50\d|gh pr view timed out|i\/o timeout|connect: connection refused|can't assign requested address|no route to host|Something went wrong while executing your query/;
 
 // A frozen evidence file that was deleted: loadArtifact now reads it as no evidence, so sync resumes these rows without --url.
 export const EVIDENCE_MISSING_RE = /^cannot read evidence artifact .*: ENOENT\b/;
@@ -1261,7 +1286,7 @@ export const WITHDRAWAL_STARTED = "guarded review withdrawal started; write outc
 
 export function syncRetriesError(row: Obj): boolean {
   const error = String(row.last_error ?? "");
-  return UNAVAILABLE_RE.test(error) || evidenceErrorRetryable(row) || REPO_UNRESOLVED_RE.test(error) ||
+  return REPO_UNRESOLVED_RE.test(error) || UNAVAILABLE_RE.test(error) || evidenceErrorRetryable(row) ||
     row.withdrawal?.write_outcome === "unknown";
 }
 
@@ -1376,7 +1401,7 @@ export function syncRows(
       }
       const message = syncError(e);
       if (message === null) throw e;
-      if (UNAVAILABLE_RE.test(message)) {
+      if (!REPO_UNRESOLVED_RE.test(message) && UNAVAILABLE_RE.test(message)) {
         events.push({ event: "SYNC_UNAVAILABLE", error: message, skipped: targets.length - i });
         break;
       }

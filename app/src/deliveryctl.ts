@@ -2,7 +2,9 @@
 // Record and close merge-to-release delivery lifecycle receipts.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { localConfig } from "./lib/org.ts";
+import * as store from "./lib/store.ts";
+import { dirname, isAbsolute, join } from "node:path";
 import { type Program, runProgram } from "./lib/cli.ts";
 import {
   exec,
@@ -23,6 +25,7 @@ import {
 } from "./lib/util.ts";
 import {
   DEFAULT_LEDGER,
+  UNAVAILABLE_RE,
   deliveryPlanDigest,
   deriveDeliveryStatus,
   findRow,
@@ -261,7 +264,7 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   if (!/^[1-9][0-9]*$/.test(runId)) fail("GitHub Actions release_id must be the numeric workflow run ID");
   const payload = ghJson(
     ["run", "view", runId, "--attempt", String(attempt), "--repo", row.repository, "--json",
-      "attempt,conclusion,databaseId,headSha,status,url,workflowName"],
+      "attempt,conclusion,createdAt,databaseId,headSha,startedAt,status,updatedAt,url,workflowName"],
     "GitHub Actions run verification",
     (r) => {
       const detail = r.stderr.trim() || r.stdout.trim();
@@ -272,7 +275,10 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   return payload as Obj;
 }
 
-function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean): void {
+const attemptUrl = (run: Obj) => String(run.url).replace(/\/attempts\/\d+$/, "") + "/attempts/" + run.attempt;
+const supersededRun = (run: Obj) => run.status === "completed" && ["cancelled", "skipped"].includes(run.conclusion);
+
+function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: boolean, recording: boolean): void {
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have release receipts");
   const status = r.status;
   if (!["started", "succeeded", "failed"].includes(status)) fail("release status must be started, succeeded, or failed");
@@ -298,9 +304,10 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
     if (run.workflowName !== p.release.identifier)
       fail("GitHub Actions workflow does not match the frozen release identifier");
     if (run.headSha !== r.commit_sha) fail("release commit does not match the GitHub Actions run head SHA");
-    if (run.url !== releaseUrl) fail("release URL does not match the GitHub Actions run");
+    if (run.url !== releaseUrl && attemptUrl(run) !== releaseUrl) fail("release URL does not match the GitHub Actions run");
     if (status === "succeeded" && (run.status !== "completed" || run.conclusion !== "success"))
       fail("GitHub Actions run is not completed successfully");
+    if (recording && status === "failed" && supersededRun(run)) fail("cancelled or skipped run is not a failed release");
     if (status === "failed" && (run.status !== "completed" || run.conclusion == null || run.conclusion === "success"))
       fail("GitHub Actions run does not confirm a failed release");
   }
@@ -421,13 +428,13 @@ function validatePostmortem(r: Obj): void {
   stringList(r.actions, "postmortem actions");
 }
 
-function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false): [string, Micros] {
+function validateReceipt(receipt: unknown, row: Obj, p: Obj, offline = false, recording = false): [string, Micros] {
   const [mergeSha, mergedAt] = mergeInfo(row);
   const [type, observed] = validateCommon(receipt, row.url, mergeSha, mergedAt);
   if (p.release.mode === "not_applicable") fail("a not_applicable delivery plan cannot have delivery receipts");
   const r = receipt as Obj;
   ({
-    release: () => validateRelease(r, p, row, mergeSha, offline),
+    release: () => validateRelease(r, p, row, mergeSha, offline, recording),
     observation: () => validateObservation(r, p, observed, mergedAt),
     incident: () => validateIncident(r),
     recovery: () => validateRecovery(r, p, observed, mergedAt),
@@ -453,7 +460,7 @@ const ordered = (rs: Obj[]) => [...rs].sort((a, b) => receiptTime(a) - receiptTi
 const latest = (rs: Obj[]): Obj | null =>
   rs.reduce<Obj | null>((m, r) => (m === null || receiptTime(r) > receiptTime(m) ? r : m), null);
 
-function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string): Obj[] {
+function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string, activeMonitoring = false): Obj[] {
   const entries = (row.delivery || {}).receipts ?? [];
   if (!Array.isArray(entries)) fail("delivery receipts ledger field is invalid");
   const receipts: Obj[] = [];
@@ -465,7 +472,7 @@ function loadValidReceipts(row: Obj, p: Obj, snapshotRoot?: string): Obj[] {
     const [, observed] = validateReceipt(receipt, row, p, snapshotRoot !== undefined);
     if (snapshotRoot !== undefined) {
       const recorded = time(entry.recorded_at);
-      if (recorded < observed || recorded > time(row.delivery.completed_at)) fail("invalid recording chronology");
+      if (recorded < observed || (!activeMonitoring && recorded > time(row.delivery.completed_at))) fail("invalid recording chronology");
       for (const [field, value] of Object.entries(receiptSummary(receipt)))
         if (entry[field] !== value) fail("delivery receipt summary mismatch");
     }
@@ -481,7 +488,7 @@ const dueLine = (row: Obj) => ({ status: row.status, url: row.url, merge: (row.d
 export function commandDue(args: Args): void {
   if (args.auto) return commandDueAuto(args);
   for (const row of readLedger(args.ledger))
-    if (POST_MERGE_DISPATCH_STATUSES.has(row.status) && !timeoutReason(row)) printJson(dueLine(row));
+    if (POST_MERGE_DISPATCH_STATUSES.has(row.status) || (row.status === "delivery_abandoned" && row.approval?.delivery_plan)) printJson(dueLine(row));
 }
 
 type ReleaseRunCache = Map<string, Obj[] | ReviewCtlError>;
@@ -504,7 +511,7 @@ function githubReleaseRuns(repository: string, workflow: string, cache: ReleaseR
 function listGithubReleaseRuns(repository: string, workflow: string): Obj[] {
   const runs = ghJson(
     ["run", "list", "--repo", repository, "--workflow", workflow, "--limit", "50", "--json",
-      "attempt,conclusion,createdAt,databaseId,headSha,status,updatedAt,url"],
+      "attempt,conclusion,createdAt,databaseId,headSha,startedAt,status,updatedAt,url"],
     "GitHub Actions run listing",
     (r) => "GitHub Actions run listing failed: " + r.stderr.trim(),
   );
@@ -530,6 +537,8 @@ export function removePartialPacks(repo: string, sinceMs: number): void {
   }
 }
 
+const FETCH_TIMEOUT = "repository fetch timed out";
+
 // Fetch only commits that are missing locally, never all refs of a large repository.
 function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
   const repo = repositoryPath(row);
@@ -539,7 +548,7 @@ function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
   const r = git(["-C", repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing], 300);
   if (r === "timeout") {
     removePartialPacks(repo, started);
-    throw new Error("repository fetch timed out");
+    return fail(FETCH_TIMEOUT);
   }
   if (r.returncode) {
     removePartialPacks(repo, started);
@@ -561,7 +570,7 @@ function releaseReceipt(row: Obj, p: Obj, mergeSha: string, run: Obj, status: st
     release_identifier: p.release.identifier,
     environment: p.release.environment,
     commit_sha: run.headSha,
-    release_url: `${run.url}/attempts/${run.attempt}`,
+    release_url: attemptUrl(run),
     evidence: [`GitHub Actions run ${run.url} (${run.conclusion || run.status})`],
   };
 }
@@ -570,91 +579,222 @@ function writeAndRecord(ledger: string, row: Obj, receipt: Obj): void {
   const dir = join(root, "delivery-artifacts");
   mkdirSync(dir, { recursive: true });
   const name = row.url.replace(/^https:\/\/github\.com\//, "").replaceAll("/", "--");
-  const path = join(dir, `${name}--release-${receipt.status}-${receipt.release_id}.json`);
+  const path = join(dir, `${name}--release-${receipt.status}-${receipt.release_id}-${receipt.release_attempt}-${sha256(JSON.stringify(receipt))}.json`);
   writeFileSync(path, JSON.stringify(receipt, null, 2) + "\n");
   commandRecord({ ledger, url: row.url, receipt: path } as Args);
 }
 
-function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, runCache: ReleaseRunCache): boolean {
+const CANCELLATION_GRACE_MS = 10 * 60_000;
+
+function autoRelease(ledger: string, row: Obj, p: Obj, fetched: Set<string>, runCache: ReleaseRunCache): string | null {
   const [mergeSha, mergedAt] = mergeInfo(row);
-  const entries: Obj[] = (row.delivery || {}).receipts || [];
-  const started = entries.filter((e) => e.type === "release" && e.status === "started");
-  if (entries.length > started.length || started.length > 1) return false;
-  const runs = githubReleaseRuns(row.repository, p.release.identifier, runCache)
-    .filter((r) => time(r.createdAt) >= mergedAt)
-    .filter((r) => !started.length || String(r.databaseId) === started[0].release_id)
-    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
-  if (!runs.length) return started.length > 0;
-  fetchCommits(row, [mergeSha, ...runs.map((r) => String(r.headSha))], fetched);
+  const entries: Obj[] = row.delivery.receipts ?? [];
+  const previous = latest(entries.filter(e => e.type === "release"));
+  const prior = previous?.status === "started" ? previous : null;
+  const listed = githubReleaseRuns(row.repository, p.release.identifier, runCache);
+  const matches = (r: Obj) => !!prior && String(r.databaseId) === prior.release_id && r.attempt === prior.release_attempt;
+  const start = (r: Obj) => r.attempt > 1 && r.startedAt ? r.startedAt : r.createdAt;
+  let runs = listed.filter(r => time(r.createdAt) >= mergedAt && (!previous || time(start(r)) > receiptTime(previous)));
+  if (prior) {
+    const pinned = listed.find(matches) ?? githubRun(row, prior.release_id, prior.release_attempt);
+    if (!matches(pinned)) fail("cannot verify the previously started release attempt");
+    // The pinned run may already have fallen out of the latest 50.
+    if (!supersededRun(pinned)) runs = [pinned];
+    else runs.push({ ...pinned, createdAt: pinned.createdAt ?? prior.observed_at });
+  }
+  // A failed release remains in the audit trail. Only look for a subsequent success,
+  // without replaying every failing run or fabricating recovery/observation evidence.
+  if (previous?.status === "failed") runs = runs.filter(r => r.status === "completed" && r.conclusion === "success");
+  runs.sort((a, b) => time(start(a)) - time(start(b)));
+  if (previous?.status === "failed") runs.reverse(); // Prefer one common successful successor.
+  let cancelled: Obj | undefined;
   for (const run of runs) {
+    fetchCommits(row, [mergeSha, String(run.headSha)], fetched);
     try {
       verifyReleaseAncestry(row, mergeSha, run.headSha);
     } catch (e) {
-      if (e instanceof ReviewCtlError) continue;
+      if (e instanceof ReviewCtlError && e.message.includes("does not contain")) continue;
       throw e;
     }
-    if (!started.length) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", run.createdAt));
-    if (run.status !== "completed") return true;
+    if (supersededRun(run)) {
+      cancelled = run;
+      continue;
+    }
+    if (cancelled && time(start(run)) < time(start(cancelled))) continue;
+    if (!matches(run)) writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, "started", start(run)));
+    if (run.status !== "completed") return null;
     const final = run.conclusion === "success" ? "succeeded" : "failed";
     writeAndRecord(ledger, row, releaseReceipt(row, p, mergeSha, run, final, run.updatedAt));
-    return final === "succeeded";
+    return final === "failed" ? "release failed" : null;
   }
-  return started.length > 0;
+  if (cancelled && Date.now() >= Date.parse(cancelled.updatedAt) + CANCELLATION_GRACE_MS)
+    return "no successor after " + cancelled.conclusion + " run " + cancelled.databaseId + "/" + cancelled.attempt;
+  return null;
 }
+
+/** A SIEM interval starts at the actual success, even when reconciled much later.
+ * A plan naming direct checks can be verified immediately. */
+export function monitoringEnd(row: Obj, p: Obj): number | null {
+  if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status) ||
+      Array.isArray(p?.monitoring?.signals) && p.monitoring.signals.every((s: Obj) => s?.source === "direct")) return null;
+  const successes = (row.delivery?.receipts ?? []).filter((e: Obj) =>
+    ["release", "recovery"].includes(e.type) && e.status === "succeeded");
+  const at = Math.max(...successes.map((e: Obj) => Date.parse(e.observed_at)).filter(Number.isFinite));
+  return Number.isFinite(at) ? at + Math.max(30, p?.monitoring?.window_minutes ?? 30) * 60_000 : null;
+}
+
+const READER_HOLD = "read access required for monitoring: ";
+
+// Only a missing observation may be held. A successful successor after a failure
+// still needs incident and recovery evidence, even in post_release_monitoring.
+export function observationHold(row: Obj, workspace = root): string | null {
+  if (!["post_release_monitoring", "recovered_monitoring"].includes(row.status)) return null;
+  try {
+    const p = plan(row, workspace);
+    const readers = localConfig(join(workspace, "config/config.toml")).delivery_observation_readers?.[row.repository];
+    const missing = new Set<string>();
+    for (const { source } of p.monitoring.signals) {
+      const reader = readers?.[source];
+      if (source !== "direct" && source !== "github-actions" && !(typeof reader === "string" && reader.trim())) missing.add(source);
+    }
+    if (!missing.size) return null;
+    const receipts = loadValidReceipts(row, p, workspace, true);
+    const [gaps] = completionGaps(receipts, p);
+    return gaps.length === 1 && OBSERVATION_GAPS.has(gaps[0]!) ? READER_HOLD + [...missing].sort().join(", ") : null;
+  } catch (e) {
+    // A broken binding is itself actionable, not proof of a missing reader.
+    if (e instanceof ReviewCtlError) return null;
+    throw e;
+  }
+}
+
+// A successor can have a new monitoring window while the failed delivery
+// was already waiting for an investigator at rollout. Old rows may say false.
+export function recoveryBacklog(row: Obj, installed: number): boolean {
+  const d = row.delivery;
+  return !!d?.recovery_candidate && (!!d.abandoned || !!d.receipts?.some((e: Obj) =>
+    e.type === "release" && e.status === "failed" && Date.parse(e.recorded_at ?? e.observed_at) <= installed));
+}
+
+const waiting = (status: string) => ["merged_waiting_release", "release_in_progress"].includes(status);
 
 function commandDueAuto(args: Args): void {
   const fetched = new Set<string>();
-  // One lookup per repository and workflow per pass, including failures. The next pass retries.
   const runCache: ReleaseRunCache = new Map();
+  // Revisit historical abandonments incrementally, without migrating the ledger.
+  const rollout = join(dirname(args.ledger), "delivery_rollout");
+  const saved = store.doc<number | null>(rollout, null);
+  const installed = saved ?? Date.now();
+  if (saved === null) store.setDoc(rollout, installed);
+  let historical = 0, backlog = 0;
   for (const row of readLedger(args.ledger)) {
-    if (!POST_MERGE_DISPATCH_STATUSES.has(row.status)) continue;
-    let mode: string | null = null;
-    // Merges we never approved (or approved before delivery plans existed) have nothing to deliver against.
+    const legacy = row.status === "delivery_abandoned";
+    if (!legacy && !POST_MERGE_DISPATCH_STATUSES.has(row.status)) continue;
     if (!isObj(row.approval?.delivery_plan)) {
-      abandon(args.ledger, row, "merged without an approved delivery plan");
+      if (!legacy) abandon(args.ledger, row, "merged without an approved delivery plan");
       continue;
     }
-    const expired = timeoutReason(row);
-    if (expired && row.approval.delivery_plan.release?.mode !== "not_applicable") {
-      abandon(args.ledger, row, expired);
-      continue;
+    const previous = row.delivery?.investigation;
+    const historicalRecovery = recoveryBacklog(row, installed);
+    if (Date.parse(row.delivery?.next_check_at) > Date.now()) {
+      if (row.last_error === FETCH_TIMEOUT) continue;
+      if (!(historicalRecovery && !row.delivery?.backlog) && !previous?.startsWith("no successor") &&
+          (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
     }
+    if (legacy && historical++ >= 2) continue;
+    const beforePlan = row.approval.delivery_plan;
+    const beforeEnd = monitoringEnd(row, beforePlan);
+    const old = legacy || row.delivery?.abandoned || row.delivery?.backlog || historicalRecovery ||
+      (beforeEnd !== null ? beforeEnd <= installed :
+        (waiting(row.status) && beforePlan.release?.mode !== "external" ? !!timeoutReason(row, installed) :
+        Date.parse(row.delivery?.receipts?.at(-1)?.observed_at ?? row.delivery?.merge?.merged_at) <= installed));
+    if (old && !legacy && !waiting(row.status) && !row.delivery?.next_check_at && backlog++ >= 2) continue;
+    let reason: string | null = null;
+    let missing = false;
+    let current = row;
     try {
       const p = plan(row);
-      mode = p.release.mode;
-      if (mode === "not_applicable" && row.status === "merged_waiting_release") {
+      const entries: Obj[] = row.delivery?.receipts ?? [];
+      const state = legacy ? deriveDeliveryStatus(entries) : row.status;
+      // Summaries omit observation start times and recovery completion times.
+      // Read the bound files first and pay for online verification only when all gates could pass.
+      if (p.release.mode === "not_applicable" || (entries.some(e => e.type === "observation" && e.status === "healthy") &&
+          !completionGaps(entries.map(e => loadReceipt(e)), p)[0].length)) {
         commandComplete({ ledger: args.ledger, url: row.url } as Args);
         continue;
       }
-      if (mode === "github-actions" && row.delivery?.missing_workflow === p.release.identifier) continue;
-      if (
-        mode === "github-actions" &&
-        (row.status === "merged_waiting_release" || row.status === "release_in_progress") &&
-        autoRelease(args.ledger, row, p, fetched, runCache)
-      )
-        continue;
-    } catch (e) {
-      if (e instanceof ReviewCtlError) {
-        if (expired) {
-          abandon(args.ledger, row, expired + ": " + e.message);
-          continue;
-        }
-        if (mode === "github-actions" && /could not find any workflows named/.test(e.message)) {
-          if (row.status === "merged_waiting_release" && !row.delivery?.plan_correction && !row.delivery?.receipts?.length)
-            markMissingWorkflow(args.ledger, row);
-          else abandon(args.ledger, row, MISSING_WORKFLOW + "; correction unavailable");
-          continue;
-        }
-        if (blockerUnchanged(args.ledger, row.url, e.message)) continue;
-        printJson({ status: row.status, url: row.url, blocker: e.message });
+      const release = latest(entries.filter(e => e.type === "release"));
+      if (p.release.mode === "github-actions" && (waiting(state) || release?.status === "failed"))
+        reason = autoRelease(args.ledger, row, p, fetched, runCache);
+      current = findRow(readLedger(args.ledger), row.url);
+      if (current.status === "completed") continue;
+      if (current.status === "recovering" && release?.status !== "failed" && reason === "release failed") {
+        // Check for a successor before handing this failure to an investigator.
+        reason = autoRelease(args.ledger, current, p, fetched, runCache);
+        current = findRow(readLedger(args.ledger), row.url);
+      }
+      if (legacy && current.status === "delivery_abandoned" && entries.length) {
+        // Verify historical evidence against the frozen plan before restoring its phase.
+        const receipts = loadValidReceipts(current, p);
+        if (!updateDelivery(args.ledger, current, r => { r.status = deriveDeliveryStatus(receipts); })) continue;
+        current = findRow(readLedger(args.ledger), row.url);
+      }
+      const end = monitoringEnd(current, p);
+      if (end !== null && Date.now() < end) {
+        updateDelivery(args.ledger, current, r => {
+          if (r.last_error === FETCH_TIMEOUT) r.last_error = null;
+          delete r.delivery.investigation;
+          r.delivery.backlog = !!old;
+          r.delivery.next_check_at = new Date(end).toISOString();
+        });
         continue;
       }
-      if (!(e instanceof ExitCode)) throw e;
+      // External release evidence has no automatic provider. Hand it off at merge.
+      reason ??= observationHold(current) ?? timeoutReason(current);
+      if (!waiting(current.status) || p.release.mode === "external") reason ??= current.status;
+    } catch (e) {
+      if (!(e instanceof ReviewCtlError)) throw e;
+      current = findRow(readLedger(args.ledger), row.url);
+      if (current.status === "completed") continue;
+      missing = /could not find any workflows named/.test(e.message);
+      reason = missing ? MISSING_WORKFLOW + (current.delivery?.plan_correction || current.delivery?.receipts?.length
+        ? "; correction unavailable" : " (verify the release path and replan)") : e.message;
+      if (blockerUnchanged(args.ledger, current.url, reason) === false)
+        printJson({ status: current.status, url: current.url, blocker: reason });
+      current = findRow(readLedger(args.ledger), row.url);
+      // Shared outages are retried by the next pass, without a worker per PR.
+      if (reason === FETCH_TIMEOUT) {
+        updateDelivery(args.ledger, current, r => {
+          const delivery = (r.delivery ??= {});
+          delivery.next_check_at = new Date(Date.now() + 10 * 60_000).toISOString();
+          if (historicalRecovery) delivery.backlog = true;
+        });
+        continue;
+      }
+      if (UNAVAILABLE_RE.test(reason)) {
+        if (legacy || !waiting(current.status)) updateDelivery(args.ledger, current, r => { (r.delivery ??= {}).next_check_at = new Date(Date.now() + 10 * 60_000).toISOString(); });
+        continue;
+      }
     }
-    const current = findRow(readLedger(args.ledger), row.url);
-    // A GitHub Actions release not yet started has no agent work until a run appears.
-    if (mode === "github-actions" && current.status === "merged_waiting_release") continue;
-    printJson(dueLine(current));
+    const d = current.delivery ?? {};
+    if (reason && d.investigation === reason && reason.startsWith("no successor") && current.last_error !== FETCH_TIMEOUT) continue;
+    if (!reason && !d.investigation && !d.missing_workflow && !d.next_check_at && !legacy) continue;
+    if (updateDelivery(args.ledger, current, r => {
+      if (!missing && (r.last_error === r.delivery?.investigation || r.last_error === FETCH_TIMEOUT)) r.last_error = null;
+      const delivery = (r.delivery ??= {});
+      if (missing && !delivery.plan_correction && !delivery.receipts?.length) {
+        delivery.missing_workflow = r.approval.delivery_plan.release.identifier;
+        if (r.status === "delivery_abandoned") r.status = "merged_waiting_release";
+      } else delete delivery.missing_workflow;
+      if (reason) {
+        delivery.investigation = reason;
+        delivery.backlog = !!old;
+        delivery.next_check_at = new Date(Date.now() + (waiting(r.status) ? 10 * 60_000 : 6 * 3600_000)).toISOString();
+      } else {
+        delete delivery.investigation;
+        delete delivery.next_check_at;
+      }
+    }) && reason && !missing) printJson(dueLine(current));
   }
 }
 
@@ -671,15 +811,6 @@ function updateDelivery(ledger: string, before: Obj, change: (row: Obj) => void)
     writeLedger(ledger, rows);
     return true;
   });
-}
-
-function markMissingWorkflow(ledger: string, before: Obj): void {
-  const identifier = before.approval.delivery_plan.release.identifier;
-  const message = MISSING_WORKFLOW + ": " + identifier + " (verify the release path and replan)";
-  if (updateDelivery(ledger, before, (row) => {
-    (row.delivery ??= {}).missing_workflow = identifier;
-    row.last_error = message;
-  })) printJson({ status: before.status, url: before.url, blocker: message });
 }
 
 function abandon(ledger: string, before: Obj, reason: string): void {
@@ -737,6 +868,8 @@ export function commandReplan(args: Args): void {
     if (delivery.missing_workflow && effective.release.mode === "github-actions" &&
         effective.release.identifier === delivery.missing_workflow)
       fail("delivery plan correction must replace the missing workflow");
+    delete delivery.investigation;
+    delete delivery.next_check_at;
     delete delivery.missing_workflow;
     delivery.plan_correction = {
       path: rel,
@@ -759,7 +892,7 @@ export function commandRecord(args: Args): void {
     const rows = readLedger(args.ledger);
     const row = findRow(rows, args.url);
     const p = plan(row);
-    const [type, observed] = validateReceipt(receipt, row, p);
+    const [type, observed] = validateReceipt(receipt, row, p, false, true);
     const existing = loadValidReceipts(row, p);
     const digest = sha256(payload);
     const delivery = (row.delivery ??= {});
@@ -768,8 +901,12 @@ export function commandRecord(args: Args): void {
       printJson({ action: "already_recorded", url: row.url });
       return null;
     }
+    if (row.status === "completed") fail("cannot add a receipt to a completed delivery");
     if (existing.some((r) => receiptTime(r) === observed))
       fail("delivery receipt observed_at timestamps must be unique");
+    if (type === "release" && (receipt as Obj).status === "succeeded" &&
+        existing.some(r => r.type === "release" && r.status === "failed" && receiptTime(r) < observed))
+      delivery.recovery_candidate = { ...receiptSummary(receipt as Obj), sha256: digest };
     entries.push({
       path: rel,
       sha256: digest,
@@ -778,6 +915,8 @@ export function commandRecord(args: Args): void {
       ...receiptSummary(receipt as Obj),
     });
     row.status = deriveDeliveryStatus([...existing, receipt]);
+    delete delivery.investigation;
+    delete delivery.next_check_at;
     delete delivery.missing_workflow;
     delete delivery.completed_at;
     delete delivery.completion_sha256;
@@ -788,6 +927,10 @@ export function commandRecord(args: Args): void {
   });
   if (done) printJson({ action: "recorded", receipt_type: done.type, url: done.url });
 }
+
+const RELEASE_OBSERVATION = "latest post-release observation is not healthy";
+const RECOVERY_OBSERVATION = "latest post-recovery observation is not healthy";
+const OBSERVATION_GAPS = new Set([RELEASE_OBSERVATION, RECOVERY_OBSERVATION]);
 
 export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   const gaps: string[] = [];
@@ -816,7 +959,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
     const after = observations.filter((r) => receiptTime(r) >= releaseAt);
     const obs = latest(after);
     if (obs === null || obs.status !== "healthy" || obs.phase !== "post_release")
-      gaps.push("latest post-release observation is not healthy");
+      gaps.push(RELEASE_OBSERVATION);
     else if (time(obs.started_at) < releaseAt) gaps.push("post-release observation started before release success");
     return [gaps, [latestRelease, ...after.slice(-1)]];
   }
@@ -834,7 +977,7 @@ export function completionGaps(receipts: Obj[], p: Obj): [string[], Obj[]] {
   const floor = Math.max(releaseAt, time(recovery.completed_at));
   const obs = latest(observations.filter((r) => receiptTime(r) >= floor));
   if (obs === null || obs.status !== "healthy" || obs.phase !== "post_recovery")
-    gaps.push("latest post-recovery observation is not healthy");
+    gaps.push(RECOVERY_OBSERVATION);
   else if (time(obs.started_at) < floor)
     gaps.push("post-recovery observation started before final recovery and release");
   if (incidents.length) {
@@ -902,6 +1045,8 @@ export function commandComplete(args: Args): void {
       return null;
     }
     row.status = "completed";
+    delete delivery.investigation;
+    delete delivery.next_check_at;
     delivery.completed_at = timestamp();
     delivery.completion_sha256 = digest;
     delivery.completion_sequence = payload.sequence;

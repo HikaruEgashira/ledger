@@ -97,9 +97,9 @@ export interface StackFacts {
 
 /** Lean `stackDecision`: stacked PRs land together, acted on from the top once every member goes. */
 export function stackDecision(f: StackFacts): "single" | "stack" | "skip" {
-  if (!f.baseKnown) return "skip";
+  if (!f.baseKnown || f.branching) return "skip";
   if (f.single) return "single";
-  if (f.branching || !f.rootOnDefault || !f.isTop) return "skip";
+  if (!f.rootOnDefault || !f.isTop) return "skip";
   return composeDecisions(f.members) === "go" ? "stack" : "skip";
 }
 

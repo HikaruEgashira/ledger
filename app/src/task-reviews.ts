@@ -1,6 +1,6 @@
 // Work-tool tasks ↔ review ledger: a request naming PRs puts them in the review ledger, and their verdict hands the task back.
 import { type Obj, ReviewCtlError, timestamp, withLedgerLock } from "./lib/util.ts";
-import { applyLive, applyRequestedLive, currentGeneration, DEFAULT_LEDGER, ghView, hasConfirmedApproval, newRow, POST_MERGE_STATUSES, readLedger, selfApprovedHead, writeLedger } from "./reviewctl/core.ts";
+import { applyLive, applyRequestedLive, currentGeneration, DEFAULT_LEDGER, ghView, hasConfirmedApproval, newRow, POST_MERGE_STATUSES, readLedger, writeLedger } from "./reviewctl/core.ts";
 
 export const TASK_SOURCE = "task";
 const PR_RE = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/;
@@ -19,14 +19,9 @@ export function prUrls(values: unknown): string[] {
 /** Evaluation may recommend changes before the write. Report only a verified receipt for the current refs. */
 export function settledReview(row: Obj): string | null {
   const { status, live, change_request: cr } = row;
-  if (live?.isDraft) return null;
   if (status === "closed") return "closed";
   if (status === "merged" || status === "delivery_abandoned" || POST_MERGE_STATUSES.has(status)) return "merged";
-  if (live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
-  const d = row.decision;
-  if (status === "ready_to_approve" && d?.action === "approve" && currentGeneration(row, d) &&
-      d.head_sha === live.headRefOid && d.base_sha === live.baseRefOid && d.evidence_sha256 &&
-      d.evidence_sha256 === row.evidence_sha256 && selfApprovedHead(row)) return "approved";
+  if (live?.isDraft || live?.state !== "OPEN" || !live.headRefOid || !live.baseRefOid) return null;
   if (status === "approved" && row.evidence_sha256 && hasConfirmedApproval(row, live)) return status;
   if (status === "changes_requested" && cr?.write_outcome === "confirmed" && currentGeneration(row, cr) && cr.verification === "confirmed" &&
       cr.base_sha === live.baseRefOid && cr.head_sha === live.headRefOid && row.withdrawal?.write_outcome !== "unknown")
@@ -59,7 +54,7 @@ export function askReviews(urls: string[], task: string, ledger = DEFAULT_LEDGER
     if (prior && (POST_MERGE_STATUSES.has(prior.status) || prior.status === "delivery_abandoned")) continue;
     try {
       const l = view(url);
-      if (l.isDraft) failed.push(`${url}: draft`);
+      if (l.state === "OPEN" && l.isDraft) failed.push(`${url}: draft`);
       else if (!prior && l.state === "OPEN" && ownerTeam(l, teams)) skipped.push(url);
       else if (["OPEN", "CLOSED", "MERGED"].includes(l.state)) live.set(url, l);
       else failed.push(`${url}: ${l.state}`);

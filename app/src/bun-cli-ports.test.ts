@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { report } from "../../scripts/flow-efficiency.ts";
-import { resetJobs, stalled } from "../../skills/doctor/doctor.ts";
-import type { Job } from "./queue.ts";
+import { owedReview, resetJobs, stalled } from "../../skills/doctor/doctor.ts";
+import { queueByMember, type Job } from "./queue.ts";
 
 test("flow report clips touch time to the lead window and picks the earliest completion", () => {
   using db = new Database(":memory:");
@@ -23,4 +23,31 @@ test("doctor leaves recent jobs alone and clears retry blockers on revival", () 
   expect(stalled(undefined, null, now, 1000)).toBe(true);
   resetJobs({ pr: job }, ["pr"]);
   expect({ ...job } as Record<string,unknown>).toEqual({ state: "waiting", attempts: 0, session_id: "abc", finished_at: new Date(now).toISOString() });
+});
+
+test("doctor tracks post-merge recovery even with an old draft flag", () => {
+  const live = { state: "MERGED", isDraft: true };
+  expect(owedReview({ status: "recovering", live })).toBe(true);
+  for (const status of ["queued", "error", "approval_pending_verification", "completed"])
+    expect(owedReview({ status, live })).toBe(false);
+  expect(owedReview({ status: "queued" })).toBe(true);
+});
+
+test("doctor uses enqueue age without next_at, honors scheduled retries and revives the whole delivery group", () => {
+  const now = Date.parse("2026-01-04T00:00:00Z"), grace = 3600000;
+  const old = new Date(now - 3 * 86400000).toISOString(), recent = new Date(now - 1000).toISOString();
+  const group = { url: "delivery:abc", kind: "delivery", members: ["one", "two"], state: "waiting", attempts: 2, enqueued_at: old } as Job;
+  const queue = { [group.url]: group };
+  expect(stalled(group, old, now, grace)).toBe(true);
+  for (const changes of [{ next_at: recent }, { enqueued_at: recent }, { finished_at: recent }, { rate_limited_until: recent }])
+    expect(stalled({ ...group, ...changes }, old, now, grace)).toBe(false);
+  expect(queueByMember(queue).get("one")).toBe(group);
+  expect(queueByMember(queue).get("two")).toBe(group);
+  Object.assign(group, { state: "running", pid: process.pid });
+  resetJobs(queue, ["one", "two"]);
+  expect(group.state).toBe("running");
+  Object.assign(group, { state: "exhausted" });
+  resetJobs(queue, ["one", "two"]);
+  expect(group).toMatchObject({ state: "waiting", attempts: 0 });
+  expect(group.pid).toBeUndefined();
 });

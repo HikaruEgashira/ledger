@@ -37,7 +37,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | R3 | 最下段から始めた chain は、直らない再発 `len` 回で人へのエスカレーションに着く。chain は done か人のどちらかで終わる | `Formal.Ladder.run_recurs`、`chain_terminates` | 同上 |
 | R4 | 最下段への reset は検証済みの done の後だけ | `Formal.Ladder.reset_only_after_done` | 同上 |
 | R5 | 人にエスカレーションした chain は dispatch されず、再発しても人のまま | `Formal.Ladder.human_not_dispatched`、`human_absorbs_recur` | 同上 (dispatch 停止、held、#decide) |
-| D1 | ローカルのリリース待ちは 7 日。成功後の監視期間を確保し、復旧中は打ち切らない | `Formal.Pr.delivery_window`、`Formal.Pr.delivery_bounded`、`Formal.Pr.recovery_active` | `deliveryctl.ts` `timeoutReason` |
+| D1 | リリース待ち 7 日・監視期間後 3 日は調査の目安。復旧中は期限なし | `Formal.Pr.delivery_window`、`Formal.Pr.delivery_bounded`、`Formal.Pr.recovery_active` | `deliveryctl.ts` `timeoutReason` |
 | P1 | active と終端 (completed、closed、delivery_abandoned) の status は交わらない | `Formal.Pr.terminal_not_active` | `pr.ts` |
 | P2 | pre-merge の status はすべて active | `Formal.Pr.pre_merge_active` | `pr.ts` `PRE_MERGE` |
 | P3 | レビューの判断は pre-merge の status にだけ着地する (承認は merge ではない) | `Formal.Pr.decisions_pre_merge` | リモートの host `scripts/review-decision.ts` `DECISIONS` |
@@ -91,7 +91,7 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | G5 | 判定はゲートの source を読まないので、どの provider も同じ形で入る | `Formal.Gate.source_irrelevant` | 同上 |
 | G6 | 合成（stack）は全メンバーが go のときに限り go | `Formal.Gate.compose_go_iff` | `review-gate.ts` `composeDecisions` |
 | G7 | stack は top から、default branch を根とする一直線で、全メンバーが go のときに限り扱う（同値） | `Formal.Gate.stack_iff` | `review-gate.ts` `stackDecision`、`authored-prs.ts` `stackPlan` |
-| GR1 | 返信を負うメンバーは閉じない。返信義務は、自分に依頼があった会話（system of record でも keyword でも watched でもない）にだけ生じる。読んだスレッドに自分宛ての依頼がなければ義務を外す | `Formal.Group.step_inv` | `tasks.ts` `settleMembers`、`owesReply`、`askedOfMe`、`releaseUnasked`、`closeBlocker`、`staleDone`、`merge` |
+| GR1 | 返信を負うメンバーは閉じない。返信義務は、自分に依頼があった会話（system of record でも keyword でも watched でもない）にだけ生じる。読んだスレッドに自分宛ての依頼がなければ義務を外す | `Formal.Group.step_inv` | `tasks.ts` `settleMembers`、`owesReply`、`askedOfMe`、`releaseUnasked`、`closeBlocker`、`merge` |
 | GR2 | primary へのまとめは、依頼のあった会話を閉じず、返信を負わせて結果待ちにする | `Formal.Group.group_owes_conversation` | `tasks.ts` `settleMembers` |
 | GR3 | 返信義務を消せるのは、解決の根拠と元のスレッドへの返信の permalink を記録したときだけ | `Formal.Group.discharge_only_by_reply`、`run_discharge` | `tasks.ts` `applyReply`、`closeBlocker` |
 | GR4 | primary（チケット）を閉じられるのは、全メンバーへの返信が済んだ後だけ | `Formal.Group.primary_done_needs_replies` | `tasks.ts` `closeBlocker` |
@@ -129,14 +129,14 @@ human が介入しないと done に届かない仕様は禁止です。次の�
 | AU2 | backlog phase も owner を待つ（MAX_RETIREMENTS の後の `fail` から入る） | `Formal.Issue.gap_backlog_stuck` | host `scripts/intake-apply-plan.ts` backlog |
 | AU3 | triage から agent だけの run で、done に届かない状態に入れる | `Formal.Issue.gap_no_autonomous_done` | 同上 |
 
-タスク台帳では、新しい発言を検知すると未回答の質問と選択肢を残し、最後の発言から QUIET_MS 後に担当が読み直します。質問や選択肢が変わった場合も回数をリセットします。同じ質問を繰り返しても期限は延びません。最初の再確認では担当が優先度・重要度を評価します。明示的な `check` で残した後は、変化のない期限も再確認に数え、計 STALE_EVALS 回の次の期限で done にします。評価の記録がない旧行は初回から数え直します。
+タスク台帳では、新しい発言を検知すると未回答の質問と選択肢を残し、最後の発言から QUIET_MS 後に担当が読み直します。質問や選択肢が変わった場合も回数をリセットします。同じ質問を繰り返しても期限は延びません。最初の再確認では担当が優先度・重要度を評価します。明示的な `check` で残した後は、通知を増やさず、変化のない再確認の間隔を最大 16 日まで延ばします。終了には解決の証拠か明示した理由が必要です。関連タスクの apply 確認が残る間は主タスクも閉じません。評価の記録がない旧行は初回から数え直します。
 
 | ID | 仕様 | 定理 | コード |
 |---|---|---|---|
 | AU4a | 新着・質問変更の直後は自動で数えたり終了したりできない | `Formal.Task.refresh_needs_worker` | `tasks.ts` `merge`、`dispatchQuestion`、`quietRecheck` |
-| AU4 | 同じ質問と発言に対する再確認は無限に続かない（各ステップで rank が真に減る） | `Formal.Task.staleBound` | `tasks.ts` `recheckDue`、`STALE_EVALS` |
-| AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue`、`staleGaveUp` |
-| AU6 | ステップがないのは done だけで、新着・質問変更がなければ STALE_EVALS + 1 手以内に done に届く | `Formal.Task.stuck_only_done` | 同上 |
+| AU4 | 期限だけでは終了せず、終了の根拠を記録する | `Formal.Task.close_documented`、`Formal.Task.linked_open` | `tasks.ts` `quietRecheck`、`record` |
+| AU5 | human を待つタスクには常に agent のステップがある | `Formal.Task.human_has_step` | `tasks.ts` `recheckDue` |
+| AU6 | ステップがないのは done だけ | `Formal.Task.stuck_only_done` | 同上 |
 
 ## 証明の要点
 

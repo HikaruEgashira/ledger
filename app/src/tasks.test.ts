@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardRef, loadSources, parseSource, sourceKey } from "./lib/sources.ts";
-import { askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, STALE_EVALS, staleGaveUp, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, staleDone, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
+import { decideTask, closeStale, groupVersion, askedOfMe, releaseUnasked, unansweredAsk, selfNamesIn, QUIET_MS, RECHECK_MS, dispatchQuestion, restartRecheck, quietRechecks, advance, counterpartActivity, ownEditCapped, groups, idFromUrl, sourcePeople, keywordPlan, taskCard, taskCards, LOOKBACK_MS, merge, readWatermark, pendingTasks, settled, syncPrompt, watchedThreads, excludedScope, scopeFilter, ignoreReason, taskTargets, validate, settleMembers, closeBlocker, applyReply, slackInvolved, backoffFollowUp, prStates, FOLLOW_UP_MS, blockedSource, releaseBlocked, readTasks, writeTasks, type Incoming, type Person, type TaskRow } from "./tasks.ts";
 
 const I = (o: Partial<Incoming> = {}): Incoming => ({
   id: "jira:PROJ-1",
@@ -317,27 +317,12 @@ describe("ignoreReason", () => {
   it("quiets waiting rows without source activity for task_stale_days", () => {
     const now = Date.parse("2026-12-03T00:00:00Z");
     const old = "2026-11-20T00:00:00Z", slackOld = String(Date.parse(old) / 1000);
-    expect(ignoreReason(row({ activity: old }), bots, none, 7, now)).toBeNull(); // waits close via staleDone instead
+    expect(ignoreReason(row({ activity: old }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: slackOld, ball: "human" }), bots, none, 7, now)).toBe("stale");
     expect(ignoreReason(row({ activity: old, ball: "human", answer: { choice: "x", at: "", by: "human" } }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: old, ball: "mine" }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: "2026-12-01T00:00:00Z" }), bots, none, 7, now)).toBeNull();
     expect(ignoreReason(row({ activity: old }), bots, none, 0, now)).toBeNull();
-  });
-});
-
-describe("staleDone", () => {
-  const now = Date.parse("2026-12-03T00:00:00Z");
-  const row = (id: string, o: Partial<TaskRow>): TaskRow => ({ id, source: "jira", axis: "respond", url: "u", title: id, counterpart: "A", ball: "theirs", activity: "2026-10-01T00:00:00Z", intake_at: "2026-10-01T00:00:00Z", synced_at: "", ...o });
-  it("closes waits on them untouched for the configured days", () => {
-    expect(staleDone([row("jira:AB-1", {})], now, 30)).toEqual(["jira:AB-1"]);
-    expect(staleDone([row("jira:AB-1", { activity: "2026-11-20T00:00:00Z" })], now, 30)).toEqual([]);
-    expect(staleDone([row("jira:AB-1", { ball: "human" })], now, 30)).toEqual([]);
-    expect(staleDone([row("jira:AB-1", {})], now, 0)).toEqual([]);
-  });
-  it("keeps a wait whose linked member moved", () => {
-    const rows = [row("jira:AB-1", {}), row("slack:C1:1.1", { source: "slack", links: ["https://x.atlassian.net/browse/AB-1"], activity: String(Date.parse("2026-11-30T00:00:00Z") / 1000) })];
-    expect(staleDone(rows, now, 30)).toEqual([]);
   });
 });
 
@@ -434,7 +419,6 @@ describe("owed replies (Group.lean)", () => {
     const rows = settleMembers([ticket, thread], "jira:SEC-1", at);
     expect(closeBlocker(rows, "slack:C1:1.1")).toContain("owes a reply");
     expect(closeBlocker(rows, "jira:SEC-1")).toContain("slack:C1:1.1");
-    expect(staleDone(rows.map((r) => ({ ...r, activity: "2026-01-01T00:00:00Z" })), Date.parse(at), 1)).toEqual(["jira:SEC-1"]);
   });
   it("GR5: new Slack activity reopens triage and keeps the owed reply; a sync reporting done does not close it", () => {
     const [, m] = settleMembers([ticket, thread], "jira:SEC-1", at);
@@ -564,7 +548,7 @@ describe("recheck of open questions", () => {
     expect(quietRechecks([{ ...quiet, evaluated_activity: undefined }], t)).toEqual([]);
   });
   it("keeps new activity visible through duplicate sync and waits only for quiet", () => {
-    const spent = { ...restartRecheck(q, now), rechecks: STALE_EVALS, recheck_streak: 3 };
+    const spent = { ...restartRecheck(q, now), rechecks: 5, recheck_streak: 3 };
     const incoming = I({ activity: new Date(t).toISOString(), summary: "resolved?", ball: "done" });
     const row = merge([spent], [incoming, incoming], now).rows[0]!;
     expect(row).toMatchObject({ ball: "human", question: "q?", options: ["A"], summary: "resolved?", rechecks: 0, recheck_streak: 0 });
@@ -572,11 +556,23 @@ describe("recheck of open questions", () => {
     expect(taskTargets([row], t + QUIET_MS - 1)).toEqual([]);
     expect(taskTargets([row], t + QUIET_MS)).toHaveLength(1);
     expect(quietRechecks([row], t + QUIET_MS)).toEqual([]);
-    expect(staleGaveUp([row], t + 100 * RECHECK_MS)).toEqual([]);
-    expect(staleGaveUp([{ ...spent, activity: incoming.activity }], t + 100 * RECHECK_MS)).toEqual([]);
+  });
+  it("binds answers to the displayed task question, including legacy rows and repeated text", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "question-")), "tasks");
+    const id = (r: TaskRow) => pendingTasks([r], t)[0]!.question_id;
+    const old = id(q);
+    const replaced = dispatchQuestion(q, "changed?", ["A"], now);
+    const sameText = dispatchQuestion(replaced, q.question!, ["A"], now);
+    writeTasks(path, [sameText]);
+    const reply = (key: string) => decideTask(path, q.id, "A", false, "human", key);
+    expect(() => reply(old)).toThrow("stale");
+    expect(() => reply(id(replaced))).toThrow("stale");
+    expect(readTasks(path)[0]?.answer).toBeUndefined();
+    expect(reply(id(sameText)).answer?.choice).toBe("A");
+    expect(() => reply(id(sameText))).toThrow("stale");
   });
   it("counts a new question from zero and requires a worker even on legacy quiet rows", () => {
-    const spent = { ...restartRecheck(q, now), rechecks: STALE_EVALS };
+    const spent = { ...restartRecheck(q, now), rechecks: 5 };
     expect(dispatchQuestion(spent, q.question!, ["A"], now)).toBe(spent);
     for (const row of [dispatchQuestion(spent, "different?", ["A"], now),
       dispatchQuestion(spent, q.question!, ["B"], now),
@@ -584,10 +580,8 @@ describe("recheck of open questions", () => {
       expect(row.rechecks).toBe(0);
       expect(quietRechecks([row], t)).toEqual([]);
       expect(taskTargets([row], t)).toHaveLength(1);
-      expect(staleGaveUp([row], t)).toEqual([]);
     }
     const legacy = { ...spent, evaluated_activity: undefined };
-    expect(staleGaveUp([legacy], t)).toEqual([]);
     expect(taskTargets([legacy], t)).toHaveLength(1);
     expect(restartRecheck(legacy, now).rechecks).toBe(1);
   });
@@ -607,12 +601,11 @@ describe("recheck of open questions", () => {
   it("leaves held and answered questions to their own flow", () => {
     expect(taskTargets([{ ...q, answer: { choice: "Hold", at: now, by: "human" } }], t)).toEqual([]);
   });
-  it("stops evaluating after STALE_EVALS rechecks and gives the task up", () => {
-    const old = restartRecheck(q, "2026-12-13T00:00:00Z");
-    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS - 1 }], t)).toEqual([]);
-    expect(taskTargets([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([]);
-    expect(staleGaveUp([{ ...old, rechecks: STALE_EVALS }], t)).toEqual([old.id]);
-    expect(staleGaveUp([{ ...q, rechecks: STALE_EVALS, rechecked_at: "2026-12-15T12:00:00Z" }], t)).toEqual([]);
+  it("keeps an unchanged question without another worker or notification after any number of intervals", () => {
+    const old = { ...restartRecheck(q, "2026-12-13T00:00:00Z"), rechecks: 100 };
+    expect(taskTargets([old], t)).toEqual([]);
+    expect(quietRechecks([old], t)).toEqual([old.id]);
+    expect(restartRecheck(old, now)).toMatchObject({ ball: "human", question: q.question, rechecks: 101 });
   });
 });
 
@@ -640,15 +633,15 @@ describe("backoffFollowUp", () => {
     try {
       writeTasks(path, [{ ...merge([], [I()], new Date(now).toISOString()).rows[0]!, ball: "theirs", followed_activity: "1", follow_ups: 4 }]);
       for (const wait of ["ci", "ci", "apply", "merge"]) {
-        expect(record("--wait-for", wait).exitCode).toBe(0);
+        expect(record("--wait-for", wait, "--note", "previous check verified").exitCode).toBe(0);
         const rows = readTasks(path);
         expect(rows[0]).toMatchObject({ wait_for: wait, follow_up_at: due });
-        expect(staleDone(rows, at, 1)).toEqual([]);
         expect(taskTargets(rows, at - 1)).toHaveLength(0);
         expect(taskTargets(rows, at).map((t) => t.url)).toEqual([id]);
       }
       expect(record("--wait-for", "review").exitCode).not.toBe(0);
-      expect(record().exitCode).toBe(0);
+      expect(record().exitCode).toBe(1);
+      expect(record("--note", "merge confirmed").exitCode).toBe(0);
       expect(readTasks(path)[0]).toMatchObject({ follow_up_at: due, follow_ups: 0 });
       expect(readTasks(path)[0]!.wait_for).toBeUndefined();
       expect(record().exitCode).toBe(0);
@@ -761,4 +754,146 @@ it("a request's PR states cover every PR its group names, once each", () => {
   });
   expect(seen).toEqual([pr(1), pr(2)]);
   expect(states.map((s) => s.state)).toEqual(["MERGED", "OPEN"]);
+});
+
+import { plan } from "./queue.ts";
+import { owedTasks } from "../../skills/doctor/doctor.ts";
+
+describe("group completion across worker and sync transitions", () => {
+  const at = "2026-12-01T01:00:00Z", later = "2026-12-03T01:00:00Z";
+  const primary: TaskRow = { id: "jira:SEC-1", source: "jira", axis: "review", counterpart: "dev", url: "https://x.atlassian.net/browse/SEC-1",
+    activity: at, ball: "done", intake_at: at, synced_at: later, title: "ticket" };
+  const member: TaskRow = { ...primary, id: "slack:C1:1.1", source: "slack", url: "https://x.slack.com/archives/C1/p1000000002000000?thread_ts=1.1&cid=C1",
+    ball: "human", question: "q", options: ["A"], links: [primary.url], rechecked_at: at };
+  const answered: TaskRow = { ...member, answer: { choice: "A", at, by: "human" } };
+  const run = (path: string, ...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), ...args, "--ledger", path]);
+  const withTasks = (rows: TaskRow[], check: (path: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "task-guard-"));
+    try {
+      const path = join(dir, "tasks");
+      writeTasks(path, structuredClone(rows));
+      check(path);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  it("retains a linked apply wait through group checks, source closure and the primary finishing", () => {
+    const pr = "https://github.com/example-org/iac/pull/1";
+    const p: TaskRow = { ...primary, links: [pr], ball: "theirs", follow_up_at: later };
+    const m: TaskRow = { ...p, id: "jira:SEC-2", url: primary.url + "2", wait_for: "apply", follow_up_at: at };
+    const rows = [p, m];
+    expect(taskTargets(rows, Date.parse(at) - 1)).toEqual([]);
+    expect(taskTargets(rows, Date.parse(at)).map(t => t.url)).toEqual([p.id]);
+    expect(closeBlocker(rows, p.id)).toContain("apply");
+    expect(settleMembers(rows, p.id, later)[1]).toEqual(m);
+    expect(merge(rows, [{ ...m, ball: "done", activity: later }], later).rows[1].wait_for).toBe("apply");
+    expect(merge(rows, [{ ...p, ball: "done", activity: later }], later).rows[0].ball).toBe("theirs");
+    withTasks(rows, path => {
+      const save = (id: string, ...args: string[]) => run(path, "record", id, "--ball", "done", "--seen", groupVersion(readTasks(path), id), ...args).exitCode;
+      expect(save(p.id, "--note", "merged")).toBe(1);
+      expect(save(m.id)).toBe(1);
+      expect(save(m.id, "--note", "apply run 123 succeeded for the merge")).toBe(0);
+      expect(save(p.id, "--note", "verified the release")).toBe(0);
+    });
+  });
+  it("rejects a review before writing either ledger while an answer still needs recording", () => {
+    withTasks([answered], path => {
+      const result = run(path, "review", answered.id, "--pr", "https://github.com/example-org/x/pull/1",
+        "--asked", "review this", "--seen", groupVersion([answered], answered.id));
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("record an answer");
+      expect(readTasks(path)[0]).toEqual(answered);
+    });
+  });
+  it("versions work changes across the group, independent of bookkeeping and object key order", () => {
+    const version = (patch: Partial<TaskRow>) => groupVersion([primary, { ...member, ...patch }], primary.id);
+    expect(version({ synced_at: at, progress_at: later })).toBe(version({}));
+    for (const change of [{ ball: "mine" as const }, { review_asks: ["pr"] }, { reviews: ["pr"] }, { review_pending: true },
+      { blocked_on: { source: "jira", since: at } }, { follow_up_at: at }, { owes: { to: primary.id, since: at } }, { answer: answered.answer }])
+      expect(version(change)).not.toBe(version({}));
+  });
+  it("rejects closing an old-format review wait even with a fresh version and after changing ball", () => {
+    const waiting: TaskRow = { ...primary, ball: "theirs", reviews: ["pr"], review_asked_by: "ask" };
+    withTasks([waiting], path => {
+      const seen = () => groupVersion(readTasks(path), primary.id);
+      const old = seen();
+      const record = (ball: string, version: string) => run(path, "record", primary.id, "--ball", ball, "--note", "resolved", "--seen", version);
+      expect(record("done", old).exitCode).toBe(1);
+      expect(record("mine", old).exitCode).toBe(0);
+      expect(readTasks(path)[0].review_pending).toBe(true);
+      expect(record("done", seen()).exitCode).toBe(1);
+      expect(record("mine", old).exitCode).toBe(1);
+    });
+  });
+  it("a linked question stays visible and its answer wakes a done primary until explicitly consumed", () => {
+    expect(pendingTasks([primary, member], Date.parse(at)).map(r => r.id)).toEqual([member.id]);
+    for (const m of [member, answered]) {
+      expect(closeBlocker([primary, m], primary.id)).toContain(m.id);
+      expect(settleMembers([primary, m], primary.id, later)[1]).toEqual(m);
+      expect(merge([m], [{ ...m, ball: "done", activity: later }], later).rows[0].answer).toEqual(m.answer);
+    }
+    expect(taskTargets([primary, answered], Date.parse(at))[0]).toMatchObject({ url: primary.id, decision: { at, by: "human" } });
+    expect([...owedTasks([primary, answered], Date.parse(later))]).toEqual([[primary.id, { source: "task", status: "done", since: new Date(at).toISOString() }]]);
+    withTasks([primary, answered], path => {
+      const seen = groupVersion(readTasks(path), primary.id);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(1);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(1);
+      expect(run(path, "record", primary.id, "--ball", "done", "--note", "resolved", "--seen", seen).exitCode).toBe(1);
+      expect(readTasks(path)[1]).toMatchObject(answered);
+      expect(run(path, "record", member.id, "--ball", "theirs", "--follow-up", later, "--seen", seen).exitCode).toBe(0);
+      expect(readTasks(path)[1].answer).toBeUndefined();
+      expect(readTasks(path)[1].owes?.to).toBe(primary.id);
+    });
+  });
+  for (const ball of ["done", "theirs"] as const) it("checks each due linked question once through a " + ball + " primary", () => {
+    withTasks([{ ...primary, ball }, { ...member, rechecked_at: now }], path => {
+      const targets = () => taskTargets(readTasks(path)).map(t => t.url);
+      const dispatch = plan({}, taskTargets(readTasks(path)), Date.now(), () => false);
+      expect(dispatch.start.map(j => j.url)).toEqual([primary.id]);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(1);
+      const seen = groupVersion(readTasks(path), primary.id);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(0);
+      expect(run(path, "check", primary.id, "--verify-only").exitCode).toBe(0);
+      expect(run(path, "check", primary.id, "--seen", seen).exitCode).toBe(1);
+      dispatch.queue[primary.id]!.exit_code = 0;
+      const next = plan(dispatch.queue, taskTargets(readTasks(path)), Date.now(), () => false);
+      expect(next.start).toEqual([]);
+      expect(next.queue[primary.id]).toBeUndefined();
+      expect(targets()).toEqual([]);
+      for (let count = 1; count <= 5; count++) {
+        const rows = readTasks(path);
+        expect(rows[1]).toMatchObject({ question: "q", rechecks: count, evaluated_activity: at });
+        expect(closeBlocker(rows, primary.id)).toContain(member.id);
+        rows[1]!.rechecked_at = now;
+        writeTasks(path, rows);
+        expect(targets()).toEqual([]);
+        closeStale(path);
+      }
+      expect(readTasks(path)[1]!.ball).toBe("human");
+      expect(closeBlocker(readTasks(path), primary.id)).toContain(member.id);
+      expect(targets()).toEqual([]);
+    });
+  });
+  it("retains questions and their reply or review obligations", () => {
+    for (const debt of [{ owes: { to: primary.id, since: at } }, { review_pending: true }]) {
+      withTasks([primary, { ...restartRecheck(member, now), rechecks: 5, ...debt }], path => {
+        closeStale(path);
+        const rows = readTasks(path);
+        expect(rows[1]).toMatchObject({ ...debt, ball: "human", question: "q" });
+        expect(closeBlocker(rows, primary.id)).toContain(member.id);
+        expect(taskTargets(rows)).toEqual([]);
+      });
+    }
+  });
+  it("linking a conversation assigns the debt and revives the ticket before the next record", () => {
+    withTasks([primary, { ...member, links: [], ball: "mine", question: undefined, options: undefined }], path => {
+      expect(run(path, "link", member.id, primary.url).exitCode).toBe(0);
+      const rows = readTasks(path);
+      expect(rows[1].owes?.to).toBe(primary.id);
+      expect(rows[0].ball).toBe("mine");
+      expect(run(path, "record", member.id, "--seen", groupVersion(rows, member.id), "--ball", "theirs", "--follow-up", later).exitCode).toBe(0);
+      const next = readTasks(path);
+      expect(taskTargets(next).map(t => t.url)).toEqual([primary.id]);
+      expect(closeBlocker(next, primary.id)).toContain(member.id);
+      expect(merge(next, [{ ...primary, activity: later }], later).rows[0].ball).toBe("mine");
+    });
+  });
 });

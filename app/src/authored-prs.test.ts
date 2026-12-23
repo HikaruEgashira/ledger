@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as store from "./lib/store.ts";
-import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, type Reviewers } from "./authored-prs.ts";
+import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, withThreadBlocker, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({
@@ -162,6 +162,8 @@ test("stackPlan merges stacked PRs only together from the top", () => {
   const all = [a, b, c];
   expect(stackPlan(pr(9, "main", "x"), [pr(9, "main", "x")])).toEqual({ kind: "single" });
   expect(stackPlan(a, all).kind).toBe("skip");
+  const fork = [a, b, pr(4, "a", "d")];
+  for (const member of fork) expect(stackPlan(member, fork)).toMatchObject({ kind: "skip", reason: "stack branches (not linear)" });
   expect(stackPlan(b, all).kind).toBe("skip");
   expect(stackPlan(c, all)).toEqual({ kind: "stack", top: c, members: [a, b, c] });
   expect(stackPlan(c, [{ ...a, changed_files: 0 }, b, c]).kind).toBe("skip");
@@ -357,6 +359,9 @@ test("a park ends at its follow-up time with a new job key, and backs off when p
   expect(responded(row, {}, due)).toBe(false);
   expect(authoredTargets([row], {}, {}, due)[0]!.updated).not.toBe(authoredTargets([row], {})[0]!.updated);
   expect(wait(park(ledger, "u", "waits: approval"))).toBe(4);
+  const afterComment = { ...row, commented_at: new Date(Date.now() + 10).toISOString() };
+  store.setRows(ledger, [afterComment]);
+  expect(wait(park(ledger, "u", "waits: approval"))).toBe(2);
 });
 
 test("parks without a follow-up time fall due from when they were set, except a human's Hold", () => {
@@ -421,4 +426,131 @@ test("a park outlives GitHub recomputing the conflict on the same head", () => {
   expect(toRow(keepConflict(live("UNKNOWN", "UNKNOWN"), prev), "").reason).toBe("conflicting");
   expect(toRow(keepConflict(live("UNKNOWN", "UNKNOWN", "b"), prev), "").reason).not.toBe("conflicting");
   expect(toRow(keepConflict(live("MERGEABLE", "CLEAN"), prev), "").reason).toBe("mergeable");
+});
+
+import { reRequest, workerPark } from "./authored-prs.ts";
+test("an answered review goes back to its reviewer before a worker may wait for approval", () => {
+  const path = pj(mkdtempSync(pj(tmpdir(), "rereq-")), "authored_prs");
+  const url = "https://github.com/acme/app/pull/1";
+  const by = (login: string, state: string) => ({ state, submittedAt: "2026-01-01T00:00:00Z", comments: { totalCount: 0 }, author: { __typename: "User", login } });
+  const requested: string[] = [], posts: string[][] = [];
+  const live = () => ({ url, number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "h", author: { login: "me" }, repository: { nameWithOwner: "acme/app" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED",
+    latestReviews: { nodes: [by("alice", "COMMENTED"), by("bob", "APPROVED")] }, reviewRequests: { nodes: requested.map((login) => ({ requestedReviewer: { __typename: "User", login } })) } });
+  const run = (a: string[]) => {
+    if (a[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: live() } } });
+    if (a[1] === "--paginate") return JSON.stringify([[], [{ event: "review_requested", requested_reviewer: { login: "alice" } }]]);
+    posts.push(a);
+    requested.push("alice");
+    return "";
+  };
+  const view = () => ({ live: live(), viewer: "me", defaultMethod: "SQUASH" });
+  expect(() => workerPark(path, url, "waits: approval", run)).toThrow("re-request");
+  expect(readParked(path)[url]).toBeUndefined();
+  for (const note of ["本番環境の承認待ち", "waits: deployment approval"])
+    expect(workerPark(path, url, note, run).note).toBe(note);
+  // Waiting on someone else is still a park.
+  expect(workerPark(path, url, "waits: infra team to confirm the upgrade", run).head).toBe("h");
+  expect(() => reRequest(path, url, run, () => ({ ...view(), viewer: "other" }))).toThrow("authored by the viewer");
+  for (const history of ["[]", "broken", '[[{"event":"review_requested","requested_team":{"slug":"alice"}}]]']) {
+    const volunteer = (a: string[]) => a[1] === "--paginate" ? history : run(a);
+    reRequest(path, url, volunteer, view);
+    expect(workerPark(path, url, "waits: approval", volunteer).head).toBe("h");
+  }
+  expect(posts).toEqual([]);
+  const rejected = (a: string[]) => {
+    if (a[1] === "-X") throw new Error("HTTP 422");
+    return run(a);
+  };
+  reRequest(path, url, rejected, view);
+  expect(workerPark(path, url, "waits: PR approval", rejected).note).toContain("failed");
+  expect(responded(readAuthored(path)[0]!, {}, readParked(path))).toBe(true);
+  reRequest(path, url, run, view);
+  expect(posts).toEqual([["api", "-X", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice"]]);
+  expect(readAuthored(path)[0]).toMatchObject({ status: "mine_review_requested", pending_reviewers: ["alice"] });
+  reRequest(path, url, run, view);
+  expect(posts).toHaveLength(1);
+  expect(workerPark(path, url, "waits: approval", run).note).toBe("waits: approval");
+});
+
+import { merge } from "./authored-prs.ts";
+test("retry transient auto-merge failures after cooldown, using fresh mergeability and owner intent", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "enable-")), path = pj(dir, "authored_prs");
+  const failures = pj(dir, "authored_auto_merge_failed");
+  const live = { url: "u", number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "a", author: { login: "me" },
+    repository: { nameWithOwner: "o/r", defaultBranchRef: { name: "main" } }, baseRefName: "main", headRefName: "topic",
+    mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED" };
+  writeAuthored(path, [toRow(live, "")]);
+  store.setMap(failures, { u: "a" });
+  let error = "timeout", extra = {};
+  const writes: string[][] = [];
+  const run = (args: string[]) => {
+    if (args[0] === "api") return JSON.stringify({ data: { viewer: { login: "me" }, repository: { viewerDefaultMergeMethod: "SQUASH", pullRequest: { ...live, ...extra } } } });
+    writes.push(args);
+    if (error) throw new Error(error);
+    return "";
+  };
+  const tick = () => merge(path, [], true, run);
+  for (error of ["timeout", "Pull request is in clean status"]) {
+    expect(tick()).toBe(1);
+    expect(store.map(failures).u.retryAt).toBeGreaterThan(Date.now());
+    expect(tick()).toBe(0);
+    store.setMap(failures, { u: { head: "a", retryAt: Date.now() - 1 } });
+  }
+  expect(writes).toHaveLength(2);
+  error = "Auto-merge is not allowed for this repository";
+  expect(tick()).toBe(1);
+  expect(store.map(failures).u.retryAt).toBeNull();
+  tick();
+  expect(writes).toHaveLength(3);
+  error = "";
+  live.mergeStateStatus = "CLEAN";
+  writeAuthored(path, [toRow(live, "")]);
+  extra = { timelineItems: { nodes: [{ __typename: "AutoMergeDisabledEvent", actor: { login: "me" } }] } };
+  tick();
+  extra = { headRefOid: "b" };
+  tick();
+  extra = {};
+  expect(writes).toHaveLength(3);
+  tick();
+  expect(writes.at(-1)).toEqual(["pr", "merge", "u", "--squash", "--match-head-commit", "a"]);
+  park(path, "u", "Hold", true);
+  tick();
+  expect(writes).toHaveLength(4);
+});
+
+import { decidePending } from "./authored-prs.ts";
+test("replacing a question on the same head rejects old choices before close or save, including legacy rows", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "question-")), path = pj(dir, "authored_prs");
+  const rows = [arow({})];
+  writeAuthored(path, rows);
+  const ask = (reason: string) => {
+    store.setMap(pj(dir, "authored_dispatched"), { u: { head: "h", reason, at: "t" } });
+    return pendingDecisions(rows, readDispatched(path), {})[0]!.question_id!;
+  };
+  const old = ask("first"), next = ask("second");
+  let closed = 0;
+  const answer = (id: string) => decidePending(path, "u", "h", id, CLOSE, false, () => closed++);
+  for (const id of ["", old]) expect(() => answer(id)).toThrow("stale");
+  expect(closed).toBe(0);
+  expect(readDecisions(path)).toEqual({});
+  expect(() => decidePending(path, "u", "h", next, CLOSE, false, () => { throw new Error("failed close"); })).toThrow("failed close");
+  expect(readDecisions(path)).toEqual({});
+  expect(answer(next).question).toBe("second");
+  expect(() => answer(next)).toThrow("stale");
+  expect(closed).toBe(1);
+});
+
+test("approved PRs with a stale base or an outstanding thread return to the author", () => {
+  const approved = { ...base, url: "u", number: 1, repository: { nameWithOwner: "o/r" }, headRefOid: "h",
+    latestReviews: { nodes: [{ author: { login: "a" }, state: "APPROVED", authorCanPushToRepository: true }] } };
+  const pages = { nodes: [{ isResolved: true }], pageInfo: { hasNextPage: true, endCursor: "c" } };
+  const live = withThreadBlocker({ ...approved, reviewThreads: pages }, () => JSON.stringify({ data: { repository: {
+    pullRequest: { headRefOid: "h", reviewThreads: { nodes: [{ id: "t", isResolved: false }] } } } } }));
+  const row = toRow(live, "");
+  expect(row).toMatchObject({ reason: "unresolved_threads", unresolved_thread: "t", status: "mine_changes_requested" });
+  expect(authoredTargets([row], {})).toHaveLength(1);
+  expect(toRow({ ...approved, mergeStateStatus: "BEHIND" }, "")).toMatchObject({ reason: "behind", status: "mine_changes_requested" });
+  for (const old of [approved, { ...approved, reviewThreads: { nodes: [{ isResolved: true }] } }])
+    expect(toRow(old, "")).toMatchObject({ reason: "blocked", status: "mine_review_requested" });
+  expect(toRow({ ...live, mergeStateStatus: "CLEAN" }, "").reason).toBe("mergeable");
 });

@@ -11,7 +11,7 @@ import { localConfig } from "./lib/org.ts";
 import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib/sources.ts";
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
 import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
-import { withLedgerLock } from "./lib/util.ts";
+import { stableStringify, withLedgerLock } from "./lib/util.ts";
 import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
 
@@ -61,6 +61,7 @@ export interface TaskRow {
   followed_activity?: string;
   follow_ups?: number;
   question?: string;
+  question_id?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
   /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
@@ -69,7 +70,7 @@ export interface TaskRow {
   recheck_streak?: number;
   /** Source activity seen at the last recheck. */
   recheck_activity?: string;
-  /** Only an explicit worker check starts the bounded sequence for this question and activity. */
+  /** Only an explicit worker check starts the rechecks for this question and activity. */
   evaluated_activity?: string;
   /** Recheck rounds, including unchanged intervals after the worker's evaluation. */
   rechecks?: number;
@@ -86,6 +87,9 @@ export interface TaskRow {
   reviews?: string[];
   /** Task activity the review ledger last received: newer activity naming the same PRs is a re-request. */
   reviews_activity?: string;
+  /** Independent of ball, so a timer, a source update or a member answer cannot consume a review. */
+  review_pending?: boolean;
+  progress_at?: string;
   /** A reply is owed in this member's own thread since it was grouped into `to` (formal/Formal/Group.lean). */
   owes?: { to: string; since: string };
   /** The owed reply as posted: its permalink and the merged PRs or evidence of resolution without a PR. */
@@ -165,7 +169,13 @@ export function readTaskEvents(path = TASK_LEDGER): TaskLifecycleEvent[] {
   return store.rows<TaskLifecycleEvent>(eventsPath(path));
 }
 export function writeTasks(path: string, rows: TaskRow[]): void {
-  const events = lifecycleEvents(readTasks(path), rows, new Date().toISOString());
+  const previous = readTasks(path), at = new Date().toISOString();
+  const events = lifecycleEvents(previous, rows, at);
+  const by = new Map(previous.map(r => [r.id, r]));
+  for (const r of rows) {
+    const old = by.get(r.id);
+    if (old && stableStringify(workState(r)) !== stableStringify(workState(old))) r.progress_at = at;
+  }
   store.append(eventsPath(path), ...events);
   rows.sort((a, b) => a.id.localeCompare(b.id));
   store.setRows(path, rows, (r) => r.id);
@@ -234,7 +244,10 @@ export function newer(next: string, prev: string): boolean {
 /** A thread stays keyword-only until any non-keyword search sees it; a keyword hit never marks a thread that involves me. */
 export const keepVia = (old: TaskRow, i: Incoming): "keyword" | undefined => (old.via === "keyword" && i.via === "keyword" ? "keyword" : undefined);
 
-const awaitingReviews = (r: TaskRow) => !!r.review_asks?.length || (r.ball === "theirs" && !!r.reviews?.length);
+const awaitingReviews = (r: TaskRow) => !!r.review_asks?.length || (!!r.reviews?.length && (r.review_pending ?? r.ball === "theirs"));
+const answeredQuestion = (r: TaskRow) => r.ball === "human" && r.answer && r.answer.choice !== HOLD;
+const outstanding = (r: TaskRow) => awaitingReviews(r) || r.owes || r.wait_for || r.ball === "human";
+const workState = ({ synced_at, progress_at, ...state }: TaskRow) => state;
 
 export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { rows: TaskRow[]; changed: string[] } {
   const by = new Map(rows.map((r) => [r.id, r]));
@@ -246,7 +259,7 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
     if (!old) {
       by.set(i.id, { ...i, ...follow, intake_at: now, synced_at: now });
       changed.push(i.id);
-    } else if (old.ball === "human" && !old.answer) {
+    } else if (old.ball === "human") {
       // Keep the question visible even if sync classifies the new message as done.
       if (newer(i.activity, old.activity)) {
         by.set(i.id, { ...old, title: i.title, activity: i.activity, summary: i.summary, prs: i.prs ?? old.prs,
@@ -254,15 +267,22 @@ export function merge(rows: TaskRow[], incoming: Incoming[], now: string): { row
           evaluated_activity: undefined, recheck_streak: 0, rechecked_at: undefined });
         changed.push(i.id);
       } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now });
-    } else if (i.ball === "done" && awaitingReviews(old)) {
+    } else if (i.ball === "done" && (awaitingReviews(old) || old.owes || old.wait_for)) {
       by.set(i.id, { ...old, title: i.title, synced_at: now });
     } else if (newer(i.activity, old.activity)) {
       // A new message is the counterpart moving: drop a stale question and follow-up timer.
-      by.set(i.id, { ...old, ...i, via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, wait_for: undefined, ...follow, synced_at: now });
+      by.set(i.id, { ...old, ...i, ...(awaitingReviews(old) ? { review_pending: true } : {}), via: keepVia(old, i), question: undefined, options: undefined, answer: undefined, follow_up_at: undefined, ...follow, ...(old.wait_for ? { wait_for: old.wait_for, follow_up_at: old.follow_up_at ?? now } : {}), synced_at: now });
       changed.push(i.id);
     } else by.set(i.id, { ...old, title: i.title, via: keepVia(old, i), synced_at: now, ...(i.ball === "done" && !old.owes ? { ball: "done" as Ball } : {}) });
   }
-  return { rows: [...by.values()], changed };
+  const next = [...by.values()];
+  const prior = new Map(rows.map(r => [r.id, r]));
+  const blocked = blockedPrimaries(next);
+  for (const r of next) {
+    const old = prior.get(r.id);
+    if (r.ball === "done" && blocked.has(r.id) && old && old.ball !== "done") Object.assign(r, { ball: old.ball, follow_up_at: old.follow_up_at, wait_for: old.wait_for });
+  }
+  return { rows: next, changed };
 }
 
 export interface TaskTarget {
@@ -311,11 +331,8 @@ export function groupVersion(rows: TaskRow[], id: string): string {
   const g = groups(rows).get(id);
   if (!g) throw new Error(`not in tasks: ${id}`);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const inputs = [g.primary, ...g.members].map((key) => {
-    const r = byId.get(key)!;
-    return [key, r.activity, r.question, r.options, r.answer?.at, r.owes?.since];
-  });
-  return new Bun.CryptoHasher("sha256").update(JSON.stringify(inputs)).digest("hex");
+  const inputs = [g.primary, ...g.members].map(key => workState(byId.get(key)!));
+  return new Bun.CryptoHasher("sha256").update(stableStringify(inputs)).digest("hex");
 }
 
 function requireSeen(rows: TaskRow[], id: string, seen?: string): void {
@@ -330,27 +347,23 @@ export const QUIET_MS = 10 * 60_000;
 /** An unanswered question is read again this long after it was asked: the source may have settled it without me. */
 export const RECHECK_MS = 2 * 86_400_000;
 const recheckMs = (r: TaskRow) => RECHECK_MS * 2 ** Math.min(r.recheck_streak ?? 0, 3);
-/** Rechecks before a still-open human task is given up as stale, so evaluation ends (Autonomy.lean `staleBound`). */
-export const STALE_EVALS = 3;
 const unread = (r: TaskRow) => r.recheck_activity !== undefined && r.recheck_activity !== r.activity;
 // Older rows can include automatic ticks but no evidence that a worker evaluated this question.
 const rounds = (r: TaskRow) => !unread(r) && r.evaluated_activity === r.activity ? r.rechecks ?? 0 : 0;
 const waitingHuman = (r: TaskRow, now: number) => r.ball === "human" && !r.answer && !r.blocked_on &&
   (unread(r) ? !(now - activityMs(r.activity) < QUIET_MS) : !(Date.parse(r.rechecked_at ?? "") > now - recheckMs(r)));
-export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now) && rounds(r) < STALE_EVALS;
+export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now);
 /** A fresh linked conversation or outstanding reply still needs the primary. */
-function idlePrimaries(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
+function idleQuestions(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
   const gs = groups(rows), byId = new Map(rows.map((r) => [r.id, r]));
-  return rows.filter((r) => due(r) && isPrimary(gs, r.id) &&
-    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.ball === "mine" || byId.get(m)?.owes)).map((r) => r.id);
+  return rows.filter((r) => due(r) && (!isPrimary(gs, r.id) ||
+    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.ball === "mine" || outstanding(byId.get(m)!)))).map((r) => r.id);
 }
-export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
-  idlePrimaries(rows, (r) => waitingHuman(r, now) && rounds(r) >= STALE_EVALS && !awaitingReviews(r) && !r.owes);
 /** Only an unchanged question already read by a worker can advance without another one. */
 export const quietRecheck = (r: TaskRow, now = Date.now()) => recheckDue(r, now) && rounds(r) > 0;
 /** Due rechecks of unchanged sources, recorded without a worker (members with fresh activity still wake the primary). */
 export const quietRechecks = (rows: TaskRow[], now = Date.now()) =>
-  idlePrimaries(rows, (r) => quietRecheck(r, now));
+  idleQuestions(rows, (r) => quietRecheck(r, now));
 /** One round after an explicit evaluation or during a later unchanged interval. */
 export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
   ...r,
@@ -363,15 +376,16 @@ export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
 export function dispatchQuestion(r: TaskRow, question: string, options: string[], at: string): TaskRow {
   if (r.ball === "human" && !r.answer && r.question === question &&
       JSON.stringify(r.options ?? []) === JSON.stringify(options)) return r;
-  return { ...r, ball: "human", question, options, answer: undefined, follow_up_at: undefined,
+  return { ...r, ball: "human", question, question_id: crypto.randomUUID(), options, answer: undefined, follow_up_at: undefined,
     rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
 }
 
-const memberDue = (r: TaskRow, now: number) => !r.blocked_on && !awaitingReviews(r) &&
-  (r.ball === "mine" || !!(r.owes && r.follow_up_at && Date.parse(r.follow_up_at) <= now));
+const needsRead = (r: TaskRow, now: number) => recheckDue(r, now) && !quietRecheck(r, now);
+const memberDue = (r: TaskRow, now: number) => !r.blocked_on && (answeredQuestion(r) || needsRead(r, now) ||
+  (r.ball === "mine" && !awaitingReviews(r)) || (r.ball === "theirs" && !!(r.wait_for || (r.owes && !awaitingReviews(r))) &&
+    (!r.follow_up_at || Date.parse(r.follow_up_at) <= now)));
 
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
-  // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
   const rows = inScope(all, now, true);
   const out: TaskTarget[] = [];
   const gs = groups(rows);
@@ -379,10 +393,11 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   for (const r of rows) {
     if (!isPrimary(gs, r.id) || r.blocked_on) continue; // a member is worked through its primary; a blocked one waits for its connector
     const members = gs.get(r.id)!.members.map((m) => byId.get(m)!);
-    const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
-    const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
+    const due = r.ball === "theirs" && (r.follow_up_at ? Date.parse(r.follow_up_at) <= now : !!r.wait_for);
+    const answered = [r, ...members].find(m => !m.blocked_on && answeredQuestion(m))?.answer;
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply once resolved).
     const owed = members.some((m) => memberDue(m, now));
+    const reads = members.filter(m => needsRead(m, now)).map(m => [m.id, m.rechecked_at, m.question]);
     const fresh = [r, ...members].filter((m) => m.ball === "triage" && !m.blocked_on);
     const recheck = recheckDue(r, now) && !(quietRecheck(r, now) && !fresh.length && !owed);
     if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
@@ -390,24 +405,29 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     // A review ask that already names its PR is complete, so it is read at once.
     const asked = fresh.some((m) => m.axis === "review" && !m.for && m.prs?.length);
     if (r.ball !== "mine" && !due && !answered && !owed && !asked && !recheck && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
-    const activity = JSON.stringify([r, ...members].map((m) => [m.id, m.activity]));
+    const activity = JSON.stringify([r, ...members].map((m) => [m.id, m.activity, m.answer?.at, m.review_pending, m.owes?.since, m.ball, m.wait_for, m.wait_for && m.follow_up_at]));
     out.push({
       url: r.id,
       kind: "task",
-      ...(answered && r.answer ? { decision: { at: r.answer.at, by: r.answer.by } } : {}),
+      ...(answered ? { decision: { at: answered.at, by: answered.by } } : {}),
       // Watched people's tasks only ever get read and dispatched, so they route as their own scope.
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
       head: activity,
-      updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : ""].join("|"),
+      updated: [r.ball, due ? r.follow_up_at : "", answered?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : reads.length ? JSON.stringify(reads) : ""].join("|"),
       priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
-      trigger: [activity, r.answer?.at ?? ""].join("|"),
+      trigger: [activity, answered?.at ?? ""].join("|"),
     });
   }
   return out;
 }
 
+// Legacy rows have no UUID. Bind their displayed version to the stored question and answer.
+const taskQuestionId = (r: TaskRow) =>
+  Bun.SHA256.hash(JSON.stringify([r.id, r.question_id, r.question, r.options, r.answer?.at]), "hex");
+
 export interface PendingTask {
+  question_id: string;
   id: string;
   url: string;
   source: Source;
@@ -418,10 +438,9 @@ export interface PendingTask {
   held: boolean;
 }
 export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
-  const rows = inScope(all, now);
-  const gs = groups(rows);
+  const rows = inScope(all, now, true);
   return rows
-    .filter((r) => isPrimary(gs, r.id) && r.ball === "human" && r.question && (!r.answer || r.answer.choice === HOLD))
+    .filter((r) => r.ball === "human" && r.question && (!r.answer || r.answer.choice === HOLD))
     .map((r) => ({
       id: r.id,
       url: r.url,
@@ -429,6 +448,7 @@ export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
       axis: r.axis,
       title: r.title,
       question: r.question!,
+      question_id: taskQuestionId(r),
       options: [...new Set([...(r.options ?? []), RETRY, HOLD])],
       held: r.answer?.choice === HOLD,
     }));
@@ -440,10 +460,24 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow, worker?: {
   const i = rows.findIndex((r) => r.id === id);
   if (i < 0) throw new Error(`not in tasks: ${id}`);
   if (worker) requireSeen(rows, id, worker.seen);
+  const before = rows[i]!;
+  if (worker?.closing && awaitingReviews(before)) throw new Error(id + " is awaiting review ledger verdicts");
   const covered = worker?.cover ? new Set(groups(rows).get(id)?.members) : undefined;
-  rows[i] = f(rows[i]!);
+  rows[i] = f(before);
+  if (awaitingReviews(before) && before.reviews?.length) rows[i]!.review_pending = true;
+  const current = rows[i]!;
+  if (current.links !== before.links || worker?.cover) {
+    const group = groups(rows).get(id)!;
+    if (group.primary !== id && before.ball !== "done" && owesReply(current, storedAsked(path))) {
+      const now = new Date().toISOString();
+      current.owes = { to: group.primary, since: current.owes?.since ?? now };
+      const primary = rows.find(r => r.id === group.primary)!;
+      if (primary.ball === "done" || (primary.ball === "theirs" && !awaitingReviews(primary) && !before.owes)) primary.ball = "mine";
+    }
+  }
   const next = covered ? settleMembers(rows, id, new Date().toISOString(), storedAsked(path), covered) : rows;
   if (worker?.closing) {
+    if (groups(next).get(id)?.members.some(m => !covered?.has(m))) throw new Error("read the newly linked group before closing");
     const blocked = closeBlocker(next, id);
     if (blocked) throw new Error(blocked);
   }
@@ -453,9 +487,10 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow, worker?: {
 }
 
 export const historyPath = (ledger: string) => join(dirname(ledger), "task_decisions");
-export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human"): TaskRow {
+export function decideTask(path: string, id: string, choice: string, custom = false, by: "human" | "auto" = "human", questionId?: string): TaskRow {
   return update(path, id, (r) => {
-    if (r.ball !== "human" || !r.question) throw new Error("question is stale");
+    if (r.ball !== "human" || !r.question || (questionId !== undefined &&
+        (questionId !== taskQuestionId(r) || (r.answer && r.answer.choice !== HOLD)))) throw new Error("question is stale");
     const allowed = [...(r.options ?? []), RETRY, HOLD];
     const c = choice.trim();
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
@@ -614,17 +649,12 @@ export function ignoreReason(r: TaskRow, counterparts: Set<string> = ignoredCoun
   if (r.for && r.ball === "theirs") return "watched_theirs";
   // An item I filed that nobody owns is my own backlog, not a wait: follow-ups have nobody to nudge.
   if (r.axis === "respond" && r.ball === "theirs" && !r.wait_for && UNASSIGNED.has(r.counterpart.trim())) return "unassigned_own";
-  // Nobody moved the source for a while: an unanswered question goes quiet until the next activity revives it (waits on them close via staleDone).
+  // Nobody moved the source for a while: an unanswered question goes quiet until the next activity revives it.
   const t = latest;
   const waiting = r.ball === "human" && (!r.answer || r.answer.choice === HOLD);
   if (stale && waiting && t < now - stale * 86_400_000) return "stale";
   return null;
 }
-/** Days a wait on them may sit without source activity before it closes as done, config `task_theirs_done_days`; 0 = off. */
-const theirsDoneDays = () => {
-  const v: unknown = localConfig().task_theirs_done_days;
-  return typeof v === "number" && v > 0 ? v : 0;
-};
 /** Newest activity per group primary; owed work (mine, triage) counts as now. */
 function groupLatest(rows: TaskRow[]): (id: string) => number {
   const gs = groups(rows), latest = new Map<string, number>();
@@ -634,12 +664,11 @@ function groupLatest(rows: TaskRow[]): (id: string) => number {
   }
   return (id) => latest.get(gs.get(id)!.primary) ?? NaN;
 }
-/** Waits on them whose whole group has not moved for `days`: nobody is answering, so the wait closes; new activity reopens it. */
-export function staleDone(rows: TaskRow[], now = Date.now(), days = theirsDoneDays()): string[] {
-  if (!days) return [];
-  const latest = groupLatest(rows);
-  return rows.filter((r) => r.source !== "host-resource" && r.ball === "theirs" && !awaitingReviews(r) && !r.wait_for && !r.owes && latest(r.id) < now - days * 86_400_000).map((r) => r.id);
+function blockedPrimaries(rows: TaskRow[]): Set<string> {
+  const gs = groups(rows);
+  return new Set(rows.filter(r => outstanding(r) && !isPrimary(gs, r.id)).map(r => gs.get(r.id)!.primary));
 }
+
 // Ignored rows stay in the ledger (dedupe; a change in owner or ball brings them back) but leave the inbox.
 const inScope = (rows: TaskRow[], now = Date.now(), keepStale = false) => {
   const cp = ignoredCounterparts(), days = staleDays();
@@ -713,10 +742,12 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
 export function settleReviews(rows: TaskRow[], ledgerRows: Record<string, any>[], now: string): string[] {
   const out: string[] = [];
   for (const r of rows) {
-    if (r.ball !== "theirs" || !r.reviews?.length || r.review_asks?.length) continue;
+    if (!awaitingReviews(r) || !r.reviews?.length || r.review_asks?.length || r.ball === "human") continue;
     const verdict = reviewVerdict(r.reviews, ledgerRows);
     if (!verdict) continue;
-    if (!r.review_asked_by) {
+    r.review_pending = false;
+    r.progress_at = now;
+    if (!r.review_asked_by && !r.owes && !r.wait_for && !blockedPrimaries(rows).has(r.id)) {
       Object.assign(r, { ball: "done", follow_up_at: undefined, note: "依頼の引用がないレビューは報告しない", reviews_activity: r.activity, synced_at: now });
       continue;
     }
@@ -730,9 +761,9 @@ export function linkReviews(r: TaskRow, prs: string[], now: string): boolean {
   if (!prs.length) return false;
   const fresh = prs.filter((u) => !(r.reviews ?? []).includes(u));
   Object.assign(r, {
-    axis: "review", ball: "theirs", reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])], reviews_activity: r.activity,
+    axis: "review", ball: "theirs", review_pending: true, reviews: [...(r.reviews ?? []), ...fresh], links: [...new Set([...(r.links ?? []), ...fresh])], reviews_activity: r.activity,
     review_asks: (r.review_asks ?? []).filter((u) => !prs.includes(u)),
-    follow_up_at: new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: fresh.length ? "レビュー台帳へ連携" : "再レビュー依頼をレビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
+    follow_up_at: r.wait_for ? r.follow_up_at ?? now : new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString(), note: fresh.length ? "レビュー台帳へ連携" : "再レビュー依頼をレビュー台帳へ連携", question: undefined, options: undefined, answer: undefined,
   });
   if (!r.review_asks?.length) delete r.review_asks;
   return true;
@@ -743,7 +774,8 @@ export function dropOwnedReviews(r: TaskRow, skipped: string[], now: string): bo
   if (!skipped.length) return false;
   r.review_asks = (r.review_asks ?? []).filter((u) => !skipped.includes(u));
   if (!r.review_asks.length) delete r.review_asks;
-  if (!r.review_asks && !r.reviews?.length) Object.assign(r, { ball: "done", follow_up_at: undefined, note: "他チームにレビュー割当済み", synced_at: now });
+  if (!r.review_asks && !r.reviews?.length) delete r.review_pending;
+  if (!r.review_asks && !r.reviews?.length && !r.owes && !r.wait_for && r.ball !== "human") Object.assign(r, { ball: "done", follow_up_at: undefined, note: "他チームにレビュー割当済み", synced_at: now });
   return true;
 }
 /** Team slugs (config `task_review_owner_teams`) whose request on a PR makes it not mine. */
@@ -751,7 +783,8 @@ const ownerTeams = () => {
   const v: unknown = localConfig().task_review_owner_teams;
   return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === "string").map((k) => k.toLowerCase()) : []);
 };
-export const owedReviews = (r: TaskRow): string[] => (!r.for && !r.via ? r.review_asks ?? [] : []);
+const canRequestReview = (r: TaskRow) => !r.for && !r.via && r.involved !== false && r.ball !== "human" && !r.blocked_on;
+export const owedReviews = (r: TaskRow): string[] => canRequestReview(r) ? r.review_asks ?? [] : [];
 function intakeFromTasks(path: string, only?: string): void {
   for (const r of readTasks(path)) {
     if (only && r.id !== only) continue;
@@ -761,15 +794,19 @@ function intakeFromTasks(path: string, only?: string): void {
     for (const f of res.failed) console.error(`review-intake-failed\t${r.id}\t${f}`);
     for (const u of res.skipped) console.log(`review-owned-elsewhere\t${r.id}\t${u}`);
     if (!res.asked.length && !res.skipped.length) continue;
-    withLedgerLock(path, () => {
+    const linked = withLedgerLock(path, () => {
       const all = readTasks(path);
       const x = all.find((y) => y.id === r.id);
       const now = new Date().toISOString();
-      const dropped = x ? dropOwnedReviews(x, res.skipped, now) : false;
-      const linked = x ? linkReviews(x, res.asked, now) : false;
-      if (dropped || linked) writeTasks(path, all);
+      if (!x || x.activity !== r.activity || x.review_asked_by !== r.review_asked_by || !canRequestReview(x) ||
+          !owed.every(u => x.review_asks?.includes(u))) return false;
+      const dropped = dropOwnedReviews(x, res.skipped, now);
+      if (dropped && x.ball === "done" && blockedPrimaries(all).has(x.id)) x.ball = "mine";
+      const recorded = linkReviews(x, res.asked, now);
+      if (dropped || recorded) writeTasks(path, all);
+      return recorded;
     });
-    if (!res.asked.length) continue;
+    if (!linked || !res.asked.length) continue;
     console.log(`review-asked\t${r.id}\t${res.asked.join(",")}`);
   }
 }
@@ -778,10 +815,12 @@ function settleFromLedger(path: string): void {
   const ledger = withLedgerLock(DEFAULT_LEDGER, () => readLedger(DEFAULT_LEDGER));
   withLedgerLock(path, () => {
     const rows = readTasks(path);
+    const empty = rows.filter(r => r.review_pending && !r.reviews?.length && !r.review_asks?.length);
+    for (const r of empty) delete r.review_pending;
     const waiting = rows.filter(awaitingReviews);
     const done = settleReviews(rows, ledger, new Date().toISOString());
     // A silent settlement changes the row too, but has no worker notification.
-    if (waiting.some((r) => !awaitingReviews(r))) writeTasks(path, rows);
+    if (empty.length || waiting.some((r) => !awaitingReviews(r))) writeTasks(path, rows);
     for (const id of done) console.log(`review-settled\t${id}`);
   });
 }
@@ -802,24 +841,11 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
   return code;
 }
 
-function closeStale(path: string): void {
-  const days = theirsDoneDays();
+export function closeStale(path: string): void {
   withLedgerLock(path, () => {
     const { rows, released } = releaseUnasked(readTasks(path), storedAsked(path));
     if (released.length) writeTasks(path, rows);
     for (const id of released) console.log(`reply-released\t${id}`);
-  });
-  withLedgerLock(path, () => {
-    const rows = readTasks(path), ids = new Set(staleDone(rows, Date.now(), days));
-    if (!ids.size) return;
-    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, follow_up_at: undefined, note: `stale: ${days}日相手待ちのまま動きなし` } : r)));
-    for (const id of ids) console.log(`stale-done\t${id}`);
-  });
-  withLedgerLock(path, () => {
-    const rows = readTasks(path), ids = new Set(staleGaveUp(rows));
-    if (!ids.size) return;
-    writeTasks(path, rows.map((r) => (ids.has(r.id) ? { ...r, ball: "done" as Ball, question: undefined, options: undefined, note: `stale: 担当の評価後も新着・回答なし（再確認計${STALE_EVALS}回）` } : r)));
-    for (const id of ids) console.log(`stale-gave-up\t${id}`);
   });
   withLedgerLock(path, () => {
     const rows = readTasks(path), ids = new Set(quietRechecks(inScope(rows, Date.now(), true)));
@@ -845,10 +871,10 @@ export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: 
   const ms = new Set(g.members);
   const follow = new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString();
   return rows.map((r) => {
-    if (!ms.has(r.id) || (covered && !covered.has(r.id)) || r.blocked_on || r.ball === "done" || awaitingReviews(r)) return r;
+    if (!ms.has(r.id) || (covered && !covered.has(r.id)) || r.blocked_on || r.wait_for || r.ball === "done" || r.ball === "human" || awaitingReviews(r)) return r;
     if (r.owes && r.ball === "theirs" && Date.parse(r.follow_up_at ?? "") > Date.parse(now)) return r;
-    const base = { ...r, question: undefined, options: undefined };
-    return owesReply(r, asked)
+    const base = { ...r, question: undefined, options: undefined, answer: undefined };
+    return r.owes || owesReply(r, asked)
       ? { ...base, ball: "theirs" as Ball, owes: r.owes ?? { to: id, since: now }, follow_up_at: follow, note: `grouped into ${id}: 結果が出たらこのスレッドへ返信` }
       : { ...base, ball: "done" as Ball, owes: undefined, follow_up_at: undefined, note: `grouped into ${id}` };
   });
@@ -856,7 +882,8 @@ export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: 
 /** Reply debts recorded in threads where nobody asked me: dropped, and a member that only waited to reply closes. */
 export function releaseUnasked(rows: TaskRow[], asked: Asked): { rows: TaskRow[]; released: string[] } {
   const released = rows.filter((r) => r.owes && asked(r.id) === false).map((r) => r.id), ids = new Set(released);
-  const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" && !awaitingReviews(r) ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
+  const blocked = blockedPrimaries(rows);
+  const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" && !r.wait_for && !awaitingReviews(r) && !blocked.has(r.id) ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
   return { rows: next, released };
 }
 /** The exit probe and explicit check use the same completion predicate. */
@@ -866,8 +893,9 @@ function checkResult(rows: TaskRow[], id: string, now: number) {
   const members = new Set(g?.primary === id ? g.members : []);
   const pending = rows.some((m) => members.has(m.id) && !m.blocked_on &&
     (m.ball === "triage" || memberDue(m, now)));
-  const ok = settled(r) && !pending && !(r && recheckDue(r, now) && !quietRecheck(r, now)) &&
-    !(r?.ball === "theirs" && !r.blocked_on && Date.parse(r.follow_up_at ?? "") <= now);
+  // A scheduled wait can end this run even when it still blocks a new done record.
+  const ok = settled(r) && !pending && !(r && needsRead(r, now)) &&
+    !(r?.ball === "theirs" && !r.blocked_on && (r.follow_up_at ? Date.parse(r.follow_up_at) <= now : !!r.wait_for));
   return { ok, ball: r?.ball ?? "missing" };
 }
 
@@ -879,33 +907,52 @@ function evaluateGroup(path: string, id: string, seen?: string) {
     if (i < 0) return checkResult(rows, id, now);
     requireSeen(rows, id, seen);
     const r = rows[i]!;
-    if (recheckDue(r, now)) rows[i] = restartRecheck(r, at);
+    const g = groups(rows).get(id);
+    const read = new Set([id, ...(g?.primary === id && !r.blocked_on ? g.members : [])]);
+    let advanced = false;
+    for (const [j, m] of rows.entries()) {
+      if (!read.has(m.id) || !recheckDue(m, now)) continue;
+      rows[j] = restartRecheck(m, at);
+      advanced = true;
+    }
     const next = settled(rows[i]) && !r.blocked_on ? settleMembers(rows, id, at, storedAsked(path)) : rows;
-    if (rows[i] !== r || next.some((m, j) => m !== rows[j])) writeTasks(path, next);
+    if (advanced || next.some((m, j) => m !== rows[j])) writeTasks(path, next);
     return checkResult(next, id, now);
   });
 }
 /** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
 export function closeBlocker(rows: TaskRow[], id: string): string | null {
   const r = rows.find((x) => x.id === id);
+  if (r?.wait_for) return id + " is awaiting " + r.wait_for + " evidence";
   if (r && awaitingReviews(r)) return `${id} is awaiting review ledger verdicts`;
   if (r?.owes) return `${id} owes a reply in its thread: use \`reply ${id} --url <permalink> (--pr <merged PR> | --note <resolution evidence>)\``;
   const g = groups(rows).get(id);
+  if (g?.primary === id) {
+    for (const m of rows) {
+      if (!g.members.includes(m.id)) continue;
+      if (m.wait_for) return m.id + " is awaiting " + m.wait_for + " evidence";
+      if (awaitingReviews(m)) return m.id + " is awaiting review ledger verdicts";
+      if (m.ball === "human") return m.id + " has an outstanding question or answer";
+      if (m.ball === "triage" || m.ball === "mine") return m.id + " still needs work";
+    }
+  }
   const owed = g && g.primary === id ? g.members.filter((m) => rows.find((x) => x.id === m)?.owes) : [];
   return owed.length ? `members still owed a reply: ${owed.join(",")}` : null;
 }
 /** Group.lean `reply`: the permalink is in the member's own thread and every PR that answered it is merged (GitHub, read live). */
 export function applyReply(r: TaskRow, url: string, input: string[], merged: (pr: string) => boolean, now: string, note?: string): TaskRow {
+  if (r.ball === "human") throw new Error(r.id + " has an outstanding question or answer");
   if (!r.owes) throw new Error(`${r.id} owes no reply`);
   if (awaitingReviews(r)) throw new Error(`${r.id} is awaiting review ledger verdicts`);
   if (idFromUrl(url) !== r.id) throw new Error(`--url must be a message in ${r.id}'s thread: ${url}`);
   const prs = prUrls(input);
   if (input.some((pr) => !prUrls([pr]).length)) throw new Error("--pr must be a GitHub pull request URL");
   const evidence = note?.trim();
+  if (r.wait_for && !evidence) throw new Error("--note must document " + r.wait_for + " evidence");
   if (!prs.length && !evidence) throw new Error("--note must describe how the request was resolved without a PR");
   const open = prs.filter((u) => !merged(u));
   if (open.length) throw new Error(`not merged yet: ${open.join(",")}`);
-  return { ...r, ball: "done", owes: undefined, follow_up_at: undefined, replied: { url, at: now, prs, ...(evidence ? { note: evidence } : {}) }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
+  return { ...r, ball: "done", owes: undefined, wait_for: undefined, follow_up_at: undefined, replied: { url, at: now, prs, ...(evidence ? { note: evidence } : {}) }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
 }
 const ghMerged = (pr: string): boolean => {
   const x = Bun.spawnSync(["gh", "pr", "view", pr, "--json", "state", "-q", ".state"], { stdout: "pipe", stderr: "inherit" });
@@ -1037,6 +1084,7 @@ if (import.meta.main) {
   if (cmd === "record") {
     const ball = v.ball as Ball;
     if (!BALLS.includes(ball) || ball === "human" || ball === "triage") throw new Error("--ball must be mine|theirs|done (use dispatch for human)");
+    if (ball === "done" && !v.note?.trim()) throw new Error("record done requires --note with resolution evidence or a reason for ending the task");
     const axis = v.axis as Axis | undefined;
     if (axis && !["review", "respond"].includes(axis)) throw new Error("--axis must be review|respond");
     const wait = v["wait-for"];
@@ -1052,10 +1100,12 @@ if (import.meta.main) {
       console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
       process.exit(0);
     }
-    update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
+    update(path, id!, (r) => {
+      if (r.wait_for && r.wait_for !== wait && !v.note?.trim()) throw new Error("--note must document " + r.wait_for + " evidence");
+      return { ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
       wait_for: wait, ...(ball === "theirs" && !wait ? backoffFollowUp(r, fu!) : { follow_up_at: fu, followed_activity: undefined, follow_ups: undefined }),
-      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }),
-      { seen: v.seen, cover: true, closing: ball === "done" });
+      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() };
+    }, { seen: v.seen, cover: true, closing: ball === "done" });
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);
   }
@@ -1064,7 +1114,10 @@ if (import.meta.main) {
     if (!prs.length) throw new Error("--pr is required: the PRs you judged part of my conversation");
     const asked = (v.asked ?? "").trim();
     if (!asked) throw new Error("--asked is required: quote the message that asks me (by name or in my own exchange) for this review");
-    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])], review_asked_by: asked }), { seen: v.seen });
+    update(path, id!, (r) => {
+      if (!canRequestReview(r)) throw new Error("review requires an active task of your own; record an answer before handing off");
+      return { ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])], review_asked_by: asked };
+    }, { seen: v.seen });
     intakeFromTasks(path, id);
     process.exit(0);
   }

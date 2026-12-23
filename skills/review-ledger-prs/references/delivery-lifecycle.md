@@ -16,11 +16,9 @@ approved
 
 ## Deadlines and blockers
 
-Release waits expire seven days after the latest merge, correction or release start.
-A missing workflow suspends lookups for that identifier and goes to triage while correction is possible.
-A successful release or recovery starts the approved monitoring window at the later of observation and recording.
-There are three further days to supply evidence. Active recovery has no timeout.
-`delivery_abandoned` records a reason and time and does not establish successful delivery.
+A failure recorded before rollout stays in the backlog when a later success starts a new observation window. Its shared successor remains one investigation under the historical start limit.
+
+The seven-day release wait and three days after the monitoring window are investigation thresholds. Reconciliation continues for approved plans, including historical abandonments. A cancellation or skip without a successor after ten minutes calls for investigation. The queue reads outstanding work from `delivery.investigation` after reconciliation. An automatic investigator can verify read-only, record evidence, or open an Issue or corrective PR. Never execute a rollback, production change, merge or workflow rerun in that role.
 
 ## Required receipts
 
@@ -100,6 +98,8 @@ External releases use the same plan-bound identifier, environment, commit, URL,
 and evidence fields, but omit `release_attempt`.
 
 ### Observation
+
+When only observation is missing and the plan needs a source outside direct checks and GitHub Actions, the queue holds the investigation until evidence arrives or a matching read-only method is available in `delivery_observation_readers` in config/config.toml. Doctor reports the missing source. This setting documents an existing reader and grants no privileges. The automatic investigator has no AWS access. A pending incident, recovery, postmortem or unknown release still needs investigation.
 
 ```json
 {

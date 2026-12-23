@@ -548,4 +548,29 @@ theorem withdrawal_unknown_unless_exact (d s : Bool) :
 theorem withdrawal_standing_rejected :
     reconcileWithdrawal true true false true = .rejected := by rfl
 
+/-- A posted approval cannot suppress rereading invalidated evidence or permit a merge. -/
+def needsApprovalRead (localApproval currentEvidence : Bool) : Bool :=
+  localApproval && !currentEvidence
+
+def mergeVerified (localApproval currentEvidence sameActivity changesRequested : Bool) : Bool :=
+  localApproval && currentEvidence && sameActivity && !changesRequested
+
+theorem invalidated_approval (sameActivity changesRequested : Bool) :
+    needsApprovalRead true false = true ∧ mergeVerified true false sameActivity changesRequested = false := by
+  simp [needsApprovalRead, mergeVerified]
+
+theorem fresh_before_merge (a e u c : Bool) (h : mergeVerified a e u c = true) :
+    e = true ∧ u = true ∧ c = false := by
+  simp [mergeVerified] at h
+  exact ⟨h.1.1.2, h.1.2, h.2⟩
+
+/-- Only a definitive failure starts recovery. A superseded attempt leaves no final receipt. -/
+inductive ReleaseOutcome | succeeded | failed | cancelled | skipped
+def finalRelease : ReleaseOutcome → Option Bool
+  | .succeeded => some true
+  | .failed => some false
+  | .cancelled | .skipped => none
+
+theorem superseded_release : finalRelease .cancelled = none ∧ finalRelease .skipped = none := by decide
+
 end Formal.Review

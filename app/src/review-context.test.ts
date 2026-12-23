@@ -21,6 +21,16 @@ describe("review evidence", () => {
     expect(out).not.toContain("note T1");
     expect(out).toContain('"reviewRequests":["me","team:core","unknown"]');
   });
+  it("includes PR conversation and review bodies when revisiting an approval", () => {
+    const data = pr({ totalCount: 0, nodes: [] });
+    Object.assign(data.repository.pullRequest, {
+      comments: { totalCount: 1, nodes: [{ body: "new objection", updatedAt: now }] },
+      latestReviews: { nodes: [{ state: "CHANGES_REQUESTED", body: "fix this" }] },
+    });
+    const out = liveSection(data, now)!;
+    expect(out).toContain("new objection");
+    expect(out).toContain("fix this");
+  });
   it("never states a thread count it did not read in full", () => {
     expect(liveSection(pr({ totalCount: 101, nodes: [thread("T1", true)] }), now)).toContain("## Unresolved threads: unknown");
   });

@@ -14,11 +14,13 @@ Run from the repository root with `dangerouslyDisableSandbox` (launchctl and oth
 `bun skills/doctor/doctor.ts scan [--grace-hours N]` lists the company's own work (PRs in the configured org and work-tool tasks; other GitHub orgs are skipped) whose next move is ours and has had no progress for N hours (default 1):
 
 - `github`: an open PR directly requesting the user's review (from GitHub, not the ledger).
-- `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification`.
+- `ledger`: rows in `queued`, `error`, `recovering`, `approval_pending_verification` and outstanding delivery investigations.
 - `authored`: the user's PRs in `mine_changes_requested` / `mine_ready_to_merge`.
 - `task`: tasks with ball `triage`.
 
-An item counts as moving when its queue job is running, waits for a near retry, or finished after the item last changed. Everything else is printed as `stalled` with its facts (ledger status, last_error, queue job). Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for two cadences past its last start) and `worker_failing` (the runner failed several times in a row).
+A waiting job without a retry time ages from its enqueue time or last finish. Active holds and occupied worker slots defer the diagnosis. Running jobs, recent retries and jobs finished since the item last changed count as moving. For a shared delivery job, `stalled` lists all members once. Reviving any member resets the shared job unless it is still running. Also printed: `service` (serve not running under launchd), `job_stalled` (a scheduled sync that has not started for three cadences past its last start) and `worker_failing` (the runner failed several times in a row).
+
+A `delivery_read_access` fact identifies a missing observation reader. Keep the row unresolved and visible. Reviving the queue cannot supply the evidence.
 
 Intentional holds are skipped using the app's own predicates (`app/src/doctor-holds.ts`: draft, scope exclusion, approved at head, parked, dispatched to a human, merge loop). When you find a new intentional hold, add its predicate there rather than to the scan; a hold that leaves no trace the app can check is a bug.
 

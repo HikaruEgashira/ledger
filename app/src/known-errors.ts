@@ -30,7 +30,7 @@ export const KNOWN_ERRORS: KnownError[] = [
   {
     id: "outage",
     handling: "Host or GitHub unavailable; sync retries these rows on its own (UNAVAILABLE_RE).",
-    match: (r) => UNAVAILABLE_RE.test(err(r)),
+    match: (r) => !REPO_UNRESOLVED_RE.test(err(r)) && UNAVAILABLE_RE.test(err(r)),
   },
   {
     id: "evidence-artifact-missing",

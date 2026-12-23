@@ -23,25 +23,35 @@ def RELEASE_WAITING : List String := ["merged_waiting_release", "release_in_prog
 /-- scripts/review-sweep.ts RELEASE_TIMEOUT_HOURS -/
 def RELEASE_TIMEOUT_HOURS : Nat := 24
 
-/-- Local deliveryctl deadlines in minutes. Release success and recovery success
+/-- Investigation thresholds in minutes. They never terminate tracking. Release success and recovery success
 both start a fresh observation window. Active recovery has no deadline. -/
-def deliveryExpired (recovering : Bool) (elapsed : Nat) (window : Option Nat) : Bool :=
+def investigationOverdue (recovering : Bool) (elapsed : Nat) (window : Option Nat) : Bool :=
   !recovering && decide (elapsed > match window with
     | none => 7 * 1440
     | some minutes => minutes + 3 * 1440)
 
 theorem delivery_window (elapsed minutes : Nat) (h : elapsed ≤ minutes) :
-    deliveryExpired false elapsed (some minutes) = false := by
-  simp [deliveryExpired]; omega
+    investigationOverdue false elapsed (some minutes) = false := by
+  simp [investigationOverdue]; omega
 
 theorem delivery_bounded (elapsed : Nat) (h : elapsed > 7 * 1440) :
-    deliveryExpired false elapsed none = true := by
-  simp [deliveryExpired]; omega
+    investigationOverdue false elapsed none = true := by
+  simp [investigationOverdue]; omega
 
 theorem recovery_active (elapsed : Nat) (window : Option Nat) :
-    deliveryExpired true elapsed window = false := by simp [deliveryExpired]
+    investigationOverdue true elapsed window = false := by simp [investigationOverdue]
 
-/-- Spec P1: active and terminal statuses are disjoint, so a completed / closed / abandoned row is never worked on. -/
+/-- An inaccessible observation alone holds an investigation. Other gaps still need work. -/
+def observationHold (monitoring onlyObservation missingReader : Bool) : Bool :=
+  monitoring && onlyObservation && missingReader
+
+theorem actionable_gap (monitoring missingReader : Bool) :
+    observationHold monitoring false missingReader = false := by simp [observationHold]
+
+theorem reader_restored (monitoring onlyObservation : Bool) :
+    observationHold monitoring onlyObservation false = false := by simp [observationHold]
+
+/-- Spec P1: active and terminal statuses are disjoint, legacy abandonments with a plan can still be reconciled. -/
 theorem terminal_not_active : ∀ s ∈ TERMINAL_STATUSES, s ∉ ACTIVE_STATUSES := by decide
 
 /-- Spec P2: every pre-merge status is an active status. -/

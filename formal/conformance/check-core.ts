@@ -154,14 +154,14 @@ assert.equal(rec.length, model.reconcile_table.length, "reconcile table size");
 const rdiff = [...rec].findIndex((c, i) => c !== model.reconcile_table[i]);
 assert.equal(rdiff, -1, `reconcileJob differs from Reconcile.step at row ${Math.floor(rdiff / 5)}: core ${rec.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)} lean ${model.reconcile_table.slice(rdiff - rdiff % 5, rdiff - rdiff % 5 + 5)}`);
 // Authored classification and stacks.
-const RC = { mergeable: "m", draft: "d", conflicting: "c", ci_failed: "f", re_request: "r", needs_reviewer: "n", waiting_ci: "w", review_requested: "q", blocked: "b" };
+const RC = { mergeable: "m", draft: "d", conflicting: "c", ci_failed: "f", re_request: "r", needs_reviewer: "n", waiting_ci: "w", review_requested: "q", blocked: "b", behind: "u", unresolved_threads: "t" };
 const RESP = [[true, true], [true, false], [false, true], [false, false]];
 let cls = "";
 for (const isDraft of [false, true]) for (const mergeable of ["MERGEABLE", "CONFLICTING", "UNKNOWN"])
-  for (const mergeStateStatus of ["CLEAN", "HAS_HOOKS", "DIRTY", "BLOCKED", "BEHIND"])
+  for (const mergeStateStatus of ["CLEAN", "HAS_HOOKS", "DIRTY", "BLOCKED", "BEHIND", "BLOCKED_THREADS", "UNKNOWN"])
     for (const checks of [null, "SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"])
       for (const rs of upTo2(RESP)) for (const p of [0, 1])
-        cls += RC[classify({ isDraft, mergeable, mergeStateStatus, checks },
+        cls += RC[classify({ isDraft, mergeable, mergeStateStatus: mergeStateStatus === "BLOCKED_THREADS" ? "BLOCKED" : mergeStateStatus, unresolvedThreads: mergeStateStatus === "BLOCKED_THREADS", checks },
           { pending: p ? ["x"] : [], responded: rs.map(([a, c], i) => ({ login: `r${i}`, state: a ? "APPROVED" : "CHANGES_REQUESTED", canPush: c })) })];
 assert.equal(cls, model.classify_table, "classify vs Authored.classify");
 const NODES = ["main", "a", "b"].flatMap((b) => [undefined, "a", "b"].map((h) => [b, h]));
