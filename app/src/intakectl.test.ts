@@ -3,7 +3,11 @@ import { canonicalUrls, intakeRecord, requestAgain, main, validateReason } from 
 import { nowMicros, timestamp } from "./lib/util.ts";
 import { ALL_STATUSES } from "../../packages/core/src/pr.ts";
 import { plan, targets } from "./queue.ts";
-import { newRow } from "./reviewctl/core.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { commandJudge } from "./reviewctl/commands.ts";
+import { readLedger, writeLedger, newRow } from "./reviewctl/core.ts";
 
 const URL = "https://github.com/example-org/example/pull/1";
 const live = { url: URL, state: "OPEN", isDraft: false, baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40), checks: [] };
@@ -59,6 +63,20 @@ test("a newer exact request reopens only the dismissal and keeps the poller evid
   expect(requestAgain(row, "please review", now, now - 1, () => live)).toBe(false);
   expect(requestAgain(row, "please review", now, now, () => live)).toBe(true);
   expect(row.review_requests).toHaveLength(2);
+});
+
+test("a poller judge in flight cannot dismiss a later direct request", () => {
+  const dir = mkdtempSync(join(tmpdir(), "user-intake-"));
+  try {
+    const ledger = join(dir, "pull_requests");
+    const row = intakeRecord(URL, 8, "poll", live, nowMicros(), "review-poller", "team");
+    expect(requestAgain(row, "review", nowMicros(), null, () => live)).toBe(true);
+    writeLedger(ledger, [row]);
+    expect(() => commandJudge({ ledger, url: URL, verdict: "dismissed", reason: "peer" })).toThrow(/user requested/);
+    const saved = readLedger(ledger);
+    expect(saved[0]!.status).toBe(row.status);
+    expect(targets(saved, () => true, new Set())[0]).toMatchObject({ kind: "judge", requested: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test.each([...ALL_STATUSES])("explicit user URL on %s", (status) => {

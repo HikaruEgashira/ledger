@@ -175,7 +175,7 @@ export const conflicting = (r: Row): boolean =>
 export function targets(rows: Row[], excluded: (url: string, scope: string, updatedAt?: string) => boolean = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    // Task reviews can leave waiting_ci with a recommendation but no GitHub write yet.
+    // A recommendation or CI wait can precede the actual write for a requested review.
     const reqs = reviewRequests(r);
     const userAt = reqs.find((q) => q.source === "user" && q.active && q.strength === "required")?.at;
     const resume = (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
@@ -244,11 +244,13 @@ export function plan(
       if (revivable(j))
         Object.assign(j, { state: "waiting", attempts: 0, next_at: j.exit_code === 0 ? j.next_at : undefined, revivals: (j.revivals ?? 0) + 1 });
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
-  for (const t of wanted)
-    // A judged row turns from a judge job into a review job (or back): the old job's outcome says nothing about the new kind.
-    if (!next[t.url] || (next[t.url].state !== "running" && (next[t.url].kind !== t.kind ||
-      // A new review request also wakes a spent job at the same head. Never replace a live worker.
-      ((!t.kind || t.kind === "judge") && t.trigger && t.trigger !== next[t.url].trigger)))) next[t.url] = freshJob(t, iso);
+  for (const t of wanted) {
+    const current = next[t.url];
+    if (current?.state === "running") continue;
+    // Changing kind or receiving a new request starts new work even on the same head.
+    const newRequest = (!t.kind || t.kind === "judge") && t.trigger && t.trigger !== current?.trigger;
+    if (!current || current.kind !== t.kind || newRequest) next[t.url] = freshJob(t, iso);
+  }
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))

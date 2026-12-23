@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import * as store from "../lib/store.ts";
+import { reviewRequests } from "../../../packages/core/src/review-request.ts";
 import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { handOff } from "../escalation.ts";
@@ -622,6 +623,9 @@ export function commandJudge(args: Args): void {
     const row = findRow(rows, args.url);
     if (row.status !== "candidate" && !(row.status === "queued" && row.relevance?.verdict !== "relevant"))
       throw new ReviewCtlError(`only a candidate or an unjudged queued row can be judged (status ${row.status})`);
+    // A poller judge can have started before the user's request arrived.
+    if (!relevant && reviewRequests(row).some((q) => q.source === "user" && q.active && q.strength === "required"))
+      throw new ReviewCtlError("the user requested this exact URL; read the current review_requests before judging");
     const from = row.status;
     row.relevance = { verdict: relevant ? "relevant" : "dismissed", reason: String(args.reason).slice(0, 500), by: "agent", at: timestamp() };
     row.status = from === "candidate" ? judge(from, relevant) : relevant ? "queued" : "dismissed";
