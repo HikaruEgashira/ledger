@@ -9,7 +9,7 @@ import * as store from "./lib/store.ts";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { localConfig, org } from "./lib/org.ts";
-import { exec } from "./lib/util.ts";
+import { exec, pidAlive } from "./lib/util.ts";
 import { FOLLOW_UP_MS } from "./lib/follow-up.ts";
 
 export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
@@ -22,7 +22,7 @@ const PR_FIELDS = `
   reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
   latestReviews(first: 100) { nodes { id url commit { oid } state submittedAt comments { totalCount } authorCanPushToRepository author { __typename login } } }
-  comments(last: 20) { nodes { createdAt author { __typename login } } }
+  comments(last: 20) { nodes { id createdAt author { __typename login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { id name status conclusion completedAt } ... on StatusContext { id context state createdAt } } } } } } }`;
 const QUERY = `
 query($q: String!, $cursor: String) {
@@ -69,6 +69,7 @@ export interface AuthoredRow {
   synced_at: string;
   /** Latest comment or review by a human other than the author; one newer than a park or a dispatched question ends it. */
   commented_at?: string;
+  comment_ids?: string[];
   /** Checks held by a deployment protection rule: they run only once someone approves them. */
   awaiting_approval?: string[];
 }
@@ -142,13 +143,18 @@ export const awaitingApproval = (rollup: any, gated: string[] = approvalGatedChe
   (rollup?.contexts?.nodes ?? []).filter((c: any) => c?.status === "WAITING" && !approvalGated(c.name, gated)).map((c: any) => c.name);
 
 /** Machine accounts often comment as plain users (acme-bot, acmebot), so the login suffix decides too. */
-const humanCommentAt = (n: any): string | undefined =>
-  // An approval without inline comments asks for nothing.
-  [...(n.comments?.nodes ?? []), ...(n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.comments?.totalCount)).map((r: any) => ({ author: r.author, createdAt: r.submittedAt }))]
-    .filter((c: any) => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) && !/bot$/i.test(c.author.login) && c.author.login !== n.author?.login)
-    .map((c: any) => c.createdAt as string)
-    .sort()
-    .at(-1);
+function humanComments(n: any): Pick<AuthoredRow, "commented_at" | "comment_ids"> {
+  const reviews = (n.latestReviews?.nodes ?? []).filter((r: any) => r?.submittedAt && (r.state !== "APPROVED" || r.comments?.totalCount));
+  const events = [...(n.comments?.nodes ?? []), ...reviews.map((r: any) => ({ ...r, createdAt: r.submittedAt }))]
+    .filter(c => c?.author && isHumanActor({ login: c.author.login, type: c.author.__typename }) && !/bot$/i.test(c.author.login) &&
+      c.author.login !== n.author?.login && Number.isFinite(Date.parse(c.createdAt)))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const at = events[0]?.createdAt;
+  return {
+    ...(at ? { commented_at: at } : {}),
+    comment_ids: events.filter(c => c.id && Date.parse(c.createdAt) === Date.parse(at)).map(c => c.id).sort(),
+  };
+}
 
 /** GitHub answers UNKNOWN while it recomputes: the last computed conflict of the same head stands, else the reason flips and drops the park. */
 export function keepConflict(n: any, prev?: AuthoredRow): any {
@@ -169,7 +175,6 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
   const recheck = due.map((f) => f.id + ":" + (f.recheckAt ?? "legacy")).sort().join(",");
   const effective = ignored.length ? checkSummary(rollup, gated, ignored) : summary;
   const awaiting = awaitingApproval(rollup, gated);
-  const commented = humanCommentAt(n);
   const rv = reviewers(n);
   const legacy = typeof accepted === "string" && accepted === n.headRefOid && FAILED.has(checks ?? "");
   const unresolved = n.reviewThreads?.nodes?.find((t: any) => t?.isResolved === false);
@@ -203,7 +208,7 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
     created_at: n.createdAt,
     updated_at: n.updatedAt,
     synced_at: now,
-    ...(commented ? { commented_at: commented } : {}),
+    ...humanComments(n),
     ...(awaiting.length ? { awaiting_approval: awaiting } : {}),
   };
 }
@@ -285,6 +290,7 @@ export function writeAuthored(path: string, rows: AuthoredRow[]): void {
 }
 
 function sync(path: string): AuthoredRow[] {
+  resumeCloses(path);
   const now = new Date().toISOString();
   const sup = readCiSuppressed(path);
   const { nodes, error } = fetchAll();
@@ -320,6 +326,7 @@ function sync(path: string): AuthoredRow[] {
 // Heads a worker handed to a human (intent change); the PR waits for the human, not the queue.
 const dispatchPath = (ledger: string) => join(dirname(ledger), "authored_dispatched");
 export interface Dispatch {
+  comment_ids?: string[];
   question_id?: string;
   head: string;
   reason: string;
@@ -332,11 +339,12 @@ export function readDispatched(path = AUTHORED_LEDGER): Record<string, Dispatch>
 
 // Parked heads wait on others after a decision was carried out; a push, new activity or the follow-up time unparks them.
 export interface Park {
+  comment_ids?: string[];
   head: string;
   activity: string;
   note: string;
   at: string;
-  /** When a worker re-checks what the park waits on; null = a human's Hold, which only a push or activity ends. */
+  /** When a worker re-checks what the park waits on; null = a human Hold until a push or a new human response. */
   follow_up_at?: string | null;
   follow_ups?: number;
 }
@@ -353,11 +361,26 @@ const followUpAt = (k: Park): string | null =>
   k.follow_up_at !== undefined ? k.follow_up_at : k.note.startsWith(HOLD) ? null : new Date(Date.parse(k.at) + FOLLOW_UP_MS).toISOString();
 const samePark = (row: AuthoredRow, k?: Park): k is Park =>
   k?.head === row.head_sha && (followUpAt(k) === null || k.activity === activityKey(row));
+// GitHub timestamps have second precision. Inside the same second, only a
+// previously unseen response ID can distinguish a reply from an earlier comment.
+// Legacy waits have no snapshot, so an ambiguous timestamp alone never ends them.
+function responseAfter(row: AuthoredRow, wait: { at: string; comment_ids?: string[] }): string | null {
+  if (!row.commented_at) return null;
+  const response = Date.parse(row.commented_at), start = Date.parse(wait.at);
+  if (response > start) return row.commented_at;
+  if (response % 1000 === 0 && response === Math.floor(start / 1000) * 1000 && wait.comment_ids) {
+    const fresh = row.comment_ids?.filter(id => !wait.comment_ids!.includes(id));
+    if (fresh?.length) return [row.commented_at, ...fresh].join(":");
+  }
+  return null;
+}
+
 /** What ended a park on an unchanged head (a comment or the follow-up time), or null while it holds or none applies. */
 export function parkEnded(row: AuthoredRow, p: Record<string, Park>, now = Date.now()): { by: "comment" | "due"; key: string } | null {
   const k = p[row.url];
   if (!samePark(row, k)) return null;
-  if (row.commented_at && row.commented_at > k.at) return { by: "comment", key: row.commented_at };
+  const key = responseAfter(row, k);
+  if (key) return { by: "comment", key };
   const due = followUpAt(k);
   return due && Date.parse(due) <= now ? { by: "due", key: due } : null;
 }
@@ -372,7 +395,7 @@ const retryNotice = (q: Dispatch) => q.options?.length === 1 && q.options[0] ===
   /^自動対応を\d+回試しましたが [a-z_]+ が解消しません。どうしますか？$/.test(q.reason);
 
 /** The question asked at this head is still open: a human comment or review after it is new work. */
-const asked = (row: AuthoredRow, q?: Dispatch): q is Dispatch => q?.head === row.head_sha && !retryNotice(q) && !(row.commented_at && row.commented_at > q.at);
+const asked = (row: AuthoredRow, q?: Dispatch): q is Dispatch => q?.head === row.head_sha && !retryNotice(q) && !responseAfter(row, q);
 // A conflict is never parked on a human: the worker owns resolving it, so a dispatch does not hold a conflicting PR.
 export const isDispatched = (row: AuthoredRow, d: ReturnType<typeof readDispatched>) => row.reason !== "conflicting" && asked(row, d[row.url]);
 
@@ -398,10 +421,11 @@ export interface AuthoredTarget {
 }
 export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDispatched>, dec: Decisions = {}, p: Record<string, Park> = {}): AuthoredTarget[] {
   return rows
-    .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d) && !isParked(r, p))
+    .filter((r) => !closing(r, dec) && r.status === "mine_changes_requested" && r.reason !== "draft" && !isDispatched(r, d) && !isParked(r, p))
     .map((r) => {
       const q = d[r.url];
-      const ended = parkEnded(r, p) ?? (q?.head === r.head_sha && r.commented_at && r.commented_at > q.at ? { by: "comment" as const, key: r.commented_at } : null);
+      const key = q?.head === r.head_sha && responseAfter(r, q);
+      const ended = parkEnded(r, p) ?? (key ? { by: "comment" as const, key } : null);
       const answered = dec[r.url]?.at ?? "";
       return {
         url: r.url,
@@ -417,6 +441,8 @@ export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDi
 
 // Human answers to dispatched questions; an answer at the current head re-queues the worker with it.
 export interface Decision {
+  /** Persisted with the answer before the first network call. Only the claimant may send it. */
+  closing?: { question_id: string; row: AuthoredRow; pid?: number };
   head: string;
   question: string;
   choice: string;
@@ -465,8 +491,16 @@ export interface PendingDecision {
   asked_at: string;
   held: boolean;
 }
+const closing = (r: AuthoredRow, decisions: Decisions) => !!decisions[r.url]?.closing && decisions[r.url]!.head === r.head_sha;
+const canClose = () => {
+  const app = localConfig().authored_auto_merge_app;
+  return typeof app === "string" && !!app.trim();
+};
+const choices = (q: Dispatch, enabled: boolean) =>
+  [...new Set([...(q.options ?? []), RETRY, CLOSE, HOLD])].filter(option => enabled || option.trim() !== CLOSE);
+
 /** Dispatched heads still waiting for the human; held ones stay listed but sort last. */
-export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch>, dec: Decisions): PendingDecision[] {
+export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch>, dec: Decisions, enabled = canClose()): PendingDecision[] {
   return rows
     .filter((r) => r.status === "mine_changes_requested" && r.reason !== "draft" && isDispatched(r, d))
     .map((r) => {
@@ -485,14 +519,14 @@ export function pendingDecisions(rows: AuthoredRow[], d: Record<string, Dispatch
       head: r.head_sha,
       question: q.reason,
       question_id: q.question_id ?? Bun.SHA256.hash(JSON.stringify([r.url, q.head, q.at, q.reason, q.options]), "hex"),
-      options: [...new Set([...(q.options ?? []), RETRY, CLOSE, HOLD])],
+      options: choices(q, enabled),
       asked_at: q.at,
       held,
     }))
     .sort((a, b) => Number(a.held) - Number(b.held) || a.asked_at.localeCompare(b.asked_at));
 }
 
-function closeAuthored(row: AuthoredRow): void {
+function closeAuthored(row: AuthoredRow, at: string): void {
   const app = localConfig().authored_auto_merge_app;
   if (typeof app !== "string" || !app) throw new Error("authored_auto_merge_app is not set");
   const run = (args: string[]) => {
@@ -500,44 +534,105 @@ function closeAuthored(row: AuthoredRow): void {
     if (r.code) throw new Error("gh " + args[0] + " failed: " + r.stderr.trim());
     return r.stdout;
   };
-  assertLiveAuthored(row, (repo, n) => mergeView(repo, n, run));
+  closeIfOpen(row, at, run);
+}
+
+/** A lost response can mean the previous close landed. Never close a later
+ * reopening, even if it uses the same head. */
+export function closeIfOpen(row: AuthoredRow, at: string, run: typeof gh): void {
+  const view = mergeView(row.repository, row.pr_number, run);
+  const live = view.live;
+  if (live?.url === row.url && (live.state === "CLOSED" || live.state === "MERGED")) return;
+  if (live?.url === row.url && live.state === "OPEN" && (live.isDraft === true ||
+      (live.headRefOid && live.headRefOid !== row.head_sha) ||
+      Date.parse(live.lastReopen?.nodes?.[0]?.createdAt) >= Math.floor(Date.parse(at) / 1000) * 1000))
+    throw new SupersededClose("close superseded by a draft, push or reopening");
+  assertLiveAuthored(row, () => view);
   run(["pr", "close", row.url]);
 }
 
-/** Validate the displayed generation before any external action. Serialize with
- * dispatch writes so the question cannot be replaced between closing and recording. */
-export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close: (row: AuthoredRow) => void = closeAuthored): Decision {
-  return store.dbFor(path).transaction(() => {
+class SupersededClose extends Error {}
+type Close = (row: AuthoredRow, at: string) => void;
+
+function finishClose(path: string, answer: Decision, close: Close): void {
+  const { row, question_id } = answer.closing!;
+  let done = false;
+  try {
+    close(row, answer.at);
+    done = true;
+  } catch (error) {
+    done = error instanceof SupersededClose;
+    throw error;
+  } finally {
+    store.updateMap<Decision>(decisionPath(path), decisions => {
+      const current = decisions[row.url];
+      if (current?.closing?.question_id === question_id) {
+        if (done) delete current.closing;
+        else delete current.closing.pid;
+      }
+      return decisions;
+    });
+  }
+}
+
+/** The sync child also recovers a crash before the write or before local acknowledgement. */
+export function resumeCloses(path: string, close: Close = closeAuthored): void {
+  for (const [url, previous] of Object.entries(readDecisions(path))) {
+    if (!previous.closing) continue;
+    const claimed = store.dbFor(path).transaction(() => {
+      const decisions = readDecisions(path);
+      const answer = decisions[url];
+      const intent = answer?.closing;
+      if (!intent || intent.question_id !== previous.closing!.question_id || (intent.pid && pidAlive(intent.pid))) return;
+      intent.pid = process.pid;
+      writeMap(decisionPath(path), decisions);
+      return answer;
+    }).immediate();
+    if (claimed) {
+      try { finishClose(path, claimed, close); }
+      catch (e) { console.warn(`close for ${url}: ${e}`); }
+    }
+  }
+}
+
+/** Commit the displayed generation and its answer together. GitHub runs outside SQLite. */
+export function decidePending(path: string, url: string, head: string, questionId: string, choice: string, custom = false, close: Close = closeAuthored): Decision {
+  const answer = store.dbFor(path).transaction(() => {
     const rows = readAuthored(path);
-    const current = pendingDecisions(rows, readDispatched(path), readDecisions(path))
+    const enabled = close !== closeAuthored || canClose();
+    const current = pendingDecisions(rows, readDispatched(path), readDecisions(path), enabled)
       .find((p) => p.url === url && p.head === head);
     if (!questionId || current?.question_id !== questionId) throw new Error("question is stale");
-    const answer = decide(path, url, head, choice, custom);
-    if (!custom && choice === CLOSE) {
-      close(rows.find((r) => r.url === url)!);
-    }
-    return answer;
+    if (!custom && !current.options.includes(choice.trim())) throw new Error("invalid choice");
+    const intent = !custom && choice.trim() === CLOSE ? { question_id: questionId, row: rows.find(r => r.url === url)!, pid: process.pid } : undefined;
+    return decide(path, url, head, choice, custom, "human", intent);
   }).immediate();
+  if (answer.closing) {
+    finishClose(path, answer, close);
+    delete answer.closing;
+  }
+  return answer;
 }
 
 /** Record an answer; HOLD parks the head, any other choice releases it so the queue picks it up again. */
-export function decide(path: string, url: string, head: string, choice: string, custom = false, by: "human" | "auto" = "human"): Decision {
+export function decide(path: string, url: string, head: string, choice: string, custom = false, by: "human" | "auto" = "human", intent?: Decision["closing"]): Decision {
   const d = readDispatched(path);
   const q = d[url];
   if (!q || q.head !== head || retryNotice(q)) throw new Error("question is stale (new push or not dispatched)");
-  const allowed = [...(q.options ?? []), RETRY, CLOSE, HOLD];
+  const allowed = choices(q, !!intent || canClose());
   choice = choice.trim();
   if (custom ? !choice || choice.length > 2000 : !allowed.includes(choice)) throw new Error(`invalid choice: ${choice.slice(0, 80)}`);
   const dec = readDecisions(path);
+  if (dec[url]?.closing) throw new Error("close is pending");
   const a: Decision = { head, question: q.reason, choice, at: new Date().toISOString(), by };
-  dec[url] = a;
+  dec[url] = intent ? { ...a, closing: intent } : a;
   writeMap(decisionPath(path), dec);
   store.append(historyPath(path), { ...a, url, options: allowed });
   delete d[url];
   writeMap(dispatchPath(path), d);
   // Hold means "wait on others at this head": park it so it leaves the decide tab and comes back on a push or review.
   if (choice === HOLD) park(path, url, `${HOLD}: ${q.reason}`, true);
-  return a;
+  return dec[url]!;
 }
 
 // A failed GitHub read also exits 1, so give the queue a distinct signal to start work.
@@ -594,6 +689,7 @@ export function park(path: string, url: string, note: string, hold = false): Par
   p[url] = {
     head: row.head_sha,
     activity: activityKey(row, !hold),
+    comment_ids: row.comment_ids,
     note: note.trim().slice(0, 500),
     at: new Date(now).toISOString(),
     follow_up_at: hold ? null : new Date(now + FOLLOW_UP_MS * 2 ** Math.min(n, 4)).toISOString(),
@@ -672,7 +768,8 @@ function dispatch(path: string, url: string, question: string, options: string[]
   if (humanHold(row, readParked(path))) throw new Error("PR is on Hold");
   const reason = gate(url, question, scope);
   store.updateMap<Dispatch>(dispatchPath(path), (d) => {
-    d[url] = { question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
+    if (readDecisions(path)[url]?.closing) throw new Error("close is pending");
+    d[url] = { comment_ids: row.comment_ids, question_id: crypto.randomUUID(), head: row.head_sha, reason, at: new Date().toISOString(), ...(options.length ? { options } : {}) };
     return d;
   });
   console.log(`dispatched\t${url}`);
@@ -685,6 +782,7 @@ query($owner: String!, $repo: String!, $n: Int!) {
     viewerDefaultMergeMethod
     pullRequest(number: $n) {
       ${PR_FIELDS}
+      lastReopen: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }
       timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, AUTO_MERGE_ENABLED_EVENT]) {
         nodes { __typename ... on AutoMergeDisabledEvent { actor { login } } }
       }
@@ -869,7 +967,8 @@ export function merge(path: string, urls: string[], yes: boolean, run = gh): num
       continue;
     }
     const holds = readParked(path);
-    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => humanHold(m, holds))) {
+    const decisions = readDecisions(path);
+    if ((plan.kind === "stack" ? plan.members : [row]).some((m) => humanHold(m, holds) || closing(m, decisions))) {
       console.log(`skip\t${row.url}\tHold`);
       continue;
     }

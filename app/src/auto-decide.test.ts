@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import * as org from "./lib/org.ts";
+import { expect, spyOn, test } from "bun:test";
 import * as store from "./lib/store.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,7 @@ test("run answers by precedent, logs it as auto, and learns only from human answ
   const at = "2026-01-02T00:00:00Z";
   store.setMap(join(dir, "authored_dispatched"), { u: { head: "h", reason: "empty diff again", at, options: ["手元で対応する"] }, v: { head: "h", reason: "unrelated", at } });
   const closed: string[] = [];
+  using config = spyOn(org, "localConfig").mockReturnValue({ authored_auto_merge_app: "test" });
   const out = run(ledger, () => JSON.stringify({ answers: [{ url: "u", choice: CLOSE, precedent: 0 }], memory: [{ rule: "差分が空のPRはcloseする", precedents: [0] }, { rule: "merge は人に委ねる", precedents: [] }, { rule: "削除は人に委ねる", precedents: [9] }] }), (u) => closed.push(u));
   expect(readMemory(ledger)).toContain("- 差分が空のPRはcloseする");
   expect(readMemory(ledger)).not.toContain("人に委ねる");
