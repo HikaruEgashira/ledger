@@ -48,7 +48,7 @@ export const POST_MERGE_STATUSES = new Set([
   "recovered_monitoring",
   "completed",
 ]);
-// delivery_abandoned: merged but out of our delivery scope (not approved by us, or past the monitoring window).
+// delivery_abandoned includes legacy timeouts. Reconcile those with an approved plan in deliveryctl.
 export const ALL_STATUSES = new Set<string>(ALL);
 export const ESCALATION_REASON_CODES = new Set([
   "required-human-identity",

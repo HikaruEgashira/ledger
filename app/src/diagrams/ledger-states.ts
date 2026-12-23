@@ -46,7 +46,7 @@ export const ledgerStates: Spec = {
     { from: "mine", to: "review_row", label: "PR を台帳へ", detail: "tasks.ts review と task-reviews.ts askReviews: queued で作るか戻す" },
     { from: "review_row", to: "mine", bend: -90, label: "全 PR が決着", detail: "tasks.ts settleReviews: 全件が確認済みの承認・修正要求・merge・close。CI 待ちとエラーは追跡を継続" },
     { from: TASK, to: "waiting", bend: -60, label: "triage・mine・回答・期限", detail: "tasks.ts pendingWork" },
-    { from: PR, to: "waiting", label: "queued・mine_changes_requested", detail: "queue.ts targets と authoredTargets。未復旧のエラーは同期または errorTargets で調査" },
+    { from: PR, to: "waiting", label: "queued・mine_changes_requested", detail: "queue.ts targets と authoredTargets、照合後の deliveryTargets。未復旧のエラーは同期または errorTargets で調査" },
     { from: "waiting", to: "running", label: "期限・並列枠", detail: "queue.ts: rate limit の pause 中は始めない" },
     { from: "running", to: "job_done", label: "check 合格", detail: "core reconcile.ts" },
     { from: "running", to: "waiting", bend: 30, label: "失敗・rate limit", detail: "core reconcile.ts: backoff 10 分、rate limit と auth 不可は試行に数えない" },
