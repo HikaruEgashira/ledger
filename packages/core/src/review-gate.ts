@@ -85,7 +85,7 @@ export function blockingChecks(checks: CheckLike[], now: number, agents: string[
 /** Facts `stackDecision` reads (Lean `StackFacts`); the chain itself is built by the host from base/head refs. */
 export interface StackFacts {
   baseKnown: boolean;
-  /** A lone PR on the default branch. */
+  /** A standalone PR or the default-branch root of a fork. */
   single: boolean;
   /** Another PR also stacks on a member: not a line. */
   branching: boolean;
@@ -97,8 +97,9 @@ export interface StackFacts {
 
 /** Lean `stackDecision`: stacked PRs land together, acted on from the top once every member goes. */
 export function stackDecision(f: StackFacts): "single" | "stack" | "skip" {
-  if (!f.baseKnown || f.branching) return "skip";
+  if (!f.baseKnown) return "skip";
   if (f.single) return "single";
+  if (f.branching) return "skip";
   if (!f.rootOnDefault || !f.isTop) return "skip";
   return composeDecisions(f.members) === "go" ? "stack" : "skip";
 }

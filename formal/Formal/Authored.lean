@@ -39,9 +39,9 @@ def classify (n : PrFacts) : Reason :=
   else if n.responded.any (fun r => !r.approved) then .reRequest
   else if n.pending = 0 ∧ !(n.responded.any fun r => r.approved && r.canPush) then .needsReviewer
   else if n.checks = .pending ∨ n.checks = .expected then .waitingCi
-  else if n.pending ≠ 0 then .reviewRequested
   else if n.state = .behind then .behind
   else if n.state = .blockedThreads then .unresolvedThreads
+  else if n.pending ≠ 0 then .reviewRequested
   else .blocked
 
 inductive Ball | readyToMerge | changesRequested | reviewRequested

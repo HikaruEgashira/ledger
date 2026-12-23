@@ -131,9 +131,9 @@ inductive StackPlan | single | stack | skip
   deriving DecidableEq, Repr
 
 def stackDecision (f : StackFacts) : StackPlan :=
-  if !f.baseKnown || f.branching then .skip
+  if !f.baseKnown then .skip
   else if f.single then .single
-  else if !f.rootOnDefault || !f.isTop then .skip
+  else if f.branching || !f.rootOnDefault || !f.isTop then .skip
   else if compose f.members = .go then .stack else .skip
 
 /-- Spec G7: a stack is acted on only from its top, only as a line rooted on the default branch, and only when every
