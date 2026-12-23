@@ -98,13 +98,23 @@ describe("restartGate", () => {
     git(root, "commit", "-q", "--allow-empty", "-m", "a");
     return root;
   };
-  it("installs only after the checkout moved, and holds the restart until the install succeeds", () => {
+  it("restarts without an install when the packages are the same", () => {
+    const root = repo();
+    const restart = restartGate(root, headOf(root), () => {}, () => "offline");
+    expect(restart()).toBe(false);
+    git(root, "commit", "-q", "--allow-empty", "-m", "b");
+    expect(restart()).toBe(true);
+  });
+  it("holds the restart until new packages are installed", () => {
     const root = repo(), logs: string[] = [], results = ["offline", "offline", null];
     let installs = 0;
     const restart = restartGate(root, headOf(root), (l) => logs.push(l), () => results[installs++]!);
     expect(restart()).toBe(false);
     expect(installs).toBe(0);
-    git(root, "commit", "-q", "--allow-empty", "-m", "b");
+    mkdirSync(join(root, "app"));
+    writeFileSync(join(root, "app/bun.lock"), "x");
+    git(root, "add", "app/bun.lock");
+    git(root, "commit", "-q", "-m", "b");
     expect([restart(), restart(), restart()]).toEqual([false, false, true]);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain("offline");

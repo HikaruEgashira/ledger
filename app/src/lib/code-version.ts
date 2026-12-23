@@ -13,16 +13,21 @@ export const codeMoved = (started: string | null, now: string | null): boolean =
 
 /** Installs what the checked-out lockfile asks for; null on success, else the error. A merge that adds an npm package cannot start before this; ledger-core is linked and follows the checkout by itself. */
 export function syncDeps(root: string): string | null {
-  const r = spawnSync(process.execPath, ["install", "--frozen-lockfile"], { cwd: join(root, "app"), encoding: "utf8", timeout: 120_000 });
+  const r = spawnSync(process.execPath, ["install", "--frozen-lockfile"], { cwd: join(root, "app"), encoding: "utf8", timeout: 120_000, env: { ...process.env, NODE_USE_SYSTEM_CA: "1" } });
   return r.status === 0 ? null : (r.error?.message ?? (r.stderr.trim() || `exit ${r.status ?? r.signal}`)).slice(-500);
 }
 
-/** Whether serve may exit for the commit now checked out: only once its dependencies are in. A failure is logged once per commit and tried again on the next call. */
+/** Whether the two commits ask for different packages; true when git cannot tell. */
+export const depsChanged = (root: string, from: string, to: string): boolean =>
+  spawnSync("git", ["-C", root, "diff", "--quiet", from, to, "--", "app/package.json", "app/bun.lock", "packages/core/package.json"]).status !== 0;
+
+/** Whether serve may exit for the commit now checked out: at once when its packages are the same, else only once they are in (12/23: an install that failed under launchd would have held every restart). A failure is logged once per commit and tried again on the next call. */
 export function restartGate(root: string, started: string | null, log: (line: string) => void, install = syncDeps): () => boolean {
   let failed: string | null = null;
   return () => {
     const now = headOf(root);
     if (!codeMoved(started, now)) return false;
+    if (!depsChanged(root, started!, now!)) return true;
     const error = install(root);
     if (error === null) return true;
     if (failed !== now) log(`error: bun install for ${now} failed; still running ${started}: ${error}`);
