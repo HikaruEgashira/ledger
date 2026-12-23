@@ -33,15 +33,15 @@ def scopeOf : List Request → Option String
   | [] => none
   | r :: rs => if r.active && r.scope.isSome then r.scope else scopeOf rs
 
-/-- A user-supplied review URL contributes one direct request only when it is new, open and ready. -/
-def userIntake (supplied inOrg openPr draft listed : Bool) : List Request :=
-  if supplied && inOrg && openPr && !draft && !listed then
+/-- A user-supplied review URL contributes one direct request for a new row or a fresh request after dismissal. -/
+def userIntake (supplied inOrg openPr draft listed freshDismissal : Bool) : List Request :=
+  if supplied && inOrg && openPr && !draft && (!listed || freshDismissal) then
     [{ source := "user", scope := none, strength := .required, active := true }]
   else []
 
-theorem user_intake_exact (s o p d l : Bool) :
-    requested (userIntake s o p d l) = (s && o && p && !d && !l) ∧
-    scopeOf (userIntake s o p d l) = none := by
+theorem user_intake_exact (s o p d l f : Bool) :
+    requested (userIntake s o p d l f) = (s && o && p && !d && (!l || f)) ∧
+    scopeOf (userIntake s o p d l f) = none := by
   unfold userIntake
   split <;> simp_all [requested, isRequired, scopeOf]
 

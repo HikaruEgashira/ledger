@@ -4,6 +4,7 @@ import { type Program, runProgram } from "./lib/cli.ts";
 import {
   type Micros,
   nowMicros,
+  parseTime,
   type Obj,
   ReviewCtlError,
   timestamp,
@@ -20,6 +21,7 @@ import {
   writeLedger,
 } from "./reviewctl/core.ts";
 import { DIRECT, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
+import { rejudge } from "../../packages/core/src/pr.ts";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -27,6 +29,7 @@ interface Args {
   ledger: string;
   urls: string[];
   priority: number;
+  requested_at: string | null;
   reason: string;
   source: string | null;
   scope: string | null;
@@ -61,6 +64,7 @@ export function intakeRecord(
   now: Micros,
   source?: string | null,
   scope?: string | null,
+  requestedAt = now,
 ): Obj {
   if (live.state !== "OPEN")
     throw new ReviewCtlError(`exact-URL intake requires an open PR: ${url}`);
@@ -75,7 +79,8 @@ export function intakeRecord(
   };
   if (source === "user") {
     if (live.isDraft !== false) throw new ReviewCtlError(`user intake requires a non-draft PR: ${url}`);
-    putReviewRequest(row, { source, from: null, scope: DIRECT, strength: "required", active: true, at: row.intake.observed_at });
+    const request = { source, from: null, scope: DIRECT, strength: "required" as const, active: true, at: timestamp(requestedAt), reason };
+    putReviewRequest(row, request);
   }
   if (source) row.intake.source = source;
   if (scope) row.intake.scope = scope;
@@ -91,6 +96,21 @@ const real = (p: string) => {
   }
 };
 
+/** Validate against a fresh row so a changed head cannot erase evidence or bypass judgment. */
+export function requestAgain(row: Obj, reason: string, now: Micros, requestedAt: Micros | null, view = ghView): boolean {
+  if (row.status !== "dismissed") return false;
+  const at = requestedAt ?? now;
+  const previous = row.review_requests?.find((r: Obj) => r.source === "user" && r.from == null);
+  if (previous?.at && at <= parseTime(previous.at)) return false;
+  const status = rejudge(row.status, !!row.relevance?.at && at > parseTime(row.relevance.at));
+  if (status === row.status) return false;
+  const checked = intakeRecord(row.url, row.priority, reason, view(row.url), now, "user", null, at);
+  putReviewRequest(row, checked.review_requests[0]);
+  row.live = checked.live;
+  row.status = status;
+  return true;
+}
+
 function commandAdd(args: Args): void {
   if (args.source === "user" ? args.scope !== null : args.source !== POLLER_SOURCE || !args.scope?.trim())
     throw new ReviewCtlError("use --source user for an explicit user request or --source review-poller with --scope");
@@ -101,18 +121,26 @@ function commandAdd(args: Args): void {
   const urls = canonicalUrls(args.urls);
   const reason = validateReason(args.reason);
   const now = nowMicros();
+  const requestedAt = args.requested_at === null ? null : parseTime(args.requested_at);
+  if (requestedAt !== null && (args.source !== "user" || requestedAt > now))
+    throw new ReviewCtlError("--requested-at requires a user request at or before now");
   const results = withLedgerLock(args.ledger, () => {
     const rows = readLedger(args.ledger);
-    const existing = new Set(rows.map((r) => r.url));
+    const existing = new Map(rows.map((r) => [r.url, r]));
+    let changed = false;
     const additions: Obj[] = [];
     const out: Obj[] = [];
     for (const url of urls) {
-      if (existing.has(url)) {
-        out.push({ action: "already_listed", url });
+      const row = existing.get(url);
+      if (row) {
+        if (args.source === "user" && requestAgain(row, reason, now, requestedAt)) {
+          changed = true;
+          out.push({ action: args.execute ? "rejudge" : "would_rejudge", url });
+        } else out.push({ action: "already_listed", url });
         continue;
       }
       const live = ghView(url);
-      additions.push(intakeRecord(url, args.priority, reason, live, now, args.source, args.scope));
+      additions.push(intakeRecord(url, args.priority, reason, live, now, args.source, args.scope, requestedAt ?? now));
       out.push({
         action: args.execute ? "added" : "would_add",
         base_sha: live.baseRefOid,
@@ -121,7 +149,7 @@ function commandAdd(args: Args): void {
         url,
       });
     }
-    if (args.execute && additions.length) writeLedger(args.ledger, [...rows, ...additions]);
+    if (args.execute && (changed || additions.length)) writeLedger(args.ledger, [...rows, ...additions]);
     return out;
   });
   for (const result of results) printJson(result);
@@ -143,6 +171,7 @@ const PROGRAM: Program<Args> = {
         priority: { kind: "int", default: 50 },
         reason: { kind: "string", required: true },
         source: { kind: "string" },
+        "requested-at": { kind: "string" },
         scope: { kind: "string" },
         execute: { kind: "flag" },
       },

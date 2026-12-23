@@ -20,7 +20,7 @@ CI blockers are only the checks `reviewctl gate` reports; never ask an author to
 evidence. Read [references/ledger-schema.md](references/ledger-schema.md) only
 when validating the trusted intake format. When the user explicitly asks for review of an exact PR URL,
 run `bun app/src/intakectl.ts add <URL> --source user --reason "<why the user requested review>" --execute`
-for that URL only. Do not infer URLs from mentions, search for other candidates, or edit scope.
+for that URL only. When the message timestamp is available, pass `--requested-at <ISO-8601>` and reuse it on retries. Otherwise the intake time is used. Do not infer URLs from mentions, search for other candidates, or edit scope.
 This records the request and leaves judgment and approval to the usual gates. Read
 [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
 acting on a merged PR. Merge is not a completion state.

@@ -62,14 +62,14 @@ required `intake.source: "review-poller"` and `intake.scope`.
 For an explicit review request from the user, `intakectl add <URL> --source user --reason "<reason>" --execute`
 records the same mode with `intake.source: "user"`, a nonempty reason, and no poller scope.
 Only the supplied open, non-draft PR in the configured org is eligible. No search is performed.
-An active, required `user` entry in `review_requests` marks it as direct. Repeated URLs are ignored.
+An active, required `user` entry in `review_requests` marks it as direct. For a dismissed row, a request newer than the judgment and previous user request returns that row to `candidate` after live validation. The user entry carries `reason` and `at`. The original intake, judgment, priority and evidence stay on the row. All other listed URLs and poller duplicates are ignored.
 
 Poller intake sets `intake.source` (e.g. `review-poller`) and
 `intake.scope` (a `[[scopes]]` name in `config/config.toml`); consumers must key on
 these, not on `reason` text.
 
 Existing `manual-explicit-url` records remain valid history. Intake
-does not edit, delete, reprioritize, or retarget existing rows.
+does not delete, reprioritize, or retarget existing rows.
 
 The `approval` record binds the GitHub review to an exact commit and freezes
 the delivery plan and its SHA-256 digest. `approved` is reached only after the
