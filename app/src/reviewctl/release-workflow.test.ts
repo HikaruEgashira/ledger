@@ -45,26 +45,27 @@ describe("ghWorkflowNames", () => {
   });
   it("refuses a head that is not a commit SHA without calling GitHub", () => {
     const calls: string[][] = [];
-    expect(() => ghWorkflowNames("example-org/x", "main", answer(WORKFLOWS, calls))).toThrow("head SHA is invalid");
+    expect(() => ghWorkflowNames("example-org/x", "main", answer(WORKFLOWS, calls))).toThrow("workflow revision is invalid");
     expect(calls).toEqual([]);
   });
 });
 
 describe("requireReleaseWorkflow", () => {
-  it("accepts a match alongside an unreadable file or only on the current base", () => {
+  it("accepts a match alongside an unreadable file, and uses the head when there is no merge tree", () => {
     const partial = tree([{ name: "bad.yml", text: "name: [" }, { name: "ok.yml", text: "name: Publish" }]);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(check("Publish", partial)).not.toThrow();
-      requireReleaseWorkflow(row, plan("Terraform"), args => answer(args.includes(`expression=${A}:.github/workflows`) ? WORKFLOWS : partial)(args));
+      requireReleaseWorkflow(row, plan("Terraform"), args =>
+        answer(args.includes(`expression=${B}:.github/workflows`) ? WORKFLOWS : { data: { repository: { object: null } } })(args));
       expect(warn).not.toHaveBeenCalled();
     } finally { warn.mockRestore(); }
   });
-  it("lists candidates from both refs only after checking both", () => {
-    const base = tree([{ name: "publish.yml", text: "name: Publish" }]);
-    expect(() => requireReleaseWorkflow(row, plan("invalid"), args =>
-      answer(args.includes(`expression=${A}:.github/workflows`) ? base : WORKFLOWS)(args)))
-      .toThrow('workflow names: ".github/workflows/ci.yaml", "Publish", "Terraform"');
+  it("follows the merged tree: what main added counts, what the PR removed does not", () => {
+    const merged = tree([{ name: "publish.yml", text: "name: Publish" }]);
+    const run = (args: string[]) => answer(args.includes("expression=refs/pull/1/merge:.github/workflows") ? merged : WORKFLOWS)(args);
+    expect(() => requireReleaseWorkflow(row, plan("Publish"), run)).not.toThrow();
+    expect(() => requireReleaseWorkflow(row, plan("Terraform"), run)).toThrow('workflow names: "Publish"');
   });
   it("accepts the exact workflow name", () => expect(check("Terraform")).not.toThrow());
   it("accepts the file path of a workflow without a name", () => expect(check(".github/workflows/ci.yaml")).not.toThrow());
@@ -76,7 +77,7 @@ describe("requireReleaseWorkflow", () => {
   });
   it("rejects an identifier that differs only in case and lists the candidates", () => {
     expect(check("terraform")).toThrow(
-      `delivery.release.identifier "terraform" is not a workflow name at the PR head or base; workflow names: ".github/workflows/ci.yaml", "Terraform"`,
+      `delivery.release.identifier "terraform" is not a workflow name once this PR is merged; workflow names: ".github/workflows/ci.yaml", "Terraform"`,
     );
   });
   it("rejects the file name of a workflow that has a name", () => expect(check(".github/workflows/terraform.yml")).toThrow("is not a workflow name"));

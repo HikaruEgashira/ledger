@@ -375,11 +375,14 @@ test("a signing retry parks locally and returns to the queue without a question"
     .map(t => ({ ...t, kind: "authored" as const })), Date.now(), () => false).start;
   expect(jobs()).toHaveLength(1);
   const wait = park(path, "u", "retry: signing");
+  expect(Date.parse(wait.follow_up_at!) - Date.parse(wait.at)).toBe(3_600_000);
   expect(jobs()).toEqual([]);
   expect(readDispatched(path)).toEqual({});
   try {
     setSystemTime(new Date(wait.follow_up_at!));
     expect(jobs()).toHaveLength(1);
+    const again = park(path, "u", "retry: signing");
+    expect(Date.parse(again.follow_up_at!) - Date.parse(again.at)).toBe(3_600_000);
     park(path, "u", "waits: approval");
     expect(jobs()).toEqual([]);
   } finally { setSystemTime(); }
