@@ -18,6 +18,9 @@ import Formal
 #print axioms Formal.Issue.eventually_always_terminal
 #print axioms Formal.Issue.reaches_done_unless_closed
 #print axioms Formal.Issue.fresh_issue_reaches_done
+#print axioms Formal.Pr.delivery_window
+#print axioms Formal.Pr.delivery_bounded
+#print axioms Formal.Pr.recovery_active
 #print axioms Formal.Pr.terminal_not_active
 #print axioms Formal.Pr.pre_merge_active
 #print axioms Formal.Pr.decisions_pre_merge

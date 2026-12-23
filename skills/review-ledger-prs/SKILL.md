@@ -399,7 +399,9 @@ For every `merged_waiting_release` row:
    If evidence proves that the frozen release path is incorrect, use the
    auditable `deliveryctl.ts replan` flow in
    [references/delivery-lifecycle.md](references/delivery-lifecycle.md) before
-   recording any receipt. Never edit the approved plan or ledger directly.
+   recording any receipt. A missing workflow is routed to triage once for this PR and plan.
+   Verify the replacement against the repository before using the single correction.
+   Never edit the approved plan or ledger directly.
 2. Observe or trigger the repository-defined release path. Do not equate merge,
    artifact build, or workflow start with release success.
 3. Refresh the local repository, then record `started` and final release

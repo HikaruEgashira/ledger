@@ -5,6 +5,12 @@
   },
   "ledger": [
     {
+      "code": "app/src/deliveryctl.ts",
+      "symbols": ["timeoutReason"],
+      "lean": "Formal/Pr.lean",
+      "theorems": ["delivery_window", "delivery_bounded", "recovery_active"]
+    },
+    {
       "code": "app/src/intakectl.ts",
       "symbols": ["commandAdd", "intakeRecord"],
       "lean": "Formal/Review.lean",

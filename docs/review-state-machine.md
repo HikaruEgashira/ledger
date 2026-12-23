@@ -17,4 +17,6 @@
 - GitHub が自分を login で指名している open の PR は、agent を起動せずに `relevant` と記録します。`direct-sync` は未判定の行と `dismissed` の行を `queued` にし、judge の run は agent の起動前に指名を確かめます。チーム宛ての依頼と scope の一致は agent が判定します。
 - `closed` からの reopen と再依頼、release の webhook は `packages/core/src/review.ts` の関数で、webhook を受ける host が呼びます。
 - `post_release_monitoring` と `recovered_monitoring` は、変更した機能を本番で直接・読み取りで確かめた結果か、30 分以上の SIEM ログの分析のどちらかで完了します。直接確かめた場合は待ち時間がありません。
-- `delivery_abandoned` は、承認済みの delivery plan がない merge、merge から 3 日経過、release workflow がない場合です。
+- `merged_waiting_release` で workflow が見つからず、未訂正で証跡もなければ、同じ識別子への照会を止めて triage に渡します。根拠のある `replan` は 1 回だけです。
+- リリース待ちは merge・計画訂正・リリース開始のうち最後の時点から 7 日です。リリースまたは復旧の成功後は、最新の成功の観測と記録の遅い方から計画の監視時間を確保し、その後 3 日間は証跡を受け付けます。`recovering` は期限の対象外です。
+- 計画なし、期限超過、または workflow が存在せず訂正できない場合は `delivery_abandoned` に移り、`delivery.abandoned` と `last_error` に理由を残します。
