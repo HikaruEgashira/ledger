@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { canonicalUrls, intakeRecord, requestAgain, main, validateReason } from "./intakectl.ts";
 import { nowMicros, timestamp } from "./lib/util.ts";
-import { targets } from "./queue.ts";
+import { ALL_STATUSES } from "../../packages/core/src/pr.ts";
+import { plan, targets } from "./queue.ts";
 import { newRow } from "./reviewctl/core.ts";
 
 const URL = "https://github.com/example-org/example/pull/1";
@@ -58,4 +59,40 @@ test("a newer exact request reopens only the dismissal and keeps the poller evid
   expect(requestAgain(row, "please review", now, now - 1, () => live)).toBe(false);
   expect(requestAgain(row, "please review", now, now, () => live)).toBe(true);
   expect(row.review_requests).toHaveLength(2);
+});
+
+test.each([...ALL_STATUSES])("explicit user URL on %s", (status) => {
+  const now = nowMicros();
+  const peer = { ...live, latestReviews: [{ state: "COMMENTED", author: { login: "peer" } }] };
+  const row = intakeRecord(URL, 8, "poll", peer, now - 10, "review-poller", "team");
+  const relevance = { verdict: status === "dismissed" ? "dismissed" : "relevant", at: timestamp(now - 5) };
+  Object.assign(row, { status, relevance, evidence_sha256: "original" });
+  const before = structuredClone(row);
+  const eligible = ["candidate", "dismissed", "queued", "reviewing", "waiting_ci", "changes_requested", "ready_to_approve", "escalation", "approval_pending_verification", "error"];
+  if (!eligible.includes(status)) {
+    expect(requestAgain(row, "ask", now, now, () => { throw Error("unexpected fetch"); })).toBe(false);
+    expect(row).toEqual(before);
+    return;
+  }
+  for (const bad of [{ state: "CLOSED" }, { isDraft: true }, { url: URL.replace("example-org", "other") }]) {
+    expect(() => requestAgain(row, "ask", now, now, () => ({ ...peer, ...bad }))).toThrow();
+    expect(row).toEqual(before);
+  }
+  expect(targets([row], () => true, new Set())).toEqual([]);
+  expect(requestAgain(row, "ask", now, now, () => peer)).toBe(true);
+  expect(row).toMatchObject({ intake: before.intake, priority: 8, relevance, evidence_sha256: "original", approval: null });
+  expect(requestAgain(row, "repeat", now, now, () => peer)).toBe(false);
+  expect(requestAgain(row, "old", now, now - 1, () => peer)).toBe(false);
+  expect(row.review_requests).toHaveLength(1);
+  if (["error", "approval_pending_verification"].includes(status)) {
+    expect(row.status).toBe(status);
+    return;
+  }
+  const [target] = targets([row], () => true, new Set());
+  expect(target).toMatchObject({ requested: true, scope: "team" });
+  expect(target?.kind ?? "review").toBe(["candidate", "dismissed"].includes(status) ? "judge" : "review");
+  const spent = { ...target!, trigger: undefined, state: "exhausted" as const, attempts: 3, enqueued_at: timestamp(now) };
+  const next = plan({ [URL]: spent }, [target!], Date.now(), () => false);
+  expect(next.start).toHaveLength(1);
+  expect(plan({ [URL]: { ...spent, trigger: target!.trigger } }, [target!], Date.now(), () => false).start).toHaveLength(0);
 });

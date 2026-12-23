@@ -21,7 +21,8 @@ import {
   writeLedger,
 } from "./reviewctl/core.ts";
 import { DIRECT, POLLER_SOURCE, putReviewRequest } from "../../packages/core/src/review-request.ts";
-import { rejudge } from "../../packages/core/src/pr.ts";
+import { reopenOnRequest } from "./task-reviews.ts";
+import { PRE_MERGE, rejudge } from "../../packages/core/src/pr.ts";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -98,15 +99,19 @@ const real = (p: string) => {
 
 /** Validate against a fresh row so a changed head cannot erase evidence or bypass judgment. */
 export function requestAgain(row: Obj, reason: string, now: Micros, requestedAt: Micros | null, view = ghView): boolean {
-  if (row.status !== "dismissed") return false;
+  const dismissed = row.status === "dismissed";
+  if (!dismissed && row.status !== "candidate" && (!PRE_MERGE.has(row.status) || row.status === "approved")) return false;
   const at = requestedAt ?? now;
   const previous = row.review_requests?.find((r: Obj) => r.source === "user" && r.from == null);
   if (previous?.at && at <= parseTime(previous.at)) return false;
-  const status = rejudge(row.status, !!row.relevance?.at && at > parseTime(row.relevance.at));
-  if (status === row.status) return false;
+  // With no message timestamp a repeated pending request has no distinct identity.
+  if (!dismissed && requestedAt === null && previous?.active && previous.reason === reason) return false;
+  const status = rejudge(reopenOnRequest(row.status), dismissed && !!row.relevance?.at && at > parseTime(row.relevance.at));
+  if (status === "dismissed") return false;
   const checked = intakeRecord(row.url, row.priority, reason, view(row.url), now, "user", null, at);
   putReviewRequest(row, checked.review_requests[0]);
-  row.live = checked.live;
+  // Recovery and approval verification must still see any ref change at their next sync.
+  if (status !== "error" && status !== "approval_pending_verification") row.live = checked.live;
   row.status = status;
   return true;
 }
@@ -133,9 +138,10 @@ function commandAdd(args: Args): void {
     for (const url of urls) {
       const row = existing.get(url);
       if (row) {
+        const action = row.status === "dismissed" ? "rejudge" : "requested";
         if (args.source === "user" && requestAgain(row, reason, now, requestedAt)) {
           changed = true;
-          out.push({ action: args.execute ? "rejudge" : "would_rejudge", url });
+          out.push({ action: args.execute ? action : `would_${action}`, url });
         } else out.push({ action: "already_listed", url });
         continue;
       }

@@ -176,13 +176,14 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
   const out: Target[] = [];
   for (const r of rows) {
     // Task reviews can leave waiting_ci with a recommendation but no GitHub write yet.
-    const resume = r.ask && r.live?.state === "OPEN" && !settledReview(r) &&
-      (r.status === "ready_to_approve" || r.status === "changes_requested" ||
+    const reqs = reviewRequests(r);
+    const userAt = reqs.find((q) => q.source === "user" && q.active && q.strength === "required")?.at;
+    const resume = (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
+      (r.status === "ready_to_approve" || r.status === "changes_requested" || (userAt && (r.status === "waiting_ci" || r.status === "reviewing")) ||
        (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
     const kind = targetKind(targetFacts(resume ? { ...r, status: "queued" } : r, excluded, selves));
     if (!kind) continue;
     if (kind === "review" && selfApprovedHead(r, selves)) continue;
-    const reqs = reviewRequests(r);
     const scope = scopeOf(reqs);
     const head = r.live?.headRefOid ?? r.intake?.head_sha ?? "";
     const updated = `${r.live?.updatedAt ?? ""}|${ciKey(r.live?.checks)}`;
@@ -192,7 +193,7 @@ export function targets(rows: Row[], excluded: (url: string, scope: string, upda
     // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
     // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
     const requested = isRequested(reqs) || String(r.relevance?.reason ?? "").startsWith(OWNED_REASON);
-    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(requested ? { requested } : {}) }); continue; }
+    if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(userAt ? { trigger: userAt } : {}), ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
     // Nobody asked and a conflict blocks approval: a run can only hold silently, so wait for the author to push.
@@ -245,7 +246,9 @@ export function plan(
       else if (j.state === "waiting" && j.attempts > 0 && j.next_at) j.peer_ok = true;
   for (const t of wanted)
     // A judged row turns from a judge job into a review job (or back): the old job's outcome says nothing about the new kind.
-    if (!next[t.url] || (next[t.url].kind !== t.kind && next[t.url].state !== "running")) next[t.url] = freshJob(t, iso);
+    if (!next[t.url] || (next[t.url].state !== "running" && (next[t.url].kind !== t.kind ||
+      // A new review request also wakes a spent job at the same head. Never replace a live worker.
+      ((!t.kind || t.kind === "judge") && t.trigger && t.trigger !== next[t.url].trigger)))) next[t.url] = freshJob(t, iso);
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
     .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
