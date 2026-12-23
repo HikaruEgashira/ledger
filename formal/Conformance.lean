@@ -155,12 +155,13 @@ def reconcileTable : String := String.join <| ((none :: JOBS.map some).flatMap f
 
 /-! Authored PRs and stacks; mirrored in check-core.ts. -/
 def AMERGE : List Authored.Mergeable := [.mergeable, .conflicting, .unknown]
-def ASTATE : List Authored.MergeState := [.clean, .hasHooks, .dirty, .blocked, .other]
+def ASTATE : List Authored.MergeState := [.clean, .hasHooks, .dirty, .blocked, .behind, .blockedThreads, .other]
 def ACHECKS : List Authored.Checks := [.none, .success, .failure, .error, .pending, .expected]
 def RESP : List Authored.Responded := [⟨true, true⟩, ⟨true, false⟩, ⟨false, true⟩, ⟨false, false⟩]
 def rchar : Authored.Reason → String
   | .mergeable => "m" | .draft => "d" | .conflicting => "c" | .ciFailed => "f" | .reRequest => "r"
   | .needsReviewer => "n" | .waitingCi => "w" | .reviewRequested => "q" | .blocked => "b"
+  | .behind => "u" | .unresolvedThreads => "t"
 def classifyTable : String := String.join <| [false, true].flatMap fun d => AMERGE.flatMap fun m => ASTATE.flatMap fun st =>
   ACHECKS.flatMap fun c => (upTo2 RESP).flatMap fun rs => [0, 1].map fun p =>
     rchar (Authored.classify (Authored.PrFacts.mk d m st c rs p))

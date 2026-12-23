@@ -8,7 +8,7 @@ namespace Formal.Authored
 
 inductive Mergeable | mergeable | conflicting | unknown
   deriving DecidableEq, Repr, Inhabited
-inductive MergeState | clean | hasHooks | dirty | blocked | other
+inductive MergeState | clean | hasHooks | dirty | blocked | behind | blockedThreads | other
   deriving DecidableEq, Repr, Inhabited
 inductive Checks | none | success | failure | error | pending | expected
   deriving DecidableEq, Repr, Inhabited
@@ -28,7 +28,7 @@ structure PrFacts where
   deriving DecidableEq, Repr
 
 inductive Reason | mergeable | draft | conflicting | ciFailed | reRequest | needsReviewer | waitingCi
-    | reviewRequested | blocked
+    | reviewRequested | blocked | behind | unresolvedThreads
   deriving DecidableEq, Repr, Inhabited
 
 def classify (n : PrFacts) : Reason :=
@@ -40,6 +40,8 @@ def classify (n : PrFacts) : Reason :=
   else if n.pending = 0 ∧ !(n.responded.any fun r => r.approved && r.canPush) then .needsReviewer
   else if n.checks = .pending ∨ n.checks = .expected then .waitingCi
   else if n.pending ≠ 0 then .reviewRequested
+  else if n.state = .behind then .behind
+  else if n.state = .blockedThreads then .unresolvedThreads
   else .blocked
 
 inductive Ball | readyToMerge | changesRequested | reviewRequested
@@ -47,7 +49,7 @@ inductive Ball | readyToMerge | changesRequested | reviewRequested
 
 def ball : Reason → Ball
   | .mergeable => .readyToMerge
-  | .draft | .conflicting | .ciFailed | .reRequest | .needsReviewer => .changesRequested
+  | .draft | .conflicting | .ciFailed | .reRequest | .needsReviewer | .behind | .unresolvedThreads => .changesRequested
   | _ => .reviewRequested
 
 /-- Spec A1: a draft is never mergeable nor sent to reviewers: it is always the author's turn. -/

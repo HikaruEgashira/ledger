@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { due, jobs } from "./scheduler.ts";
+import { due, jobs, sameProcess } from "./scheduler.ts";
 
 const at = (iso: string) => Date.parse(iso);
 const cfg = { timezone: "Asia/Tokyo" };
@@ -40,4 +40,15 @@ describe("due", () => {
     expect(due(daily, at("2026-12-14T12:00:30Z"), t, cfg)).toBe(true);
     expect(due(daily, 0, at("2026-12-15T11:05:00Z"), cfg)).toBe(false);
   });
+});
+
+it("checks the command and launch time even on scheduler rows without extra identity fields", () => {
+  const started = "Thu Jan  1 12:00:00 2026";
+  const last = Date.parse(started) + 550;
+  const args = ["/path/bun", "/repo/tasks.ts", "sync"];
+  expect(sameProcess(started + " " + args.join(" "), args, last)).toBe(true);
+  expect(sameProcess(started + " bun /repo/tasks.ts sync", args, last)).toBe(true);
+  expect(sameProcess(started + " /path/browser", args, last)).toBe(false);
+  expect(sameProcess(started + " " + args.join(" ") + " --phase mention", args, last)).toBe(false);
+  expect(sameProcess(started + " " + args.join(" "), args, last - 60000)).toBe(false);
 });

@@ -537,6 +537,8 @@ export function removePartialPacks(repo: string, sinceMs: number): void {
   }
 }
 
+const FETCH_TIMEOUT = "repository fetch timed out";
+
 // Fetch only commits that are missing locally, never all refs of a large repository.
 function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
   const repo = repositoryPath(row);
@@ -546,7 +548,7 @@ function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
   const r = git(["-C", repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing], 300);
   if (r === "timeout") {
     removePartialPacks(repo, started);
-    throw new Error("repository fetch timed out");
+    return fail(FETCH_TIMEOUT);
   }
   if (r.returncode) {
     removePartialPacks(repo, started);
@@ -694,9 +696,11 @@ function commandDueAuto(args: Args): void {
     }
     const previous = row.delivery?.investigation;
     const historicalRecovery = recoveryBacklog(row, installed);
-    if (!(historicalRecovery && !row.delivery?.backlog) &&
-        Date.parse(row.delivery?.next_check_at) > Date.now() && !previous?.startsWith("no successor") &&
-        (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
+    if (Date.parse(row.delivery?.next_check_at) > Date.now()) {
+      if (row.last_error === FETCH_TIMEOUT) continue;
+      if (!(historicalRecovery && !row.delivery?.backlog) && !previous?.startsWith("no successor") &&
+          (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
+    }
     if (legacy && historical++ >= 2) continue;
     const beforePlan = row.approval.delivery_plan;
     const beforeEnd = monitoringEnd(row, beforePlan);
@@ -738,6 +742,7 @@ function commandDueAuto(args: Args): void {
       const end = monitoringEnd(current, p);
       if (end !== null && Date.now() < end) {
         updateDelivery(args.ledger, current, r => {
+          if (r.last_error === FETCH_TIMEOUT) r.last_error = null;
           delete r.delivery.investigation;
           r.delivery.backlog = !!old;
           r.delivery.next_check_at = new Date(end).toISOString();
@@ -758,16 +763,24 @@ function commandDueAuto(args: Args): void {
         printJson({ status: current.status, url: current.url, blocker: reason });
       current = findRow(readLedger(args.ledger), row.url);
       // Shared outages are retried by the next pass, without a worker per PR.
+      if (reason === FETCH_TIMEOUT) {
+        updateDelivery(args.ledger, current, r => {
+          const delivery = (r.delivery ??= {});
+          delivery.next_check_at = new Date(Date.now() + 10 * 60_000).toISOString();
+          if (historicalRecovery) delivery.backlog = true;
+        });
+        continue;
+      }
       if (UNAVAILABLE_RE.test(reason)) {
         if (legacy || !waiting(current.status)) updateDelivery(args.ledger, current, r => { (r.delivery ??= {}).next_check_at = new Date(Date.now() + 10 * 60_000).toISOString(); });
         continue;
       }
     }
     const d = current.delivery ?? {};
-    if (reason && d.investigation === reason && reason.startsWith("no successor")) continue;
+    if (reason && d.investigation === reason && reason.startsWith("no successor") && current.last_error !== FETCH_TIMEOUT) continue;
     if (!reason && !d.investigation && !d.missing_workflow && !d.next_check_at && !legacy) continue;
     if (updateDelivery(args.ledger, current, r => {
-      if (!missing && r.last_error === r.delivery?.investigation) r.last_error = null;
+      if (!missing && (r.last_error === r.delivery?.investigation || r.last_error === FETCH_TIMEOUT)) r.last_error = null;
       const delivery = (r.delivery ??= {});
       if (missing && !delivery.plan_correction && !delivery.receipts?.length) {
         delivery.missing_workflow = r.approval.delivery_plan.release.identifier;
