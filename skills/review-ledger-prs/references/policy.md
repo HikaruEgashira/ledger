@@ -121,7 +121,7 @@ do not bypass either requirement. Do not request a review from anyone. Track it
 as an authored PR; never add it to the review ledger manually. Do not mark
 recovery successful until that PR's fix is merged, released, and verified.
 
-The corresponding post-merge reason codes are exactly:
+Human decisions after merge use these reason codes.
 
 - `irreversible-data-loss`
 - `legal-privacy-customer-notification`
@@ -130,5 +130,5 @@ The corresponding post-merge reason codes are exactly:
 
 The reason must already be declared in the frozen delivery plan. Except for
 human-only production authentication, record the adverse event, impact, and
-containment before dispatch. A PR comment is the single post-merge dispatch;
-do not broadcast it elsewhere.
+containment before requesting a human decision. Send that request once in a
+PR comment. The local `production-action` record never posts a comment.
