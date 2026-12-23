@@ -17,13 +17,13 @@ describe("decide-gh", () => {
     const { body } = render(O(), Date.parse("2026-12-03T00:00:00Z"));
     expect(body).toContain("**決めること**: q");
     expect(body).toContain("**推奨**: A");
-    expect(body).toContain("**期限**: 2026-12-04 09:00 JST");
+    expect(body.split("\n")).toContain("**期限**: 2026-12-04 09:00 JST");
   });
   it("upserts new and changed questions, keeps unchanged ones and closes gone ones", () => {
     const first = plan([O()], {}, 0);
     expect(first.upsert.map((u) => u.key)).toEqual(["task:a"]);
     const st = { "task:a": { at: new Date(0).toISOString(), hash: first.upsert[0]!.hash }, "task:gone": { at: "x", hash: "h" } };
-    const same = plan([O()], st, 0);
+    const same = plan([O()], st, 48 * 3_600_000);
     expect(same.upsert).toEqual([]);
     expect(same.close).toEqual(["task:gone"]);
     // A changed question edits the same notice instead of opening a new one.
