@@ -83,13 +83,26 @@ export function sameProcess(line: string, argv: string[], last: number): boolean
     (cmd === normalized || cmd.endsWith("/" + normalized));
 }
 
-function alive(pid: number | undefined, argv: string[], last: number): boolean {
+// The detached supervisor owns the timer even after serve exits. It only
+// signals the subprocess it launched, never an identifier from SQLite.
+export function supervisedCommand(argv: string[], bun: string, timeout = 30 * MIN): string[] {
+  return [bun, import.meta.path, "--supervise", String(timeout), ...argv];
+}
+
+if (import.meta.main && process.argv[2] === "--supervise") {
+  const timeout = Number(process.argv[3]);
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || process.argv.length < 5) throw new Error("invalid supervised command");
+  const child = Bun.spawn(process.argv.slice(4), { stdio: ["ignore", "inherit", "inherit"], timeout, killSignal: "SIGKILL" });
+  process.exit(await child.exited);
+}
+
+function alive(pid: number | undefined, argv: string[], last: number, legacy: string[]): boolean {
   if (!pid || pid < 1) return false;
   try { process.kill(pid, 0); } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
   const ps = spawnSync("ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="],
     { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 5000 });
   // If process inspection is unavailable, avoid duplicating a live sync.
-  return ps.status !== 0 || sameProcess(ps.stdout, argv, last);
+  return ps.status !== 0 || sameProcess(ps.stdout, argv, last) || sameProcess(ps.stdout, legacy, last);
 }
 
 /** Interval jobs that should have started three cadences ago and did not (serve down or wedged), with their last start. */
@@ -110,16 +123,14 @@ export function tick(root: string, cfg: Record<string, any>, now = Date.now(), b
     const since = j.everyRuns ? starts.filter((t) => t > (s.last[j.name] ?? 0)).length : 0;
     if (!due(j, s.last[j.name] ?? 0, now, cfg, since)) continue;
     const [head, ...rest] = j.cmd;
-    const argv = head!.startsWith("bun:") ? [bun, join(root, head!.slice(4)), ...rest] : [head!, ...rest];
-    if (alive(s.pid[j.name], argv, s.last[j.name] ?? 0)) continue;
+    const command = head!.startsWith("bun:") ? [bun, join(root, head!.slice(4)), ...rest] : [head!, ...rest];
+    const argv = j.log.startsWith("review-") ? supervisedCommand(command, bun) : command;
+    if (alive(s.pid[j.name], argv, s.last[j.name] ?? 0, command)) continue;
     mkdirSync(join(root, "logs"), { recursive: true });
     const out = openSync(join(root, "logs", `${j.log}.log`), "a"), err = openSync(join(root, "logs", `${j.log}.error.log`), "a");
     try {
-      // Bound built-in syncs at three periods of the slowest built-in sync.
-      // Only the child we launched is signalled, never a PID restored from disk.
-      const timeout = j.log.startsWith("review-") ? 30 * MIN : undefined;
       const launchedAt = Date.now();
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: ["ignore", out, err], detached: true, env: process.env, timeout });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: ["ignore", out, err], detached: true, env: process.env });
       child.on("error", (e) => console.error(`error: job ${j.name}: ${e.message}`));
       child.unref();
       s.pid[j.name] = child.pid ?? 0;

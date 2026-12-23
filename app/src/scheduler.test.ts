@@ -52,3 +52,16 @@ it("checks the command and launch time even on scheduler rows without extra iden
   expect(sameProcess(started + " " + args.join(" ") + " --phase mention", args, last)).toBe(false);
   expect(sameProcess(started + " " + args.join(" "), args, last - 60000)).toBe(false);
 });
+
+import { supervisedCommand } from "./scheduler.ts";
+it("keeps a deadline outside serve, with no restored PID as the signal target", async () => {
+  const argv = [process.execPath, "-e", "console.log('child started');setInterval(()=>{},1000)"];
+  const normal = supervisedCommand(argv, process.execPath);
+  expect(normal.slice(2, 4)).toEqual(["--supervise", "1800000"]);
+  const bounded = Bun.spawn(supervisedCommand(argv, process.execPath, 300), { stdout: "pipe", stderr: "pipe", timeout: 3500 });
+  expect(await new Response(bounded.stdout).text()).toContain("child started");
+  expect(await bounded.exited).not.toBe(0);
+  expect(bounded.signalCode).toBeNull();
+  const success = Bun.spawn(supervisedCommand([process.execPath, "-e", "process.exit(0)"], process.execPath));
+  expect(await success.exited).toBe(0);
+});

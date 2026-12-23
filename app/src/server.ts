@@ -255,6 +255,13 @@ async function ssoLoop() {
     await Bun.sleep(wait);
   }
 }
+// Keep a single delivery pass in flight without delaying security or merge on Git fetches.
+async function deliveryLoop() {
+  for (;;) {
+    await deliveryTick();
+    await Bun.sleep(loopMs());
+  }
+}
 async function loop() {
   for (;;) {
     healthCheck();
@@ -268,7 +275,6 @@ async function loop() {
     await monitorTick();
     await mergeTick();
     await deploymentTick();
-    await deliveryTick();
     try {
       for (const u of nudgeTick(readLedger(args.ledger))) console.log(`nudged\t${u}`);
     } catch (e) {
@@ -494,6 +500,7 @@ async function jobsLoop() {
   }
 }
 void loop();
+void deliveryLoop();
 void jobsLoop();
 void queueLoop();
 void ssoLoop();

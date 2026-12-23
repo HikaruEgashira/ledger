@@ -538,6 +538,8 @@ export function removePartialPacks(repo: string, sinceMs: number): void {
 }
 
 const FETCH_TIMEOUT = "repository fetch timed out";
+type FetchPause = { count: number; until: number; url: string };
+const fetchPauses = (ledger: string) => join(dirname(ledger), "delivery_fetch_pauses");
 
 // Fetch only commits that are missing locally, never all refs of a large repository.
 function fetchCommits(row: Obj, shas: string[], fetched: Set<string>): void {
@@ -681,6 +683,8 @@ const waiting = (status: string) => ["merged_waiting_release", "release_in_progr
 function commandDueAuto(args: Args): void {
   const fetched = new Set<string>();
   const runCache: ReleaseRunCache = new Map();
+  const pauses = store.map<FetchPause>(fetchPauses(args.ledger));
+  const timedOut = new Set<string>();
   // Revisit historical abandonments incrementally, without migrating the ledger.
   const rollout = join(dirname(args.ledger), "delivery_rollout");
   const saved = store.doc<number | null>(rollout, null);
@@ -701,6 +705,10 @@ function commandDueAuto(args: Args): void {
       if (!(historicalRecovery && !row.delivery?.backlog) && !previous?.startsWith("no successor") &&
           (!previous || observationHold(row) === (previous.startsWith(READER_HOLD) ? previous : null))) continue;
     }
+    // A release with no Git ancestry check (e.g. docs only) can still finish.
+    const pause = pauses[row.repository];
+    if (row.approval.delivery_plan.release?.mode === "github-actions" &&
+        (timedOut.has(row.repository) || (pause && pause.until > Date.now()))) continue;
     if (legacy && historical++ >= 2) continue;
     const beforePlan = row.approval.delivery_plan;
     const beforeEnd = monitoringEnd(row, beforePlan);
@@ -739,6 +747,10 @@ function commandDueAuto(args: Args): void {
         if (!updateDelivery(args.ledger, current, r => { r.status = deriveDeliveryStatus(receipts); })) continue;
         current = findRow(readLedger(args.ledger), row.url);
       }
+      if (pause && (pause.url === row.url || [...fetched].some((k) => k.startsWith(row.repository + "@")))) {
+        delete pauses[row.repository];
+        store.updateMap(fetchPauses(args.ledger), (m) => { delete m[row.repository]; return m; });
+      }
       const end = monitoringEnd(current, p);
       if (end !== null && Date.now() < end) {
         updateDelivery(args.ledger, current, r => {
@@ -764,9 +776,13 @@ function commandDueAuto(args: Args): void {
       current = findRow(readLedger(args.ledger), row.url);
       // Shared outages are retried by the next pass, without a worker per PR.
       if (reason === FETCH_TIMEOUT) {
+        timedOut.add(row.repository);
+        const next = { count: (pause?.count ?? 0) + 1, until: Date.now() + 10 * 60_000, url: row.url };
+        store.updateMap<FetchPause>(fetchPauses(args.ledger), (m) => ({ ...m, [row.repository]: next }));
         updateDelivery(args.ledger, current, r => {
           const delivery = (r.delivery ??= {});
-          delivery.next_check_at = new Date(Date.now() + 10 * 60_000).toISOString();
+          delivery.next_check_at = new Date(next.until).toISOString();
+          if (next.count >= 3 && !delivery.investigation) delivery.investigation = FETCH_TIMEOUT;
           if (historicalRecovery) delivery.backlog = true;
         });
         continue;
