@@ -422,3 +422,32 @@ test("a park outlives GitHub recomputing the conflict on the same head", () => {
   expect(toRow(keepConflict(live("UNKNOWN", "UNKNOWN", "b"), prev), "").reason).not.toBe("conflicting");
   expect(toRow(keepConflict(live("MERGEABLE", "CLEAN"), prev), "").reason).toBe("mergeable");
 });
+
+import { reRequest, workerPark } from "./authored-prs.ts";
+test("an answered review goes back to its reviewer before a worker may wait for approval", () => {
+  const path = pj(mkdtempSync(pj(tmpdir(), "rereq-")), "authored_prs");
+  const url = "https://github.com/acme/app/pull/1";
+  const by = (login: string, state: string) => ({ state, submittedAt: "2026-01-01T00:00:00Z", comments: { totalCount: 0 }, author: { __typename: "User", login } });
+  const requested: string[] = [], posts: string[][] = [];
+  const live = () => ({ url, number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "h", author: { login: "me" }, repository: { nameWithOwner: "acme/app" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED",
+    latestReviews: { nodes: [by("alice", "COMMENTED"), by("bob", "APPROVED")] }, reviewRequests: { nodes: requested.map((login) => ({ requestedReviewer: { __typename: "User", login } })) } });
+  const run = (a: string[]) => {
+    if (a[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: live() } } });
+    posts.push(a);
+    requested.push("alice");
+    return "";
+  };
+  const view = () => ({ live: live(), viewer: "me", defaultMethod: "SQUASH" });
+  expect(() => workerPark(path, url, "waits: approval", run)).toThrow("re-request");
+  expect(readParked(path)[url]).toBeUndefined();
+  // Waiting on someone else is still a park.
+  expect(workerPark(path, url, "waits: infra team to confirm the upgrade", run).head).toBe("h");
+  expect(() => reRequest(path, url, run, () => ({ ...view(), viewer: "other" }))).toThrow("authored by the viewer");
+  expect(posts).toEqual([]);
+  reRequest(path, url, run, view);
+  expect(posts).toEqual([["api", "-X", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice"]]);
+  expect(readAuthored(path)[0]).toMatchObject({ status: "mine_review_requested", pending_reviewers: ["alice"] });
+  reRequest(path, url, run, view);
+  expect(posts).toHaveLength(1);
+  expect(workerPark(path, url, "waits: approval", run).note).toBe("waits: approval");
+});
