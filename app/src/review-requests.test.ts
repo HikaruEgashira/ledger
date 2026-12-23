@@ -105,3 +105,47 @@ test("a PR seen in two search slices keeps its latest observation instead of fai
   expect(out.map((r) => r.url)).toEqual(["https://github.com/o/r/pull/0", u]);
   expect(out[1].pr_updated_at).toBe("2026-01-02T00:00:00Z");
 });
+
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { directRequestsEnabled, syncDirectRequests } from "./review-requests.ts";
+import { applyLive, newRow, readLedger, writeLedger } from "./reviewctl/core.ts";
+import { targets } from "./queue.ts";
+
+const url = "https://github.com/example-org/example/pull/1";
+const request = { url, head_sha: "a".repeat(40), base_sha: "b".repeat(40), reviewer: "me", pr_updated_at: "2026-01-03T00:00:00Z" };
+const open = { url, headRefOid: request.head_sha, baseRefOid: request.base_sha, isDraft: false, checks: [],
+  state: "OPEN", updatedAt: request.pr_updated_at, reviewRequests: [{ login: "me" }] };
+const path = () => join(mkdtempSync(join(tmpdir(), "review-generation-")), "pull_requests");
+
+test.each(["OPEN", "CLOSED", "MERGED", "withdrawn"])("close → sync → request on %s → sync twice", (state) => {
+  const ledger = path(), row = newRow(url, 50);
+  applyLive(row, { ...open, state: "CLOSED", updatedAt: "2026-01-02T00:00:00Z" });
+  writeLedger(ledger, [row]);
+  syncDirectRequests([], [], "me", ledger);
+  const view = () => state === "withdrawn" ? { ...open, reviewRequests: [] } : { ...open, state };
+  const run = () => syncDirectRequests([request], [], "me", ledger, view)[0];
+  run();
+  const after = readLedger(ledger)[0]!;
+  expect(run()).toEqual([]);
+  expect(readLedger(ledger)[0]).toEqual(after);
+  expect(after.request_generation ?? 0).toBe(state === "OPEN" ? 1 : 0);
+  expect(targets([after], () => false, new Set(["me"]))).toHaveLength(state === "OPEN" ? 1 : 0);
+});
+
+test.each(["queued", "approved", "changes_requested"])("listing with new updatedAt after a verdict advances %s only once", (status) => {
+  const ledger = path(), row = newRow(url, 50);
+  Object.assign(row, { status, live: open, approval: { approved_at: "2026-01-02T00:00:00Z" },
+    review_request: { ...request, active: true, observed_at: "2026-01-01T00:00:00Z", pr_updated_at: "2026-01-01T00:00:00Z" } });
+  writeLedger(ledger, [row]);
+  const run = () => syncDirectRequests([request], [], "me", ledger)[0];
+  expect(run().map((e) => e.event)).toContain("REQUEST_READDED");
+  expect(run()).toEqual([]);
+  expect(readLedger(ledger)[0]).toMatchObject({ status: "queued", request_generation: 1 });
+});
+
+test("doctor and direct intake share the explicit opt-out", () => {
+  expect(directRequestsEnabled({ direct_requests: false })).toBe(false);
+  expect(directRequestsEnabled({})).toBe(true);
+});

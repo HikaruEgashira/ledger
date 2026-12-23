@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { observationHold } from "../../app/src/deliveryctl.ts";
+import { directRequestsEnabled } from "../../app/src/review-requests.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { readAuthored } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
@@ -30,7 +31,7 @@ const emit = (fact: unknown) => console.log(JSON.stringify(fact));
 function serviceState(label: string) {
   return run("launchctl","print",domain() + "/" + label).stdout?.match(/^\tstate = (.+)$/m)?.[1].trim() ?? "missing";
 }
-interface Item { observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
+interface Item { intake_disabled?: boolean; observation_hold?: string | null; source: string; status: string; since: string | null; last_error?: string | null }
 export function owedTasks(rows: TaskRow[], now = Date.now()): Map<string, Item> {
   const items = new Map<string, Item>(), gs = groups(rows), by = new Map(rows.map(r => [r.id, r]));
   for (const { url: id } of taskTargets(rows, now)) {
@@ -58,11 +59,12 @@ function owed() {
     if (owedReview(r))
       items.set(url,{ source:"ledger", observation_hold:observationHold(r), status:r.status, since:r.live?.updatedAt || r.added_at || null, last_error:r.last_error ?? null });
   }
+  const intake_disabled = !directRequestsEnabled();
   const search = run("gh","search","prs","user-review-requested:@me","--state=open","--json","url,updatedAt,isDraft","--limit","200");
   if (search.status !== 0 || !search.stdout.trim())
     items.set("github:review-requested",{ source:"github", status:"gh search failed", since:null });
   else for (const p of JSON.parse(search.stdout)) {
-    if (!p.isDraft && !items.has(p.url)) items.set(p.url,{ source:"github", status:`requested; ledger=${ledger.get(p.url)?.status ?? "absent"}`, since:p.updatedAt });
+    if (!p.isDraft && !items.has(p.url)) items.set(p.url,{ source:"github", intake_disabled, status:`requested; ledger=${ledger.get(p.url)?.status ?? "absent"}`, since:p.updatedAt });
   }
   for (const r of readAuthored()) if (["mine_changes_requested","mine_ready_to_merge"].includes(r.status))
     items.set(r.url,{ source:"authored", status:r.status, since:r.updated_at ?? null });
@@ -97,6 +99,10 @@ function scan(hours: number) {
   const paused = pausedUntil(root) > now;
   for (const [key,item] of owed()) {
     if (key.startsWith("https://github.com/") && !key.startsWith(`https://github.com/${org()}/`)) continue;
+    if (item.intake_disabled) {
+      facts.push({ kind:"intake_disabled", item:key, status:item.status, reason:"direct_requests=false" });
+      continue;
+    }
     if (item.observation_hold) {
       facts.push({ kind:"delivery_read_access", item:key, status:item.status, reason:item.observation_hold });
       continue;

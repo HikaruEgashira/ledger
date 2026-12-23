@@ -163,7 +163,9 @@ test("stackPlan merges stacked PRs only together from the top", () => {
   expect(stackPlan(pr(9, "main", "x"), [pr(9, "main", "x")])).toEqual({ kind: "single" });
   expect(stackPlan(a, all).kind).toBe("skip");
   const fork = [a, b, pr(4, "a", "d")];
-  for (const member of fork) expect(stackPlan(member, fork)).toMatchObject({ kind: "skip", reason: "stack branches (not linear)" });
+  expect(stackPlan(a, fork)).toEqual({ kind: "single" });
+  expect(stackPlan(a, [...all, pr(4, "b", "d")])).toEqual({ kind: "single" });
+  for (const member of fork.slice(1)) expect(stackPlan(member, fork)).toMatchObject({ kind: "skip", reason: "stack branches (not linear)" });
   expect(stackPlan(b, all).kind).toBe("skip");
   expect(stackPlan(c, all)).toEqual({ kind: "stack", top: c, members: [a, b, c] });
   expect(stackPlan(c, [{ ...a, changed_files: 0 }, b, c]).kind).toBe("skip");
@@ -243,7 +245,7 @@ test("suppress-ci binds only diagnosed failures to the check, execution and head
   expect(() => suppressCi(ledger, "u", "run1@t1", " ")).toThrow("--reason");
   suppressCi(ledger, "u", "run1@t1", "runner outage");
   const accepted = readCiSuppressed(ledger);
-  expect(accepted.u).toEqual({ head: "h", failures: [{ id: "run1@t1", name: "infra", reason: "runner outage" }] });
+  expect(accepted.u).toMatchObject({ head: "h", failures: [{ id: "run1@t1", name: "infra", reason: "runner outage" }] });
   const only = toRow(failedPr([infra]), "", accepted);
   expect(only.reason).toBe("blocked");
   expect(only.checks).toBe("FAILURE");
@@ -593,4 +595,61 @@ test.each([true, false])("notice close validates the current generation and roll
   submit(current);
   expect(() => submit(current)).toThrow("stale");
   expect(closes).toBe(1);
+});
+
+import { retryEnable } from "./authored-prs.ts";
+test("configuration and permission recovery invalidates a denial, including old receipts", () => {
+  const row = arow({});
+  for (const access of [undefined, "false:WRITE", "true:READ"]) {
+    const denial = JSON.parse(JSON.stringify({ head: "h", retryAt: null, access }));
+    expect(retryEnable(row, denial, "false:WRITE")).toBe(false);
+    expect(retryEnable(row, denial, "true:READ")).toBe(false);
+    expect(retryEnable(row, denial, "true:WRITE")).toBe(true);
+  }
+  expect(retryEnable(row, { head: "h", retryAt: null, access: "true:WRITE", checkedAt: Date.now() }, "true:WRITE")).toBe(false);
+});
+
+test("a diagnosed execution wakes once at the follow-up and survives a reload", () => {
+  const at = Date.parse("2026-01-01T00:00:00Z");
+  const live = failedPr([{ ...infra, completedAt: new Date(at).toISOString() }]);
+  const first = toRow(live, "");
+  for (const recheckAt of [undefined, at + 1000]) {
+    const sup = JSON.parse(JSON.stringify({ u: { head: "h", failures: [{ ...first.ci_failures![0], reason: "network", recheckAt }] } }));
+    const due = recheckAt ?? at + 2 * 86400000;
+    const jobs = (t: number) => authoredTargets([toRow(live, new Date(t).toISOString(), sup)], {});
+    expect(jobs(due - 1)).toEqual([]);
+    expect(jobs(due)[0]?.trigger).not.toBe(authoredTargets([first], {})[0]?.trigger);
+    expect(jobs(due)).toHaveLength(1);
+    expect(jobs(due + 10000)).toEqual(jobs(due));
+  }
+});
+
+test("only the default-branch root of a fork lands, pinned to its own head after protection clears", () => {
+  const path = pj(mkdtempSync(pj(tmpdir(), "root-")), "authored_prs");
+  const pr = (n: number, base: string, head: string) => ({ url: "u" + n, number: n, title: "t", isDraft: false, state: "OPEN",
+    headRefOid: "sha" + n, baseRefName: base, headRefName: head, author: { login: "me" }, mergeable: "MERGEABLE",
+    repository: { nameWithOwner: "o/r", defaultBranchRef: { name: "main" } }, mergeStateStatus: "CLEAN" });
+  const root = pr(1, "main", "a");
+  const writes: string[][] = [];
+  const tick = (extra: object) => merge(path, [], true, (args) => {
+    if (args[0] !== "api") { writes.push(args); return ""; }
+    expect(args).toContain("n=1");
+    return JSON.stringify({ data: { viewer: { login: "me" }, repository: { viewerDefaultMergeMethod: "SQUASH", pullRequest: { ...root, ...extra } } } });
+  });
+  for (const base of ["a", "b"]) {
+    writeAuthored(path, [root, pr(2, "a", "b"), pr(3, base, "c"), pr(4, base, "d")].map((r) => toRow(r, "")));
+    writes.length = 0;
+    for (const change of [{ reviewDecision: "REVIEW_REQUIRED" }, { mergeStateStatus: "BLOCKED" }, { baseRefName: "other" }, { headRefOid: "new" }]) tick(change);
+    expect(writes).toHaveLength(0);
+    tick({});
+    expect(writes).toEqual([["pr", "merge", "u1", "--squash", "--match-head-commit", "sha1"]]);
+  }
+
+});
+
+test("an additional reviewer does not hide work after an approval", () => {
+  const reviewers = rv(["other"], [["owner", "APPROVED"]]);
+  expect(classify({ ...base, mergeStateStatus: "BEHIND" }, reviewers)).toBe("behind");
+  expect(classify({ ...base, unresolvedThreads: true }, reviewers)).toBe("unresolved_threads");
+  expect(classify(base, reviewers)).toBe("review_requested");
 });

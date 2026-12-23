@@ -16,7 +16,7 @@ export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored
 const PR_FIELDS = `
   url number title isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
   author { login }
-  repository { nameWithOwner defaultBranchRef { name } }
+  repository { nameWithOwner autoMergeAllowed viewerPermission defaultBranchRef { name } }
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { enabledAt }
   reviewThreads(first: 100) { nodes { id isResolved } pageInfo { hasNextPage endCursor } }
@@ -50,6 +50,8 @@ export interface AuthoredRow {
   pending_reviewers: string[];
   responded_reviewers: string[];
   auto_merge: boolean;
+  merge_access?: string;
+  ci_recheck?: string;
   changed_files?: number;
   unresolved_thread?: string;
   behind_base?: string;
@@ -87,7 +89,7 @@ export function reviewers(n: any): Reviewers {
 interface CiFailure { name: string; id: string }
 // Old records cannot distinguish a human acceptance from an automatic one.
 // Honor those records only on their original head. New records always name a run.
-type CiSuppression = string | { head: string; failures: (CiFailure & { reason: string })[] };
+type CiSuppression = string | { head: string; failures: (CiFailure & { reason: string; recheckAt?: number })[] };
 type Suppressions = Record<string, CiSuppression>;
 const ciSuppressPath = (ledger: string) => join(dirname(ledger), "authored_ci_suppressed");
 export function readCiSuppressed(path = AUTHORED_LEDGER): Suppressions {
@@ -159,7 +161,12 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
   const summary = checkSummary(rollup, gated);
   const checks = summary.state;
   const accepted = suppressed[n.url];
-  const ignored = typeof accepted === "object" && accepted?.head === n.headRefOid ? accepted.failures : [];
+  const diagnosed = typeof accepted === "object" && accepted?.head === n.headRefOid ? accepted.failures : [];
+  const at = Date.parse(now) || Date.now();
+  const deadline = (f: typeof diagnosed[number]) => f.recheckAt ?? Date.parse(f.id.split("@").at(-1)!) + FOLLOW_UP_MS;
+  const ignored = diagnosed.filter((f) => deadline(f) > at);
+  const due = diagnosed.filter((f) => !ignored.includes(f) && summary.failures.some((v) => v.id === f.id && v.name === f.name));
+  const recheck = due.map((f) => f.id + ":" + (f.recheckAt ?? "legacy")).sort().join(",");
   const effective = ignored.length ? checkSummary(rollup, gated, ignored) : summary;
   const awaiting = awaitingApproval(rollup, gated);
   const commented = humanCommentAt(n);
@@ -179,6 +186,8 @@ export function toRow(n: any, now: string, suppressed: Suppressions = {}): Autho
     pending_reviewers: rv.pending,
     responded_reviewers: rv.responded.map((r) => `${r.login}:${r.state}${r.canPush ? "" : ":no-push"}`),
     auto_merge: !!n.autoMergeRequest,
+    merge_access: mergeAccess(n.repository),
+    ...(recheck ? { ci_recheck: recheck } : {}),
     changed_files: n.changedFiles,
     ...(reason === "unresolved_threads" && unresolved?.id ? { unresolved_thread: unresolved.id } : {}),
     ...(reason === "behind" && n.baseRefOid ? { behind_base: n.baseRefOid } : {}),
@@ -374,6 +383,7 @@ export const responded = (row: AuthoredRow, d: ReturnType<typeof readDispatched>
 // Activity key: a new push or a new reviewer response is new work; the worker's own comments are not.
 export const activityKey = (row: AuthoredRow, includeFailures = true) => [
   row.reason, ...(row.behind_base ? [row.behind_base] : []), ...(row.unresolved_thread ? [row.unresolved_thread] : []), ...(row.changed_files === 0 ? ["empty"] : []), ...row.pending_reviewers, ...row.responded_reviewers,
+  ...(includeFailures && row.ci_recheck ? [row.ci_recheck] : []),
   ...(includeFailures && row.reason === "ci_failed" ? (row.ci_failures ?? []).map((f) => f.id).sort() : []),
 ].join(",");
 
@@ -400,7 +410,7 @@ export function authoredTargets(rows: AuthoredRow[], d: ReturnType<typeof readDi
         // An ended park or question is new input on an unchanged PR; without it in the key the queue sees the job it already finished.
         updated: [activityKey(r), answered, ...(ended ? [`${ended.by}:${ended.key}`] : [])].join("|"),
         priority: 60,
-        trigger: [r.responded_reviewers.join(","), answered, ...(ended?.by === "comment" ? [ended.key] : [])].join("|"),
+        trigger: [r.responded_reviewers.join(","), answered, ...(r.ci_recheck ? [r.ci_recheck] : []), ...(ended?.by === "comment" ? [ended.key] : [])].join("|"),
       };
     });
 }
@@ -564,7 +574,7 @@ export function suppressCi(path: string, url: string, id: string, reason: string
     const prev = records[url];
     if (prev === row.head_sha) return records;
     const others = typeof prev === "object" && prev.head === row.head_sha ? prev.failures.filter((f) => f.id !== id) : [];
-    records[url] = { head: row.head_sha, failures: [...others, { ...failure, reason: reason.trim() }] };
+    records[url] = { head: row.head_sha, failures: [...others, { ...failure, reason: reason.trim(), recheckAt: Date.now() + FOLLOW_UP_MS }] };
     return records;
   });
   console.log(`ci-suppressed\t${url}\t${row.head_sha}\t${id}`);
@@ -756,16 +766,20 @@ export function land(url: string, head: string, method: string, now: boolean, ru
 import { stackDecision, stackOf } from "../../packages/core/src/review-gate.ts";
 export { stackOf } from "../../packages/core/src/review-gate.ts";
 export type StackPlan = { kind: "single" } | { kind: "stack"; top: AuthoredRow; members: AuthoredRow[] } | { kind: "skip"; reason: string };
-// Stacked PRs land only together: act on the top member once every member is ready, never one by one.
+// A fork has no unique top. Its root can land independently on the default branch.
+function forked(chain: AuthoredRow[], all: AuthoredRow[]): boolean {
+  return all.some((r) => r.repository === chain[0]!.repository && chain.some((c) => c.head_ref && r.base_ref === c.head_ref) && !chain.includes(r));
+}
 export function stackPlan(row: AuthoredRow, all: AuthoredRow[]): StackPlan {
   if (!row.base_ref || !row.default_branch) return { kind: "skip", reason: "base ref unknown (run sync)" };
   const chain = stackOf(row, all);
-  if (chain.some((r) => r.changed_files === 0)) return { kind: "skip", reason: "empty diff requires verification by the responder" };
+  const branching = forked(chain, all);
+  const root = row === chain[0] && row.base_ref === row.default_branch;
+  if ((branching && root ? [row] : chain).some((r) => r.changed_files === 0)) return { kind: "skip", reason: "empty diff requires verification by the responder" };
   const top = chain[chain.length - 1]!;
-  const branching = all.some((r) => r.repository === row.repository && chain.some((c) => r.base_ref === c.head_ref) && !chain.includes(r));
   const kind = stackDecision({
     baseKnown: true,
-    single: chain.length === 1 && row.base_ref === row.default_branch,
+    single: root && (chain.length === 1 || branching),
     branching,
     rootOnDefault: chain[0]!.base_ref === row.default_branch,
     isTop: row === top,
@@ -786,13 +800,21 @@ function disabledByViewer(live: any, viewer: string): boolean {
 }
 
 // Old rows stored only a SHA. There is no way to know whether that failure was permanent.
-type EnableFailure = string | { head: string; retryAt: number | null };
-function retryEnable(row: AuthoredRow, failure?: EnableFailure): boolean {
-  return typeof failure !== "object" || failure.head !== row.head_sha || (failure.retryAt !== null && Date.now() >= failure.retryAt);
+type EnableFailure = string | { head: string; retryAt: number | null; access?: string; checkedAt?: number };
+function mergeAccess(repo: any): string | undefined {
+  return typeof repo?.autoMergeAllowed === "boolean" && repo.viewerPermission
+    ? String(repo.autoMergeAllowed) + ":" + repo.viewerPermission : undefined;
 }
-function enableFailure(head: string, message: string): EnableFailure {
-  const permanent = /auto.merge (?:is )?(?:not (?:allowed|enabled)|disabled)|resource not accessible|not authorized|permission denied|must have (?:push|write) access/i.test(message);
-  return { head, retryAt: permanent ? null : Date.now() + 120_000 };
+export function retryEnable(row: AuthoredRow, failure?: EnableFailure, access = row.merge_access, now = Date.now()): boolean {
+  if (typeof failure !== "object" || failure.head !== row.head_sha) return true;
+  if (failure.retryAt !== null) return now >= failure.retryAt;
+  // A token's grants can change without a change to the user's repository role.
+  return !!access && /^true:(WRITE|MAINTAIN|ADMIN)$/.test(access) &&
+    (access !== failure.access || !failure.checkedAt || now >= failure.checkedAt + FOLLOW_UP_MS);
+}
+function enableFailure(head: string, message: string, access?: string): EnableFailure {
+  const denied = /auto.merge (?:is )?(?:not (?:allowed|enabled)|disabled)|resource not accessible|not authorized|permission denied|must have (?:push|write) access/i.test(message);
+  return denied ? { head, retryAt: null, access, checkedAt: Date.now() } : { head, retryAt: Date.now() + 120_000 };
 }
 
 const failedPath = (ledger: string) => join(dirname(ledger), "authored_auto_merge_failed");
@@ -821,7 +843,8 @@ export function merge(path: string, urls: string[], yes: boolean, run = gh): num
   // Any stacked target is resolved to its top member so the stack is evaluated once.
   const queue: AuthoredRow[] = [];
   for (const r of targets) {
-    const top = r.head_sha ? stackOf(r, all).at(-1)! : r;
+    const chain = r.head_sha ? stackOf(r, all) : [r];
+    const top = forked(chain, all) ? r : chain.at(-1)!;
     const pick = top !== r && all.includes(r) && r.base_ref && r.default_branch ? top : r;
     if (!queue.includes(pick)) queue.push(pick);
   }
@@ -850,7 +873,14 @@ export function merge(path: string, urls: string[], yes: boolean, run = gh): num
       console.log(`skip\t${row.url}\tHold`);
       continue;
     }
-    const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod, plan.kind === "single" ? after : undefined);
+    const forkRoot = plan.kind === "single" && forked(stackOf(row, all), all);
+    if (forkRoot && (v.live?.baseRefName !== row.default_branch || v.live?.repository?.defaultBranchRef?.name !== row.default_branch ||
+        v.live?.headRefName !== row.head_ref || v.live?.reviewDecision === "REVIEW_REQUIRED" || v.live?.reviewDecision === "CHANGES_REQUESTED" ||
+        v.live?.mergeable !== "MERGEABLE" || !["CLEAN", "HAS_HOOKS"].includes(v.live?.mergeStateStatus))) {
+      console.log("skip\t" + row.url + "\tstack root not ready");
+      continue;
+    }
+    const c = mergeCheck(row, v.live, v.viewer, v.defaultMethod, plan.kind === "single" && !forkRoot ? after : undefined);
     if (!c.ok) {
       console.log(`skip\t${row.url}\t${c.reason}`);
       failed++;
@@ -887,13 +917,13 @@ export function merge(path: string, urls: string[], yes: boolean, run = gh): num
     }
     try {
       // A newly ready cached row can be blocked again by the time we read GitHub.
-      if (!urls.length && !c.now && !retryEnable(row, failedHeads[row.url])) continue;
+      if (!urls.length && !c.now && !retryEnable(row, failedHeads[row.url], mergeAccess(v.live.repository))) continue;
       land(row.url, row.head_sha, c.method, c.now, run, c.admin);
       delete failedHeads[row.url];
       console.log(`${c.admin ? "admin-merged" : c.now ? "merged" : "auto-merge"}\t${row.url}\t${c.method}`);
     } catch (e) {
       console.log(`fail\t${row.url}\t${(e as Error).message}`);
-      if (!c.now) failedHeads[row.url] = enableFailure(row.head_sha, (e as Error).message);
+      if (!c.now) failedHeads[row.url] = enableFailure(row.head_sha, (e as Error).message, mergeAccess(v.live.repository));
       failed++;
     }
   }
