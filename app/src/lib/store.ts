@@ -116,6 +116,16 @@ export function rows<T = any>(path: string): T[] {
   return readRows(db, name).map(([, v]) => v as T);
 }
 
+/** Read an existing collection without creating a store, running migrations or ensuring tables. */
+export function snapshot<T>(path: string): T[] {
+  const name = basename(path).replace(/-/g, "_");
+  if (!NAME_RE.test(name)) throw new Error(`invalid collection name: ${name}`);
+  const db = new Database(resolve(dirname(path), DB_FILE), { readonly: true, strict: true });
+  try {
+    return db.query<{ data: string }, []>(`SELECT json(data) data FROM ${name} ORDER BY pos, rowid`).all().map(({ data }) => JSON.parse(data));
+  } finally { db.close(); }
+}
+
 /** Replaces a collection's rows; `key` names each row (url, id, else its index). */
 export function setRows(path: string, list: unknown[], key: Key = defaultKey): void {
   const { db, name } = locate(path);

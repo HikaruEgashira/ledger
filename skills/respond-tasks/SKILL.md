@@ -19,6 +19,8 @@ The task's `source` names its connector: read `skills/sources/<source>/SOURCE.md
 bun app/src/tasks.ts show <ID>
 ```
 
+After reading the items in `show`, pass its top-level `version` as `--seen <version>` on every `record`, `dispatch`, `review`, `reply` and explicit `check` below. The version covers the primary and its members. If they change or you link a new thread, run `show` again and read the new activity before recording an outcome. Reuse any reply already posted. The queue's `check --verify-only` only reads the result and cannot cover a member or restart a timer.
+
 ## Progress todos
 
 At the start, create your plan with TaskCreate (one task per step) and keep each task's status current with TaskUpdate; the ledger sidebar shows this list. When the runner has no TaskCreate, go straight to the work.
@@ -52,7 +54,7 @@ The job is done only when the ball left you. Record it before exiting:
 ```sh
 bun app/src/tasks.ts record <ID> --ball theirs --follow-up <ISO8601> --note "<what you did>"
 bun app/src/tasks.ts record <ID> --ball done --note "<why closed>"
-bun app/src/tasks.ts check <ID>   # exit 0 = done
+bun app/src/tasks.ts check <ID> --seen <version>   # exit 0 = done
 ```
 
 `theirs` always needs `--follow-up` (timer): default 2 business days in Asia/Tokyo, sooner if a deadline was stated. When it fires, the queue runs you again.

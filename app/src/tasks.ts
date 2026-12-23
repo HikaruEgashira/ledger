@@ -306,6 +306,23 @@ export function groups(rows: TaskRow[]): Map<string, { primary: string; members:
   }
   return out;
 }
+/** The exact group read by show. Source activity, a changed decision or regrouping invalidates it. */
+export function groupVersion(rows: TaskRow[], id: string): string {
+  const g = groups(rows).get(id);
+  if (!g) throw new Error(`not in tasks: ${id}`);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const inputs = [g.primary, ...g.members].map((key) => {
+    const r = byId.get(key)!;
+    return [key, r.activity, r.question, r.options, r.answer?.at, r.owes?.since];
+  });
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify(inputs)).digest("hex");
+}
+
+function requireSeen(rows: TaskRow[], id: string, seen?: string): void {
+  if (!seen && !groups(rows).get(id)?.members.length && process.env.LEDGER_JOB !== "1") return;
+  if (seen !== groupVersion(rows, id)) throw new Error(`Read show ${id} and its group again, then pass --seen <version>`);
+}
+
 const isPrimary = (gs: ReturnType<typeof groups>, id: string) => gs.get(id)?.primary === id;
 
 /** Quiet time after the newest counterpart message before a woken task is worked. */
@@ -325,7 +342,7 @@ export const recheckDue = (r: TaskRow, now = Date.now()) => waitingHuman(r, now)
 function idlePrimaries(rows: TaskRow[], due: (r: TaskRow) => boolean): string[] {
   const gs = groups(rows), byId = new Map(rows.map((r) => [r.id, r]));
   return rows.filter((r) => due(r) && isPrimary(gs, r.id) &&
-    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.owes)).map((r) => r.id);
+    !gs.get(r.id)!.members.some((m) => byId.get(m)?.ball === "triage" || byId.get(m)?.ball === "mine" || byId.get(m)?.owes)).map((r) => r.id);
 }
 export const staleGaveUp = (rows: TaskRow[], now = Date.now()) =>
   idlePrimaries(rows, (r) => waitingHuman(r, now) && rounds(r) >= STALE_EVALS && !awaitingReviews(r) && !r.owes);
@@ -350,6 +367,9 @@ export function dispatchQuestion(r: TaskRow, question: string, options: string[]
     rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
 }
 
+const memberDue = (r: TaskRow, now: number) => !r.blocked_on && !awaitingReviews(r) &&
+  (r.ball === "mine" || !!(r.owes && r.follow_up_at && Date.parse(r.follow_up_at) <= now));
+
 export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
   // Stale questions stay rechecked so the ledger converges instead of keeping them forever.
   const rows = inScope(all, now, true);
@@ -362,14 +382,15 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
     const due = r.ball === "theirs" && r.follow_up_at && Date.parse(r.follow_up_at) <= now;
     const answered = r.ball === "human" && r.answer && r.answer.choice !== HOLD;
     // New activity on a linked thread/issue, or an owed reply whose timer fired (Group.lean GR7: reply once resolved).
-    const owed = members.some((m) => m.owes && m.follow_up_at && Date.parse(m.follow_up_at) <= now);
-    const fresh = [r, ...members].filter((m) => m.ball === "triage");
+    const owed = members.some((m) => memberDue(m, now));
+    const fresh = [r, ...members].filter((m) => m.ball === "triage" && !m.blocked_on);
     const recheck = recheckDue(r, now) && !(quietRecheck(r, now) && !fresh.length && !owed);
     if (r.ball !== "mine" && !fresh.length && !due && !answered && !owed && !recheck) continue;
     // A conversation still moving is read once it pauses, not once per message.
     // A review ask that already names its PR is complete, so it is read at once.
     const asked = fresh.some((m) => m.axis === "review" && !m.for && m.prs?.length);
     if (r.ball !== "mine" && !due && !answered && !owed && !asked && !recheck && fresh.some((m) => now - activityMs(m.activity) < QUIET_MS)) continue;
+    const activity = JSON.stringify([r, ...members].map((m) => [m.id, m.activity]));
     out.push({
       url: r.id,
       kind: "task",
@@ -377,10 +398,10 @@ export function taskTargets(all: TaskRow[], now = Date.now()): TaskTarget[] {
       // Watched people's tasks only ever get read and dispatched, so they route as their own scope.
       // An owned Jira ticket with PRs is a multi-step project the worker must orchestrate, so it routes as `drive` (sonnet).
       scope: r.for ? "watched" : r.source === "jira" && !r.via && (r.links ?? []).some((u) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(u)) ? "drive" : r.axis,
-      head: [r.activity, ...members.map((m) => m.activity)].join("|"),
+      head: activity,
       updated: [r.ball, due ? r.follow_up_at : "", r.answer?.at ?? "", recheck ? `recheck:${r.rechecked_at ?? ""}` : ""].join("|"),
       priority: recheck && r.ball === "human" ? 75 : r.axis === "review" ? 55 : 65,
-      trigger: [r.activity, ...members.map((m) => m.activity), r.answer?.at ?? ""].join("|"),
+      trigger: [activity, r.answer?.at ?? ""].join("|"),
     });
   }
   return out;
@@ -413,13 +434,20 @@ export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
     }));
 }
 
-function update(path: string, id: string, f: (r: TaskRow) => TaskRow): TaskRow {
+function update(path: string, id: string, f: (r: TaskRow) => TaskRow, worker?: { seen?: string; cover?: boolean; closing?: boolean }): TaskRow {
   return withLedgerLock(path, () => {
   const rows = readTasks(path);
   const i = rows.findIndex((r) => r.id === id);
   if (i < 0) throw new Error(`not in tasks: ${id}`);
+  if (worker) requireSeen(rows, id, worker.seen);
+  const covered = worker?.cover ? new Set(groups(rows).get(id)?.members) : undefined;
   rows[i] = f(rows[i]!);
-  writeTasks(path, rows);
+  const next = covered ? settleMembers(rows, id, new Date().toISOString(), storedAsked(path), covered) : rows;
+  if (worker?.closing) {
+    const blocked = closeBlocker(next, id);
+    if (blocked) throw new Error(blocked);
+  }
+  writeTasks(path, next);
   return rows[i]!;
   });
 }
@@ -811,13 +839,14 @@ function withLinks(r: TaskRow, add: string[] | undefined): Partial<TaskRow> {
 /** Someone asked me there, so they are owed a reply in their own thread (Group.lean `conversation`). A thread read without any ask of me owes none. */
 export const owesReply = (r: TaskRow, asked: Asked = () => undefined): boolean => asked(r.id) !== false && !sourceOf(r.id)?.record && !r.via && !r.for && r.source !== "host-resource";
 /** The primary's record covers its linked members (Group.lean `group`): a conversation waits on the outcome and owes a reply; anything else closes. */
-export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: Asked): TaskRow[] {
+export function settleMembers(rows: TaskRow[], id: string, now: string, asked?: Asked, covered?: Set<string>): TaskRow[] {
   const g = groups(rows).get(id);
   if (!g || g.primary !== id || !g.members.length) return rows;
   const ms = new Set(g.members);
   const follow = new Date(Date.parse(now) + FOLLOW_UP_MS).toISOString();
   return rows.map((r) => {
-    if (!ms.has(r.id) || r.ball === "done" || awaitingReviews(r)) return r;
+    if (!ms.has(r.id) || (covered && !covered.has(r.id)) || r.blocked_on || r.ball === "done" || awaitingReviews(r)) return r;
+    if (r.owes && r.ball === "theirs" && Date.parse(r.follow_up_at ?? "") > Date.parse(now)) return r;
     const base = { ...r, question: undefined, options: undefined };
     return owesReply(r, asked)
       ? { ...base, ball: "theirs" as Ball, owes: r.owes ?? { to: id, since: now }, follow_up_at: follow, note: `grouped into ${id}: 結果が出たらこのスレッドへ返信` }
@@ -830,9 +859,31 @@ export function releaseUnasked(rows: TaskRow[], asked: Asked): { rows: TaskRow[]
   const next = rows.map((r) => !ids.has(r.id) ? r : { ...r, owes: undefined, ...(r.ball === "theirs" && !awaitingReviews(r) ? { ball: "done" as Ball, follow_up_at: undefined, note: `自分への依頼がないスレッドなので返信不要（grouped into ${r.owes!.to}）` } : {}) });
   return { rows: next, released };
 }
-function settleGroup(path: string, id: string): void {
-  const now = new Date().toISOString();
-  withLedgerLock(path, () => writeTasks(path, settleMembers(readTasks(path), id, now, storedAsked(path))));
+/** The exit probe and explicit check use the same completion predicate. */
+function checkResult(rows: TaskRow[], id: string, now: number) {
+  const r = rows.find((x) => x.id === id);
+  const g = groups(rows).get(id);
+  const members = new Set(g?.primary === id ? g.members : []);
+  const pending = rows.some((m) => members.has(m.id) && !m.blocked_on &&
+    (m.ball === "triage" || memberDue(m, now)));
+  const ok = settled(r) && !pending && !(r && recheckDue(r, now) && !quietRecheck(r, now)) &&
+    !(r?.ball === "theirs" && !r.blocked_on && Date.parse(r.follow_up_at ?? "") <= now);
+  return { ok, ball: r?.ball ?? "missing" };
+}
+
+function evaluateGroup(path: string, id: string, seen?: string) {
+  return withLedgerLock(path, () => {
+    const rows = readTasks(path);
+    const i = rows.findIndex((r) => r.id === id);
+    const now = Date.now(), at = new Date(now).toISOString();
+    if (i < 0) return checkResult(rows, id, now);
+    requireSeen(rows, id, seen);
+    const r = rows[i]!;
+    if (recheckDue(r, now)) rows[i] = restartRecheck(r, at);
+    const next = settled(rows[i]) && !r.blocked_on ? settleMembers(rows, id, at, storedAsked(path)) : rows;
+    if (rows[i] !== r || next.some((m, j) => m !== rows[j])) writeTasks(path, next);
+    return checkResult(next, id, now);
+  });
 }
 /** Closing guards (Group.lean GR3 / GR4): an owed member closes only by `reply`, the primary only after every reply. */
 export function closeBlocker(rows: TaskRow[], id: string): string | null {
@@ -901,6 +952,7 @@ if (import.meta.main) {
       pr: { type: "string", multiple: true },
       asked: { type: "string" },
       "blocked-on": { type: "string" },
+      seen: { type: "string" },
       "verify-only": { type: "boolean" },
     },
   });
@@ -908,9 +960,10 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
+  if (v["verify-only"] && cmd !== "check") throw new Error("--verify-only requires check");
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
   if (cmd === "upsert") {
     const now = new Date().toISOString();
@@ -978,7 +1031,7 @@ if (import.meta.main) {
     const g = groups(rows).get(id!);
     // The group is the unit of work: show the primary and every linked member.
     const members = g ? [g.primary, ...g.members].filter((m) => m !== id).map((m) => rows.find((x) => x.id === m)!) : [];
-    console.log(JSON.stringify(r ? { ...r, pr_states: prStates([r, ...members], ghPrState), group: g && { primary: g.primary, members } } : null, null, 1));
+    console.log(JSON.stringify(r ? { ...r, version: groupVersion(rows, id!), pr_states: prStates([r, ...members], ghPrState), group: g && { primary: g.primary, members } } : null, null, 1));
     process.exit(r ? 0 : 1);
   }
   if (cmd === "record") {
@@ -992,19 +1045,17 @@ if (import.meta.main) {
     const fu = v["follow-up"];
     if (fu && Number.isNaN(Date.parse(fu))) throw new Error("--follow-up must be ISO 8601");
     if (ball === "theirs" && !fu) throw new Error("--follow-up is required when the ball is theirs");
-    const blocked = ball === "done" ? closeBlocker(readTasks(path), id!) : null;
-    if (blocked) throw new Error(blocked);
     const sources = sourceNames(), named = blockedSource(v.note, "", sources);
     // A wait on the counterpart stands even when the note adds that some other tool was missing.
     if (ball !== "done" && (v["blocked-on"] || (named !== null && (ball === "mine" || !named || sources.includes(named))))) {
-      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.note, v["blocked-on"])!, recorded_at: new Date().toISOString() }));
+      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.note, v["blocked-on"])!, recorded_at: new Date().toISOString() }), { seen: v.seen });
       console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
       process.exit(0);
     }
     update(path, id!, (r) => ({ ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
       wait_for: wait, ...(ball === "theirs" && !wait ? backoffFollowUp(r, fu!) : { follow_up_at: fu, followed_activity: undefined, follow_ups: undefined }),
-      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }));
-    settleGroup(path, id!);
+      note: v.note ?? r.note, question: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() }),
+      { seen: v.seen, cover: true, closing: ball === "done" });
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);
   }
@@ -1013,7 +1064,7 @@ if (import.meta.main) {
     if (!prs.length) throw new Error("--pr is required: the PRs you judged part of my conversation");
     const asked = (v.asked ?? "").trim();
     if (!asked) throw new Error("--asked is required: quote the message that asks me (by name or in my own exchange) for this review");
-    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])], review_asked_by: asked }));
+    update(path, id!, (r) => ({ ...r, review_asks: [...new Set([...(r.review_asks ?? []), ...prs])], review_asked_by: asked }), { seen: v.seen });
     intakeFromTasks(path, id);
     process.exit(0);
   }
@@ -1027,21 +1078,20 @@ if (import.meta.main) {
     if (!v.reason) throw new Error("--reason is required");
     const cur = readTasks(path).find((r) => r.id === id);
     if (cur && blockedPatch(cur, v.reason)) {
-      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.reason)! }));
+      const r = update(path, id!, (r) => ({ ...r, ...blockedPatch(r, v.reason)! }), { seen: v.seen });
       console.log(`blocked\t${id}\t${r.blocked_on!.source}`);
       process.exit(0);
     }
     checkWatchedOptions(cur ?? {}, v.option ?? []);
     if (!cur?.for) requireRecommendation(v.option ?? [], v["no-recommend"]);
     const question = cur?.for ? v.reason : gate(id!, v.reason, { kind: v.kind, monthlyUsd: v["monthly-usd"], planSearch: v["plan-search"] });
-    update(path, id!, (r) => dispatchQuestion({ ...r, ...withLinks(r, v.link) }, question, v.option ?? [], new Date().toISOString()));
-    settleGroup(path, id!);
+    update(path, id!, (r) => dispatchQuestion({ ...r, ...withLinks(r, v.link) }, question, v.option ?? [], new Date().toISOString()), { seen: v.seen, cover: true });
     console.log(`dispatched\t${id}`);
     process.exit(0);
   }
   if (cmd === "reply") {
     if (!v.url) throw new Error("--url is required: the permalink of the posted reply");
-    update(path, id!, (r) => applyReply(r, v.url!, v.pr ?? [], ghMerged, new Date().toISOString(), v.note));
+    update(path, id!, (r) => applyReply(r, v.url!, v.pr ?? [], ghMerged, new Date().toISOString(), v.note), { seen: v.seen });
     console.log(`replied\t${id}`);
     process.exit(0);
   }
@@ -1050,17 +1100,10 @@ if (import.meta.main) {
     console.log(`decided\t${id}`);
     process.exit(0);
   }
-  // A recheck that left the question standing restarts its timer, so it is not read again at once.
-  // The queue verifies the worker's result even on failure. That probe is never an evaluation.
-  const current = readTasks(path).find((r) => r.id === id);
-  const r = !v["verify-only"] && current && recheckDue(current)
-    ? update(path, id!, (x) => x.activity === current.activity && x.question === current.question && recheckDue(x)
-        ? restartRecheck(x, new Date().toISOString()) : x)
-    : current;
-  const ok = settled(r) && !(r && recheckDue(r) && !quietRecheck(r));
-  // A run that left the primary settled covers its members even when it had nothing new to record.
-  if (ok) settleGroup(path, id!);
-  console.log(`${ok ? "done" : "still-mine"}\t${id}\t${r?.ball ?? "missing"}`);
+  const { ok, ball } = v["verify-only"]
+    ? checkResult(store.snapshot<TaskRow>(path), id!, Date.now())
+    : evaluateGroup(path, id!, v.seen);
+  console.log(`${ok ? "done" : "still-mine"}\t${id}\t${ball}`);
   process.exit(ok ? 0 : 1);
 }
 
