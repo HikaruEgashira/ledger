@@ -11,6 +11,7 @@
 - 本人がレビューを依頼した正確な URL は `intakectl add --source user` で `candidate` を作成し、同じ処理で `applyLive` を実行します。本人の依頼と理由を記録し、他の候補の検索や既存行の変更は行いません。
 - 同期の `applyLive` は、`approved`・`approval_pending_verification`・`escalation` 以外の open の行で `evaluate` をやり直し、結果に対応する status を代入します。`candidate` も対象なので、judge の前に同期されると `queued` などに進みます。judge は `relevance` のない `queued` も受け付けます。
 - `approve` と `request-changes` は status ではなく `evaluate` の結果を見ます。投稿や確認に失敗するとどの行も `error` になり、`error` は一時的な失敗のものだけが全体同期で再評価されます。
+- CI 未完了だけならキューは起動を一定時間保留します。失敗が確定した依頼では他の検査が未完了でもレビューを開始し、失敗に対する修正を求めます。未完了の間は承認できません。
 - 判断済みの 3 つは、PR の更新、新しい CI の失敗や pending、新しい変更依頼で `queued` に戻ります。head・base の変更と draft 化は、open のすべての行を `queued` に戻します。invalidate は証跡のダイジェストを消すので、戻った行は承認し直しが要ります。
 - `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。

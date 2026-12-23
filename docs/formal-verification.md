@@ -48,8 +48,8 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | RQ1 | どのツールからでも有効な required の依頼がある PR は、他の人のレビュー済みを理由に外れない | `Formal.Review.required_admitted` | `review-request.ts` `admitted` |
 | URL1 | 本人が指定した組織内の open・非 draft・未登録の PR のみ、直接の required 依頼として取り込む | `Formal.Review.user_intake_exact` | `intakectl.ts` `commandAdd`、`intakeRecord` |
 | RQ2 | required の依頼がある PR は結論（approve / request-changes）なしの hold で終われない | `Formal.Review.required_needs_verdict` | `review-request.ts` `isRequested`、`queue.ts` silent hold |
-| RQ18 | required の依頼がある PR は CI を含むどのブロッカーでも結論を返す | `Formal.Review.requested_always_verdict` | `SKILL.md` Requested vs unrequested、`queue.ts` の `argv` |
-| RQ19 | required の依頼で CI が失敗していれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
+| RQ18 | CI 未完了だけなら承認も修正要求もせず、依頼を追跡する | `Formal.Review.pending_only_waits` | `SKILL.md` Requested vs unrequested、`lib/run-budget.ts` の `runGate` |
+| RQ19 | required の依頼で 他の検査が未完了でも CI の失敗が確定すれば request-changes で修正を依頼する | `Formal.Review.ci_failed_requests_changes` | 同上 |
 | SC5 | 依頼された PR は scope の除外設定（exclude_repo_patterns など）で落ちない | `Formal.Review.requested_not_excluded` | `review-target.ts` `requestedExcluded` |
 | RQ20 | 結論後に再依頼（黄色に戻る）された行は queued に戻る | `Formal.Review.rerequest_reopens` | `task-reviews.ts` `reopenOnRequest`、`review-requests.ts` REQUEST_ADDED |
 | J4 | 担当外と判定した後に自分への直接依頼が来た行は candidate に戻り、判定し直す | `Formal.Pr.dismissed_rejudged` | `pr.ts` `rejudge`、`review-requests.ts` `statusOnRequest` |
