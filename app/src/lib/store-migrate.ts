@@ -93,6 +93,8 @@ export function migrate(db: Database, ensure: (db: Database, name: string) => vo
         db.query("VACUUM INTO ?").run(bak);
       } catch {}
   }
+  // Every process opens the store, so only a store with something to move takes the write lock.
+  if (!legacy() && !(dir && Object.entries(LEGACY).some(([rel, [name]]) => existsSync(join(dir, rel)) && !known(db, name)))) return;
   db.transaction(() => {
     if (legacy()) {
       for (const f of db.query<{ name: string; body: string; mtime: number }, []>("SELECT name, body, mtime FROM files").all()) {

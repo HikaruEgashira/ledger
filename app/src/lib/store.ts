@@ -26,8 +26,8 @@ const EXTRA: Record<string, Record<string, string>> = {
 
 export function schema(db: Database): Database {
   db.exec(`
+    PRAGMA busy_timeout = 60000;
     PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 10000;
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, mtime REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS docs (name TEXT PRIMARY KEY, data BLOB NOT NULL, mtime REAL NOT NULL);
