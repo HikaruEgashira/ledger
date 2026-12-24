@@ -23,7 +23,8 @@ cd app && bun run serve
 - ディレクトリがなければ、最初に DB を開くときに作る。
 - serve が起動する CLI、定期ジョブ、worker には同じ値が渡る。手で `app/src/` の CLI、`scripts/rfq.sh`、`scripts/flow-efficiency.ts` を実行するときも同じ値を設定する。設定しないと checkout 側の DB を開く。
 - launchd で常駐させる場合は、`LEDGER_STATE_DIR` を設定して `scripts/install-launchd.sh` を実行する。plist の環境変数と serve 自身のログの出力先に反映される。値は保存されないため、再実行するときも指定する。
-- `bun run start` と launchd の起動コマンドは、起動前に依存の導入と画面の build をコード側で行う。コードに書き込めない環境では、`bun run build` を済ませたコードを置いて `bun run serve` を使う。`code-sync` もコード側の checkout を更新するため、`[jobs.code-sync]` を `enabled = false` にする。
+- `bun run start` と launchd の起動コマンドは、起動前に依存の導入と画面の build をコード側で行う。コードに書き込めない環境では、`bun install --frozen-lockfile` と `bun run build` を済ませたコードを置き、`bun run serve` で起動する。`serve` は install も build もしない。
+- コード側の root に `.git` がなければ、`code-sync` は `not_a_checkout` とだけ記録して何も更新せず、serve もコードの更新による再起動をしない。`.git` を残して置く場合は、`[jobs.code-sync]` を `enabled = false` にする。
 
 ## worker
 
