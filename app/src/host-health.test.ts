@@ -31,13 +31,14 @@ test("parseTherm reads the speed limit and leaves it empty when unreported", () 
   expect(parseTherm("Note: No CPU power status has been recorded")).toBeNull();
 });
 
-test("storeLoad keeps history and the latest top list", () => {
+test("loadHistory returns the heaviest processes over the window as time series", () => {
   const db = schema(new Database(":memory:", { strict: true }));
-  storeLoad(db, { time: 1000, load1: 2, cores: 8, cpu: 10, limit: null, top: [{ name: "a", pct: 5 }] });
-  storeLoad(db, { time: 2000, load1: 3, cores: 8, cpu: 20, limit: 90, top: [{ name: "b", pct: 9 }] });
+  storeLoad(db, { time: 1000, load1: 2, cores: 8, cpu: 10, limit: null, top: [{ name: "a", pct: 5 }, { name: "b", pct: 1 }] });
+  storeLoad(db, { time: 2000, load1: 3, cores: 8, cpu: 20, limit: 90, top: ["b", "c", "d", "e", "f", "g"].map((name, i) => ({ name, pct: 9 - i })) });
   const h = loadHistory(db, 1, 3000);
   expect(h.rows.map(r => r.cpu)).toEqual([10, 20]);
-  expect(h.top).toEqual([{ name: "b", pct: 9 }]);
+  expect(h.top.slice(0, 2)).toEqual([{ time: 1000, name: "b", pct: 1 }, { time: 2000, name: "b", pct: 9 }]);
+  expect([...new Set(h.top.map(p => p.name))]).toEqual(["b", "c", "d", "e", "a"]);
 });
 
 test("host-health expands to every host chart while specific IDs stay as chosen", async () => {

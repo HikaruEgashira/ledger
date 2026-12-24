@@ -9,10 +9,11 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   if (text) node.textContent = text;
   return node;
 }
-function chart(title: string, rows: Row[], series: Series[], start: number, end: number, gap: number, mode: "percent"|"pressure"|"count") {
+function chart(title: string, rows: Row[], series: Series[], start: number, end: number, gap: number, mode: "percent"|"pressure"|"count"|"cores") {
   const section = element("section");
   section.className = "panel metric";
   section.append(element("h2",title));
+  const unit = mode === "percent" || mode === "cores" ? "%" : "";
   const legend = element("div");
   for (const s of series) {
     const name = element("span", s.label);
@@ -36,12 +37,13 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
     svg.append(n);
     return n;
   }
-  const max = mode === "pressure" ? 2 : mode === "percent" ? 100 : Math.max(2,...rows.flatMap(r => series.map(s => val(r,s.key) ?? 0)));
+  const peak = mode === "pressure" ? 2 : mode === "percent" ? 100 : Math.max(2,...rows.flatMap(r => series.map(s => (val(r,s.key) ?? 0)/(mode === "cores" ? 100 : 1))));
+  const max = mode === "cores" ? Math.ceil(peak/2)*200 : peak;
   const x = (t: number) => 63 + 680 * (t-start)/(end-start);
   const y = (v: number) => 135 - 117 * v/max;
   for (const v of [0,max/2,max]) {
     draw("line",{x1:63,x2:743,y1:y(v),y2:y(v),stroke:"var(--border)"});
-    draw("text",{x:58,y:y(v)+4,"text-anchor":"end"},mode === "pressure" ? pressure[v] : String(v) + (mode === "percent" ? "%" : ""));
+    draw("text",{x:58,y:y(v)+4,"text-anchor":"end"},mode === "pressure" ? pressure[v] : String(v) + unit);
   }
   const ticks = end-start === DAY ? 4 : 2;
   for (let i=0; i<=ticks; i++) {
@@ -65,7 +67,7 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
   section.append(svg);
   if (rows.some(row=>series.some(s=>val(row,s.key)!==null))) {
     inspectChart(section,rows.map(row=>stamp(row.time)+" JST"),series.map(s=>[s.label,s.color,rows.map(row=>val(row,s.key)===null?null:row[s.key])]),
-      mode==="percent"?"%":"",63/760,743/760,rows.map(row=>x(row.time)/760));
+      unit,63/760,743/760,rows.map(row=>x(row.time)/760));
   } else section.append(element("p","観測なし"));
   return section;
 }
@@ -93,32 +95,18 @@ export function dashboardPanels(enabled: Set<string>) {
     void refresh();
     timers.push(window.setInterval(refresh,performance ? 60000 : 300000));
   }
+  const colors = new Map<string,string>();
   panel(["host-disk","host-memory","host-cpu","host-loadavg","host-top"],()=>"/api/host-history?hours=24",(data,now) => {
-    const {rows,top} = data as unknown as {rows: Row[]; top: {name: string; pct: number}[]};
+    const {rows,top} = data as unknown as {rows: Row[]; top: {time: number; name: string; pct: number}[]};
     const start = now-DAY;
-    const list = element("section");
-    list.className = "panel metric";
-    list.append(element("h2","Performance Monitoring · CPU 上位プロセス（直近）"));
-    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-    const max = Math.max(100,...top.map(p => p.pct));
-    svg.setAttribute("viewBox","0 0 760 "+(top.length*30+10));
-    svg.setAttribute("role","img");
-    svg.setAttribute("aria-label","CPU 上位プロセス。"+top.map(p => p.name+" "+p.pct+"%").join("、"));
-    const add = (tag: string, attrs: Record<string,string|number>, text?: string) => {
-      const n = document.createElementNS(svg.namespaceURI,tag);
-      for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,String(v));
-      if (text) n.textContent = text;
-      svg.append(n);
-    };
-    top.forEach((p,i) => {
-      const y = 8+i*30, w = 440*p.pct/max;
-      add("text",{x:200,y:y+15,"text-anchor":"end"},p.name.length > 28 ? p.name.slice(0,27)+"…" : p.name);
-      add("rect",{x:210,y,width:440,height:20,rx:3,fill:"var(--border)"});
-      add("rect",{x:210,y,width:Math.max(2,w),height:20,rx:3,fill:p.pct >= 100 ? "var(--red)" : "var(--blue)"});
-      add("text",{x:660,y:y+15},p.pct+"%");
-    });
-    if (max > 100) add("line",{x1:210+440*100/max,x2:210+440*100/max,y1:0,y2:top.length*30+10,stroke:"var(--muted)","stroke-dasharray":"3 3"});
-    list.append(svg);
+    const names = [...new Set(top.map(p => p.name))];
+    for (const name of colors.keys()) if (!names.includes(name)) colors.delete(name);
+    for (const name of names) if (!colors.has(name)) colors.set(name,["s1","s2","s3","s4","s5"].find(c => ![...colors.values()].includes(c))!);
+    const byTime = new Map(rows.map(r => [r.time,{time:r.time} as Row]));
+    for (const p of top) {
+      const row = byTime.get(p.time);
+      if (row) row["p"+names.indexOf(p.name)] = p.pct;
+    }
     const has = (key: string) => rows.some(r => r.time >= start && r[key] !== null && r[key] !== undefined);
     const charts: [string, string, () => HTMLElement][] = [
       ["host-disk","disk",() => chart("Performance Monitoring · ディスク空き率",rows,[metric("disk","空き率","blue")],start,now,20*60000,"percent")],
@@ -127,7 +115,9 @@ export function dashboardPanels(enabled: Set<string>) {
       ["host-loadavg","load",() => chart("Performance Monitoring · Load average (1分)",rows,[metric("load","load1","blue"),metric("cores","コア数","green")],start,now,20*60000,"count")],
     ];
     const out = charts.filter(([id,key]) => enabled.has(id) && has(key)).map(([,,make]) => make());
-    return enabled.has("host-top") && top.length ? [...out,list] : out;
+    if (enabled.has("host-top") && top.length) out.push(chart("Performance Monitoring · CPU 上位プロセス（1コア = 100%）",[...byTime.values()],
+      names.map((name,i) => metric("p"+i,name,colors.get(name)!)),start,now,20*60000,"cores"));
+    return out;
   },true);
   panel(["quota-7d","quota-5h"],()=>"/api/quota-history",(rows,now) => [["quota-7d","weekly","Quota Weekly"],["quota-5h","short","アカウント残量（5時間枠）"]].filter(([id]) => enabled.has(id)).map(([,key,title]) => chart(title,rows,[metric(key,"Codex 残量","blue")],now-30*DAY,now,20*60000,"percent")));
   return () => { controller.abort(); timers.forEach(clearInterval); root.replaceChildren(); };
