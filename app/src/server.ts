@@ -19,7 +19,7 @@ import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
 import { CONCURRENCY, pausedUntil, queueByMember, readQueue, tick, whenJudged } from "./queue.ts";
-import { githubBudget, LIMITS_UNKNOWN } from "./lib/github-budget.ts";
+import { githubBudget, LIMITS_UNKNOWN, refreshLimits } from "./lib/github-budget.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
@@ -191,6 +191,7 @@ async function queueLoop() {
       process.exit(0);
     }
     try {
+      await refreshLimits(localConfig(join(CODE_ROOT, "config/config.toml")).gh_path);
       tick(STATE_ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets(), CODE_ROOT);
       failures = 0;
     } catch (e) {
@@ -240,7 +241,8 @@ async function ssoLoop() {
           ...(probe.unavailable.length ? [`ghtkn unavailable: ${probe.unavailable.join(",")}`] : []),
         ];
         const runners = await probeRunners(cfg, (cmd) => exec(cmd, process.env));
-        const budget = githubBudget(0, now, cfg);
+        await refreshLimits(cfg.gh_path);
+        const budget = githubBudget(0, Date.now(), cfg);
         if (budget.starts === 0) blockers.push(budget.reason ?? LIMITS_UNKNOWN);
         wait = nextProbeMs(probe, budget.reason === LIMITS_UNKNOWN);
         if (pausedUntil(STATE_ROOT) > now) blockers.push("worker rate limit active");
@@ -419,14 +421,14 @@ async function answerTask(req: Request): Promise<Response> {
 
 // Bot logins ("app[bot]") have no github.com/<login>.png; resolve the real avatar_url once and redirect.
 const avatars = new Map<string, string>();
-function avatarUrl(login: string): string {
+async function avatarUrl(login: string): Promise<string> {
   const hit = avatars.get(login);
   if (hit) return hit;
   let url = `https://github.com/${encodeURIComponent(login)}.png`;
   if (/^[A-Za-z0-9-]+(\[bot\])?$/.test(login)) {
-    const r = Bun.spawnSync(["gh", "api", `users/${login}`, "--jq", ".avatar_url"], { stderr: "pipe" });
-    const out = r.stdout.toString().trim();
-    if (r.exitCode === 0 && out.startsWith("https://avatars.githubusercontent.com/")) url = out;
+    const p = Bun.spawn(["gh", "api", `users/${login}`, "--jq", ".avatar_url"], { stdin: "ignore", stderr: "ignore", timeout: 20_000 });
+    const out = (await new Response(p.stdout).text()).trim();
+    if ((await p.exited) === 0 && out.startsWith("https://avatars.githubusercontent.com/")) url = out;
   }
   avatars.set(login, url);
   return url;
@@ -488,8 +490,8 @@ Bun.serve({
     "/api/tasks": () => { try { const t = readTasks(); return json({ tasks: t, pending: pendingTasks(t) }); } catch (e) { return fail(e); } },
     "/api/tasks/decide": answerTask,
     "/api/sync": forceSync,
-    "/avatar/:login": (req) => {
-      const u = new URL(avatarUrl(decodeURIComponent(req.params.login)));
+    "/avatar/:login": async (req) => {
+      const u = new URL(await avatarUrl(decodeURIComponent(req.params.login)));
       u.searchParams.set("s", "32");
       return Response.redirect(u.toString(), 302);
     },
