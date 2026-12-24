@@ -21,7 +21,7 @@ tar -xzf package.tgz
 diff -qr package node_modules/@hikae/ledger-core
 bun --no-install -e '
   import * as core from "@hikae/ledger-core";
-  for (const key of ["applyReview", "applyRelease", "answerRow", "applyIssue", "withStoredLabels", "toIssueCard"])
+  for (const key of ["applyReview", "applyRelease", "answerRow", "applyIssue", "withStoredState", "toIssueCard"])
     if (typeof core[key] !== "function") throw Error("missing export " + key);
 '
 printf 'Verified %s %s\n' "$version" "$actual"

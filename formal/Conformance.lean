@@ -6,32 +6,26 @@ a host's conformance tests compare the code with it (golden ↔ code).
 -/
 open Formal
 
-/-- Label vocabulary of the stage table. "Factory:Paused" checks the case folding. -/
-def VOCAB : List String :=
-  ["done:pr-1", "factory:paused", "factory:blocked", "needs-info", "factory:backlog", "improvement:observation",
-   "factory:tracking", "factory:in-progress", "factory:queued", "ready-for-doing", "factory:duplicate",
-   "factory:held", "Factory:Paused"]
+/-- Boolean fields of `IssueFactoryState` in the stage table: bit k of the mask sets FLAGS[k]. -/
+def FLAGS : List String := ["ready", "tracking", "evidence", "paused", "held", "blocked", "needs_info"]
+def INTAKE_VALUES : List (Option Intake) := [none, some .queued, some .backlog, some .duplicate]
 def STATES : List String := ["open", "closed"]
 def REASONS : List (Option String) := [none, some "not_planned", some "completed"]
 
-def labelsOfMask (mask : Nat) : List String :=
-  (VOCAB.zipIdx.filter fun (_, i) => (mask >>> i) % 2 == 1).map (·.1)
+/-- factory state k: intake = INTAKE_VALUES[k % 4], flags = the bits of k / 4. -/
+def factoryOf (k : Nat) : FactoryState :=
+  let bit := fun (n : Nat) => ((k / 4) >>> n) % 2 == 1
+  { intake := INTAKE_VALUES[k % 4]!, ready := bit 0, tracking := bit 1, evidence := bit 2, paused := bit 3,
+    held := bit 4, blocked := bit 5, needsInfo := bit 6 }
 
 def stageIndex (s : IssueStage) : Nat := (ISSUE_STAGES.idxOf s)
 
-/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 3], labels = labelsOfMask (r / 6). -/
+/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 3], factory = factoryOf (r / 6). -/
 def stageTable : String := Id.run do
   let mut out := ""
-  for r in [0:(2 ^ VOCAB.length) * 6] do
-    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 3]!,
-                           labels := labelsOfMask (r / 6) }
+  for r in [0:(4 * 2 ^ FLAGS.length) * 6] do
+    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 3]!, factory := factoryOf (r / 6) }
     out := out ++ toString (stageIndex (issueStage i))
-  return out
-
-def storedTable : String := Id.run do
-  let mut out := ""
-  for m in [0:2 ^ VOCAB.length] do
-    out := out ++ toString (stageIndex (storedStage (labelsOfMask m)))
   return out
 
 /-- Request vocabulary of the review table: row m holds the requests whose bit is set in m. -/
@@ -198,12 +192,12 @@ def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 def main : IO Unit := do
   let pairs := Pr.DECISIONS.map fun (a, b) => q a ++ ": " ++ q b
   IO.println <| "{\n" ++ ",\n".intercalate [
-    "  \"vocab\": " ++ arr VOCAB,
+    "  \"factory_flags\": " ++ arr FLAGS,
+    "  \"factory_intakes\": [null, \"queued\", \"backlog\", \"duplicate\"]",
     "  \"states\": " ++ arr STATES,
     "  \"reasons\": [null, \"not_planned\", \"completed\"]",
     "  \"issue_stages\": " ++ arr (ISSUE_STAGES.map IssueStage.name),
     "  \"stage_table\": " ++ q stageTable,
-    "  \"stored_stage_table\": " ++ q storedTable,
     "  \"constants\": {\"REPAIR_ATTEMPTS\": " ++ toString Issue.REPAIR_ATTEMPTS ++
       ", \"MAX_RETIREMENTS\": " ++ toString Issue.MAX_RETIREMENTS ++
       ", \"MAX_PROGRESS_RETIREMENTS\": " ++ toString Issue.MAX_PROGRESS_RETIREMENTS ++

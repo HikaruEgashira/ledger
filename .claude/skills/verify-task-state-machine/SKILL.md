@@ -14,7 +14,7 @@ The examples below match the TypeScript implementation checked by `tests/formal-
 
 | Code | Lean |
 |---|---|
-| ledger `packages/core/src/stage.ts` `issueStage`, `ISSUE_STAGES` | `formal/Formal/Stage.lean` `issueStage` |
+| ledger `packages/core/src/stage.ts` `issueStage`, `IssueFactoryState`, `ISSUE_STAGES` | `formal/Formal/Stage.lean` `issueStage`, `FactoryState` |
 | ledger `packages/core/src/pr.ts` `ACTIVE_STATUSES`, `ALL_STATUSES`, `PRE_MERGE`, `invalidate` | `formal/Formal/Pr.lean` |
 | ledger `packages/core/src/holds.ts` `HUMAN_HOLD_LABEL`, `BOT_HOLD_LABEL` | `model.json` `hold_labels` |
 | a host's `src/ledger.ts` `issueStage`, `issueStageOf`, status sets | `Stage.lean` `issueStage`; `Pr.lean` |
@@ -39,14 +39,14 @@ It builds every proof (`lake build`, toolchain pinned by `formal/lean-toolchain`
 `Quot.sound`, regenerates `conformance/model.json` and fails if it was stale, then runs
 `conformance/check-core.ts` with bun against `packages/core/src`. Install Lean with elan (`nix shell nixpkgs#elan` works). About 30 s warm.
 
-On a host, run `tests/formal-conformance.test.ts`. It compares `issueStage` with the Lean label table.
-For `issueStageOf`, it checks precedence on structured state directly. The Lean `storedView` table
-still models labels. With `CI=1` it compares the fixture with `formal/conformance/model.json` from the
+On a host, run `tests/formal-conformance.test.ts`. It compares the host's stage function with the Lean `stage_table`, whose
+rows are the stored fields (`factory_intakes`, `factory_flags`). A host that takes input as labels maps them to these
+fields and tests that mapping itself. With `CI=1` it compares the fixture with `formal/conformance/model.json` from the
 `core-v<version>` tag corresponding to the host's `@hikae/ledger-core` dependency.
 
 ## Reading a failure
 
-- `check-core.ts` / `formal-conformance.test.ts` prints the first differing row (state, reason, labels, code vs
+- `check-core.ts` / `formal-conformance.test.ts` prints the first differing row (state, reason, factory state, code vs
   Lean). Replay it against the code: if the code's answer is what was intended (commit message, tests, docs say so),
   the promise changed — update `Stage.lean` (or `Pr.lean`), fix the proofs it breaks, regenerate `model.json`, then
   refresh the host fixture with `bun scripts/refresh-formal-fixture.ts` when the host adopts that core release. If not, it is a bug in the code: report it, do not edit Lean.

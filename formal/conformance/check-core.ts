@@ -11,18 +11,19 @@ import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUM
   from "../../packages/core/src/index.ts";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
-const labelsOf = (mask) => model.vocab.filter((_, i) => (mask >> i) & 1);
+const factoryOf = (k) => ({ intake: model.factory_intakes[k % 4],
+  ...Object.fromEntries(model.factory_flags.map((name, i) => [name, Boolean((k >> (2 + i)) & 1)])) });
 
 assert.deepEqual([...ISSUE_STAGES], model.issue_stages, "ISSUE_STAGES order");
 let table = "";
-for (let r = 0; r < (1 << model.vocab.length) * 6; r++) {
+for (let r = 0; r < model.factory_intakes.length * (1 << model.factory_flags.length) * 6; r++) {
   const stage = issueStage({ state: model.states[r % 2], state_reason: model.reasons[Math.floor(r / 2) % 3],
-    labels: labelsOf(Math.floor(r / 6)) });
+    factory: factoryOf(Math.floor(r / 6)) });
   table += ISSUE_STAGES.indexOf(stage);
 }
 const diff = [...table].findIndex((c, i) => c !== model.stage_table[i]);
 assert.equal(diff, -1, `issueStage differs from the Lean model at row ${diff}: ` + JSON.stringify({
-  state: model.states[diff % 2], state_reason: model.reasons[Math.floor(diff / 2) % 3], labels: labelsOf(Math.floor(diff / 6)),
+  state: model.states[diff % 2], state_reason: model.reasons[Math.floor(diff / 2) % 3], factory: factoryOf(Math.floor(diff / 6)),
   core: ISSUE_STAGES[table[diff]], lean: ISSUE_STAGES[model.stage_table[diff]] }));
 assert.equal(table.length, model.stage_table.length);
 assert.deepEqual([...ACTIVE_STATUSES], model.active_statuses, "ACTIVE_STATUSES");

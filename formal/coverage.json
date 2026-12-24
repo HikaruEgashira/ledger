@@ -26,11 +26,13 @@
       "code": "packages/core/src/stage.ts",
       "symbols": [
         "issueStage",
+        "IssueFactoryState",
         "ISSUE_STAGES"
       ],
       "lean": "Formal/Stage.lean",
       "theorems": [
-        "issueStage"
+        "issueStage",
+        "FactoryState"
       ]
     },
     {
@@ -267,7 +269,7 @@
       "lean": "Formal/Stage.lean",
       "theorems": [
         "issueStage",
-        "storedView"
+        "held_reads_as_paused"
       ]
     },
     {

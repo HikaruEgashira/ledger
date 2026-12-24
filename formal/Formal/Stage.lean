@@ -1,7 +1,7 @@
 /-
 Issue stage classifier. Mirrors `issueStage` in packages/core/src/stage.ts. The conformance executable
-(Conformance.lean) prints its table over every combination of the label vocabulary below. A host tests
-the precedence of structured state in src/ledger.ts `issueStageOf` separately.
+(Conformance.lean) prints its table over every combination of the stored fields below. No label name appears here:
+a host that takes input as labels maps them to these fields and tests that mapping itself.
 -/
 namespace Formal
 
@@ -21,37 +21,46 @@ def IssueStage.isTerminal : IssueStage → Bool
   | .completed | .closed => true
   | _ => false
 
+/-- ASCII lower case over the character list (structural, so the kernel can evaluate it), used for logins in Review.lean.
+JavaScript's `toLowerCase` is full Unicode; the two agree on the ASCII names the conformance tables cover. -/
+def lower (s : String) : String := ⟨s.data.map Char.toLower⟩
+
+/-- `IssueFactoryState.intake`. -/
+inductive Intake
+  | queued | backlog | duplicate
+  deriving DecidableEq, Repr
+
+/-- `IssueFactoryState` in packages/core/src/stage.ts: the factory state as stored fields (absent = none / false). -/
+structure FactoryState where
+  intake : Option Intake := none
+  ready : Bool := false
+  tracking : Bool := false
+  evidence : Bool := false
+  paused : Bool := false
+  held : Bool := false
+  blocked : Bool := false
+  needsInfo : Bool := false
+  deriving DecidableEq, Repr
+
 structure IssueLike where
   state : String
   stateReason : Option String
-  labels : List String
+  factory : FactoryState
 
-/-- ASCII lower case over the character list (structural, so the kernel can evaluate it). JavaScript's
-`toLowerCase` is full Unicode; the two agree on the ASCII label vocabulary the conformance table covers. -/
-def lower (s : String) : String := ⟨s.data.map Char.toLower⟩
+/-- Waiting for a person: any of the four holds. -/
+def FactoryState.onHold (f : FactoryState) : Bool := f.paused || f.held || f.blocked || f.needsInfo
 
-/-- `l.startsWith("done:")` over the character list. -/
-def isDoneLabel (l : String) : Bool := l.data.take 5 == "done:".data
-
-/-- packages/core/src/stage.ts `issueStage`. The order of the `if`s is the label priority. -/
+/-- packages/core/src/stage.ts `issueStage`. The order of the `if`s is the precedence. -/
 def issueStage (i : IssueLike) : IssueStage :=
-  let ls := i.labels.map lower
-  let has := fun (l : String) => ls.contains l
+  let f := i.factory
   if i.state == "closed" then
-    (if i.stateReason == some "not_planned" || has "factory:duplicate" then .closed else .completed)
-  else if ls.any isDoneLabel then .verifying
-  else if has "factory:paused" || has "factory:blocked" || has "needs-info" then .human_required
-  else if has "factory:backlog" || has "improvement:observation" then .backlog
-  else if has "factory:tracking" || has "factory:in-progress" then .in_progress
-  else if has "factory:queued" || has "ready-for-doing" then .queued
+    (if i.stateReason == some "not_planned" || f.intake == some .duplicate then .closed else .completed)
+  else if f.evidence then .verifying
+  else if f.onHold then .human_required
+  else if f.intake == some .backlog then .backlog
+  else if f.tracking then .in_progress
+  else if f.intake == some .queued || f.ready then .queued
   else .triage
-
-/-- The label model reads factory:held as factory:paused, with case-sensitive matching. -/
-def storedView (labels : List String) : List String :=
-  if labels.contains "factory:held" && !labels.contains "factory:paused" then labels ++ ["factory:paused"] else labels
-
-def storedStage (labels : List String) : IssueStage :=
-  issueStage { state := "open", stateReason := none, labels := storedView labels }
 
 /-! ### Specs on the classifier -/
 
@@ -69,31 +78,24 @@ theorem issueStage_terminal_iff (i : IssueLike) :
       repeat' (first | (split at ht) | simp [IssueStage.isTerminal] at ht)
     · intro hc; exact absurd hc h
 
-/-- Spec C2: an open Issue carrying a `done:` evidence label reads as verifying, whatever else it carries
-(the evidence label outranks every hold label). -/
-theorem done_label_verifying (i : IssueLike) (hopen : i.state ≠ "closed")
-    (hdone : (i.labels.map lower).any isDoneLabel = true) :
+/-- Spec C2: an open Issue with completion evidence reads as verifying, whatever else is set (the evidence outranks
+every hold). -/
+theorem evidence_verifying (i : IssueLike) (hopen : i.state ≠ "closed") (he : i.factory.evidence = true) :
     issueStage i = .verifying := by
   have h' : (i.state == "closed") = false := by simpa using hopen
-  simp [issueStage, h', hdone]
+  simp [issueStage, h', he]
 
-/-- Spec C3: open, no evidence label, and factory:paused → human_required (a hold is visible on the board). -/
-theorem paused_human_required (i : IssueLike) (hopen : i.state ≠ "closed")
-    (hnodone : (i.labels.map lower).any isDoneLabel = false)
-    (hp : (i.labels.map lower).contains "factory:paused" = true) :
+/-- Spec C3: open, no evidence, and on hold → human_required (a hold is visible on the board). -/
+theorem hold_human_required (i : IssueLike) (hopen : i.state ≠ "closed")
+    (hnoev : i.factory.evidence = false) (hh : i.factory.onHold = true) :
     issueStage i = .human_required := by
   have h' : (i.state == "closed") = false := by simpa using hopen
-  unfold issueStage; dsimp only
-  simp only [h', hnodone, hp, Bool.true_or, Bool.false_eq_true, if_false, if_true]
+  simp [issueStage, h', hnoev, hh]
 
-/-- Spec C4: the factory's own hold (factory:held) is read as factory:paused by `withStoredLabels`. -/
-theorem held_reads_as_paused (labels : List String) (h : labels.contains "factory:held" = true) :
-    (storedView labels).contains "factory:paused" = true := by
-  unfold storedView
-  by_cases hp : labels.contains "factory:paused" = true
-  · simp only [hp, Bool.not_true, Bool.and_false, Bool.false_eq_true, if_false]
-  · have hf : labels.contains "factory:paused" = false := by simpa using hp
-    simp only [h, hf, Bool.not_false, Bool.and_self, if_true]
-    simp
+/-- Spec C4: the factory's own hold reads like a person's pause. -/
+theorem held_reads_as_paused (i : IssueLike) :
+    issueStage { i with factory := { i.factory with held := true } } =
+      issueStage { i with factory := { i.factory with paused := true } } := by
+  simp [issueStage, FactoryState.onHold]
 
 end Formal

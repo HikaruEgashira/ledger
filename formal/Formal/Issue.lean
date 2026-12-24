@@ -245,17 +245,15 @@ theorem progress_enabled (s : St) (h : Inv s) (hn : ¬ terminal s) :
 
 /-! ### Stage abstraction: the model's states read as the board stage of packages/core/src/stage.ts -/
 
-/-- The GitHub / state-store labels a model state carries. -/
-def labelsOf (s : St) : IssueLike :=
+/-- The GitHub state and the stored factory state of a model state. -/
+def issueOf (s : St) : IssueLike :=
   match s.phase with
-  | .done => { state := "closed", stateReason := some "completed", labels := [] }
-  | .closed => { state := "closed", stateReason := some "not_planned", labels := [] }
+  | .done => { state := "closed", stateReason := some "completed", factory := {} }
+  | .closed => { state := "closed", stateReason := some "not_planned", factory := {} }
   | ph =>
     { state := "open", stateReason := none,
-      labels := (if s.evidence then ["done:pr-1"] else []) ++ (if s.paused then ["factory:paused"] else []) ++
-        (match ph with
-          | .queued => ["factory:queued"] | .running => ["factory:tracking"] | .human => ["factory:blocked"]
-          | .backlog => ["factory:backlog"] | _ => []) }
+      factory := { evidence := s.evidence, paused := s.paused, blocked := ph == .human, tracking := ph == .running,
+                   intake := match ph with | .queued => some .queued | .backlog => some .backlog | _ => none } }
 
 def stageOf (s : St) : IssueStage :=
   match s.phase with
@@ -270,7 +268,7 @@ def stageOf (s : St) : IssueStage :=
 /-- Spec C5: on every state satisfying the invariant's evidence clause, the model's abstraction agrees with the
 shared classifier `issueStage`. -/
 theorem stage_abstraction (s : St) (hv : s.phase = .verifying → s.evidence = true) :
-    issueStage (labelsOf s) = stageOf s := by
+    issueStage (issueOf s) = stageOf s := by
   rcases s with ⟨ph, _, _, _, _, _, paused, evidence, _⟩
   cases ph <;> cases paused <;> cases evidence <;> first | rfl | (simp at hv)
 
