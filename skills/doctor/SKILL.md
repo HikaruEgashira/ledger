@@ -7,7 +7,7 @@ description: Find review-factory work that owes a move but is not moving, whatev
 
 Stalls have many causes and new ones keep appearing. Do not search for known causes: start from what should be moving, find what is not, then investigate each one.
 
-Run from the repository root with `dangerouslyDisableSandbox` (launchctl and other processes are hidden in the sandbox).
+Run from the repository root with `dangerouslyDisableSandbox` (launchctl and other processes are hidden in the sandbox). A serve installed by `scripts/install-launchd.sh` keeps its store outside the checkout: set `LEDGER_STATE_DIR` to the value in its plist, or these commands read an old store (`docs/state-directory.md`).
 
 ## 1. Find stalled work
 
