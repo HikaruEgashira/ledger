@@ -1,9 +1,13 @@
 // Build first. LEDGER_URL runs the same navigation and chart checks against the local service.
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
+import { HOST_PANELS } from "../src/host-health.ts";
 
-const ids = ["ledger-flow","task-counts","task-first-p90","quota-7d","quota-5h","host-health"];
+const ids = ["ledger-flow","task-counts","task-first-p90","quota-7d","quota-5h",...HOST_PANELS];
 const samples = [0,1,2,5].map((offset,i) => ({time: Date.now()-(5-offset)*900000, pressure:i===1?"warning":"normal", disk: 12+i}));
+// bun is missing from one sample, which must break its line.
+const top = ([["agent",[150,900,300,250]],["bun",[80,null,60,70]]] as [string,(number|null)[]][]).flatMap(([name,values]) =>
+  values.flatMap((pct,i) => pct === null ? [] : [{time:samples[i].time,name,pct}]));
 const server = Bun.serve({
   port: 0, hostname: "127.0.0.1",
   fetch(req) {
@@ -13,7 +17,7 @@ const server = Bun.serve({
       const start = Date.now()-86400000;
       return Response.json({complete:true,daily:[{start,created:1,reopened:0,closed:0}],hourly:[]});
     }
-    if (path === "/api/host-history") return Response.json(samples);
+    if (path === "/api/host-history") return Response.json({rows: samples, top});
     if (path === "/api/decisions") return Response.json([{url:"https://github.com/o/r/pull/7",repository:"o/r",pr_number:7,title:"needs a call",reason:"human_required",head:"abc",question:"Merge?",options:["Approve","Hold"],asked_at:new Date().toISOString(),held:false}]);
     if (path.startsWith("/api/")) return Response.json([]);
     return new Response(Bun.file(import.meta.dir+"/../dist"+(path==="/" ? "/index.html" : path)));
@@ -48,15 +52,26 @@ try {
   assert.equal(await page.$("#performance-monitoring"), null);
   await page.waitForFunction(() => document.querySelector("#dash-plugins")?.textContent?.includes("Quota Weekly") && document.querySelector("#dash-charts")?.textContent?.includes("Task 件数"));
   const titles = await page.$$eval(".panel h2",nodes => nodes.map(n=>n.textContent).join(" "));
-  for (const title of ["cumulative flow","Performance Monitoring · ディスク空き率","Performance Monitoring · メモリ圧力","Task 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
+  for (const title of ["cumulative flow","Performance Monitoring · ディスク空き率","Performance Monitoring · メモリ圧力","Performance Monitoring · CPU 上位プロセス","Task 件数","Quota Weekly","5時間枠"]) assert.ok(titles.includes(title),title);
   const plot = await page.$(".metric");
   await plot!.evaluate(node => (node as HTMLElement).focus());
   await page.keyboard.press("Home");
   const first = await page.$eval(".metric output",n=>n.textContent);
   await page.keyboard.press("End");
   assert.notEqual(await page.$eval(".metric output",n=>n.textContent),first);
-  assert.equal(await page.$('#dash-plugins > :first-child path'),null);
+  if (!process.env.LEDGER_URL) assert.equal(await page.$eval(".metric path",n=>n.getAttribute("d")!.split("M").length-1),2);
   if (!process.env.LEDGER_URL) {
+    const cpu = await page.$$eval(".metric",els=>{
+      const el = els.find(e=>e.querySelector("h2")?.textContent?.includes("CPU 上位プロセス"))!;
+      return {
+        legend:[...el.querySelectorAll("div span")].map(n=>n.textContent),
+        segments:[...el.querySelectorAll("path")].map(n=>n.getAttribute("d")!.split("M").length-1),
+        axis:[...el.querySelectorAll("svg text")].slice(0,3).map(n=>n.textContent),
+      };
+    });
+    assert.deepEqual(cpu.legend.slice(0,2),["agent","bun"]);
+    assert.deepEqual(cpu.segments.slice(0,2),[2,3]);
+    assert.deepEqual(cpu.axis,["0%","500%","1000%"]);
     const firstChart = await page.$(".metric");
     const before = await firstChart!.$$eval("circle",els=>els.length);
     samples.push({time:Date.now()-1000,pressure:"normal",disk:42},{time:Date.now()-86400001,pressure:"normal",disk:1});

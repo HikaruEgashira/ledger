@@ -81,6 +81,8 @@ export function syncHost(sample: ReturnType<typeof hostSample>) {
 // Machine load sampled without root: load average, per-process CPU from ps, and the thermal speed limit pmset reports.
 
 const RETENTION_MS = 30 * 86_400_000;
+const STORED_PROCESSES = 30;
+const CHARTED_PROCESSES = 5;
 export type LoadSample = { time: number; load1: number; cores: number; cpu: number; limit: number | null; top: { name: string; pct: number }[] };
 
 export function parsePs(text: string, cores: number) {
@@ -92,7 +94,7 @@ export function parsePs(text: string, cores: number) {
     procs.set(name, (procs.get(name) ?? 0) + Number(m[1]));
   }
   const total = [...procs.values()].reduce((a, b) => a + b, 0);
-  const top = [...procs].map(([name, pct]) => ({ name, pct: Math.round(pct * 10) / 10 })).sort((a, b) => b.pct - a.pct).slice(0, 5);
+  const top = [...procs].map(([name, pct]) => ({ name, pct: Math.round(pct * 10) / 10 })).sort((a, b) => b.pct - a.pct).slice(0, STORED_PROCESSES);
   return { cpu: Math.min(100, Math.round(total / Math.max(1, cores) * 10) / 10), top };
 }
 
@@ -124,7 +126,9 @@ export function storeLoad(db: Database, s: LoadSample) {
 export function loadHistory(db: Database, hours: number, now = Date.now()) {
   const rows = db.query<{ time: number; load1: number; cores: number; cpu: number; speed_limit: number | null }, [number]>(
     "SELECT time, load1, cores, cpu, speed_limit FROM host_load WHERE time >= ? ORDER BY time").all(now - hours * 3_600_000);
-  const last = rows.at(-1);
-  const top = last ? db.query<{ name: string; pct: number }, [number]>("SELECT name, pct FROM host_load_top WHERE time = ? ORDER BY rank").all(last.time) : [];
+  const top = db.query<{ time: number; name: string; pct: number }, [number, number, number]>(`
+    SELECT time, name, pct FROM host_load_top JOIN (
+      SELECT name, SUM(pct) AS total FROM host_load_top WHERE time >= ? GROUP BY name ORDER BY total DESC, name LIMIT ?
+    ) USING (name) WHERE time >= ? ORDER BY total DESC, name, time`).all(now - hours * 3_600_000, CHARTED_PROCESSES, now - hours * 3_600_000);
   return { rows: rows.map(r => ({ time: r.time, load: r.load1, cpu: r.cpu, limit: r.speed_limit, cores: r.cores })), top };
 }
