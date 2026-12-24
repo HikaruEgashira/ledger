@@ -4,14 +4,14 @@
 // github-actions[bot] through notify_repo's human-turn workflow (.github/workflows/human-turn.yml). Unset notify_repo/notify_user = off.
 import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 import { AUTHORED_LEDGER, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched } from "./authored-prs.ts";
 import { decideTask, pendingTasks, readTasks, TASK_LEDGER } from "./tasks.ts";
 import { localConfig } from "./lib/org.ts";
 import { exec as run, type Exec } from "./lib/util.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-const STATE = join(ROOT, "decide_gh");
+const STATE = join(STATE_ROOT, "decide_gh");
 export const WORKFLOW = "human-turn.yml";
 /** A question is due this long after it was first posted. */
 export const DUE_MS = 24 * 3_600_000;
@@ -37,7 +37,7 @@ export interface Posted {
 export type State = Record<string, Posted>;
 /** Where each ref's latest decision was asked, so the resumed worker can report back on that Issue. */
 export type Answered = Record<string, { repo: string; issue: number; choice: string; at: string }>;
-const ANSWERED = join(ROOT, "decide_gh_answered");
+const ANSWERED = join(STATE_ROOT, "decide_gh_answered");
 
 export function noticeKey(kind: Open["kind"], ref: string, generation: string): string {
   return kind + ":" + ref + "#" + generation;

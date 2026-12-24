@@ -38,11 +38,12 @@ export function parseSummary(stdout: string): string | null {
   return text || null;
 }
 
-export async function summarize(root: string, url: string, workerArgs: string[], sessionId: string, env: Record<string, string | undefined>): Promise<void> {
+/** `cwd` is where the worker ran: a runner finds a session to resume by its directory. */
+export async function summarize(root: string, url: string, workerArgs: string[], sessionId: string, env: Record<string, string | undefined>, cwd = root): Promise<void> {
   const cmd = summaryCommand(workerArgs, sessionId);
   if (!cmd) return;
   try {
-    const p = Bun.spawn(cmd, { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const p = Bun.spawn(cmd, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     const text = code === 0 ? parseSummary(out) : null;
     if (!text) return void console.log(JSON.stringify({ event: "SUMMARY_FAILED", url, exit_code: code, at: new Date().toISOString() }));

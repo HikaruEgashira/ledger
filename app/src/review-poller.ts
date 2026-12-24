@@ -3,14 +3,14 @@
 import * as store from "./lib/store.ts";
 import { canRestoreScope } from "./intakectl.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
 import { CONFIG_TOML, escapeRe, localConfig, org } from "./lib/org.ts";
 import {
   exec,
   stableStringify,
 } from "./lib/util.ts";
 
-export const ROOT = resolve(import.meta.dir, "../..");
 export const OVERLAP_MS = 5 * 60 * 1000;
 export const MIN_REMAINING = 500;
 export const FULL_SWEEP_MS = 6 * 60 * 60 * 1000;
@@ -31,7 +31,7 @@ export const graphqlUsage = { cost: 0, remaining: null as number | null };
 export type Gh = (args: string[]) => string;
 export type Enqueue = (url: string, scope: string) => boolean;
 
-export function loadScopes(config: Record<string, any>, root = ROOT, orgName = org(), where = CONFIG_TOML): Scope[] {
+export function loadScopes(config: Record<string, any>, root = CODE_ROOT, orgName = org(), where = CONFIG_TOML): Scope[] {
   const scopes: Scope[] = config.scopes ?? [];
   if (!scopes.length) throw new PollerExit(`${where}: scopes is empty`);
   for (const s of scopes) {
@@ -149,7 +149,8 @@ const needsJudgment = (row?: Listed) => !row || row.status === "candidate" ||
 export type PollOpts = { root?: string; dryRun?: boolean; full?: boolean; gh?: Gh; enqueue?: Enqueue; own?: Own; now?: Date; config?: Record<string, any>; orgName?: string };
 
 export function poll(opts: PollOpts = {}): string {
-  const root = opts.root ?? ROOT;
+  const root = opts.root ?? STATE_ROOT;
+  const code = opts.root ?? CODE_ROOT;
   const state = join(root, "poller_heads");
   const cursor = join(root, "poller_last_poll");
   const sweep = join(root, "poller_last_full_sweep");
@@ -160,8 +161,8 @@ export function poll(opts: PollOpts = {}): string {
   // Full sweeps catch PRs never updated since a scope was added or the poller was down.
   const full = opts.full || opts.dryRun || !store.hasDoc(cursor) || !(started.getTime() - lastFull < FULL_SWEEP_MS);
   const since = full ? null : sinceStamp(store.doc(cursor, ""));
-  const config = opts.config ?? localConfig(join(root, "config/config.toml"));
-  const scopes = loadScopes(config, root, orgName, join(root, "config/config.toml"));
+  const config = opts.config ?? localConfig(join(code, "config/config.toml"));
+  const scopes = loadScopes(config, code, orgName, join(code, "config/config.toml"));
   const current = fetchOpenPrs(scopes, since, opts.gh, orgName);
   const heads = (skip = new Set<string>()) =>
     Object.fromEntries([...current].filter(([u]) => !skip.has(u)).map(([u, [h]]) => [u, h]));
@@ -179,8 +180,8 @@ export function poll(opts: PollOpts = {}): string {
   }).map(([u]) => u);
   if (opts.dryRun)
     return JSON.stringify({ open: current.size, changed: Object.fromEntries(changed.map((u) => [u, current.get(u)![1]])) }, null, 2);
-  const enqueue = opts.enqueue ?? runEnqueue(root);
-  const own = opts.own ?? runOwn(root);
+  const enqueue = opts.enqueue ?? runEnqueue(code);
+  const own = opts.own ?? runOwn(code);
   const queued = changed.filter(u => {
     const scope = current.get(u)![1];
     const row = listed.get(u);

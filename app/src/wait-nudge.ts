@@ -96,7 +96,8 @@ if (import.meta.main) {
       // Same metric file as the queue's: wait endings per day, whichever runner caught them.
       try {
         const { append } = await import("./lib/store.ts");
-        append(join(resolve(import.meta.dir, "../.."), "wait_declared"), { event: "WAIT_DECLARED", source: "stop-hook", outcome: "resumed", session: input.session_id, cwd: input.cwd, at: new Date().toISOString() });
+        const { STATE_ROOT } = await import("./lib/paths.ts");
+        append(join(STATE_ROOT, "wait_declared"), { event: "WAIT_DECLARED", source: "stop-hook", outcome: "resumed", session: input.session_id, cwd: input.cwd, at: new Date().toISOString() });
       } catch {}
       console.log(JSON.stringify(out));
     }

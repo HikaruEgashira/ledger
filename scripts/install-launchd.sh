@@ -2,10 +2,16 @@
 # Render launchd/*.plist.in with this checkout's path, this machine's tool paths and config/config.toml values
 # into ~/Library/LaunchAgents and reload. Jobs listed in config disabled_jobs are unloaded and not rendered.
 # Tool paths come from LEDGER_BUN / LEDGER_GH (or config gh_path) / LEDGER_CLAUDE, else `command -v` in the installing shell.
+# LEDGER_STATE_DIR (absolute; default: this checkout) is where serve keeps review-factory.db and logs/ (docs/state-directory.md).
 set -eu
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 dest="$HOME/Library/LaunchAgents"
-mkdir -p "$dest" "$repo_root/logs/review-poller"
+state_dir=${LEDGER_STATE_DIR:-}
+case "$state_dir" in ""|/*) ;; *) echo "install-launchd: LEDGER_STATE_DIR must be an absolute path: $state_dir" >&2; exit 1;; esac
+state_root=${state_dir:-$repo_root}
+# Without LEDGER_STATE_DIR the plist carries no such variable.
+[ -n "$state_dir" ] && drop= || drop="/@STATE_DIR@/d"
+mkdir -p "$dest" "$state_root/logs/review-poller"
 need() { p=$(command -v "$1" 2>/dev/null) || { echo "install-launchd: $1 not found on PATH" >&2; exit 1; }; echo "$p"; }
 bun=${LEDGER_BUN:-$(need bun)}
 claude=${LEDGER_CLAUDE:-$(need claude)}
@@ -32,7 +38,7 @@ for tmpl in "$repo_root"/launchd/*.plist.in; do
     echo "disabled $label"
     continue
   fi
-  sed -e "s#@REPO_ROOT@#$repo_root#g" -e "s#@HOME@#$HOME#g" -e "s#@LABEL_PREFIX@#$prefix#g" \
+  sed -e "$drop" -e "s#@STATE_DIR@#$state_dir#g" -e "s#@STATE_ROOT@#$state_root#g" -e "s#@REPO_ROOT@#$repo_root#g" -e "s#@HOME@#$HOME#g" -e "s#@LABEL_PREFIX@#$prefix#g" \
     -e "s#@GHTKN_READ_APP@#$ghtkn_read_app#g" \
     -e "s#@BUN@#$bun#g" -e "s#@GH@#$gh#g" -e "s#@PATH@#$path#g" "$tmpl" > "$out"
   plutil -lint "$out" >/dev/null

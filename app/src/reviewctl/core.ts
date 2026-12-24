@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { STATE_ROOT } from "../lib/paths.ts";
 import {
   exec,
   compareStrings,
@@ -34,7 +35,8 @@ import {
 } from "../lib/util.ts";
 
 export const SCHEMA_VERSION = 1;
-export const ROOT = resolve(import.meta.dir, "../../..");
+/** The workspace that holds the ledger and its artifacts: evidence paths are relative to it. Code and config are under CODE_ROOT. */
+export const ROOT = STATE_ROOT;
 export const DEFAULT_LEDGER = join(ROOT, "pull_requests");
 export const THREAD_METHODS = new Set(["gh", "unavailable"]);
 // Hash-locked artifacts recorded before thread verification moved to gh.

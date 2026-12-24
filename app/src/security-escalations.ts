@@ -5,16 +5,16 @@
 // This module never closes, edits or relabels anything but the hand-off claim, and never trusts Issue content for privileges.
 import { runnerFor } from "./lib/runner.ts";
 import * as store from "./lib/store.ts";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
 import { localConfig } from "./lib/org.ts";
 import { exec } from "./lib/util.ts";
 import { gate } from "./escalation.ts";
 import { skillRef } from "./lib/extensions.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-export const EVENTS = join(ROOT, "security_escalations");
-const SEEN = join(ROOT, "security_escalations_seen");
+export const EVENTS = join(STATE_ROOT, "security_escalations");
+const SEEN = join(STATE_ROOT, "security_escalations_seen");
 export const SKILL = "skills/triage-security-escalation/SKILL.md";
 /**
  * A closure counts as verified only after it stayed closed this long (a hasty close is often reopened), and only when the

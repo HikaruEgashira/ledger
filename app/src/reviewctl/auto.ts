@@ -1,7 +1,8 @@
 // Deterministic review for PRs fully covered by an operator-defined rule in config/deterministic-review.json.
 import { isRelevant } from "../../../packages/core/src/review-target.ts";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, matchesGlob } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, matchesGlob } from "node:path";
+import { CODE_ROOT } from "../lib/paths.ts";
 import {
   ReviewCtlError,
   type Obj,
@@ -16,7 +17,7 @@ export interface Rule {
   delivery: Obj;
 }
 
-export const RULES_PATH = join(ROOT, "config/deterministic-review.json");
+export const RULES_PATH = join(CODE_ROOT, "config/deterministic-review.json");
 
 export function loadRules(path = RULES_PATH): Rule[] {
   if (!existsSync(path)) return [];
@@ -104,7 +105,9 @@ function writeArtifact(row: Obj, rule: Rule, updatedAt: string): string {
     delivery: rule.delivery,
     notes: "deterministic rule",
   };
-  writeFileSync(join(ROOT, rel), JSON.stringify(artifact, null, 2) + "\n");
+  const path = join(ROOT, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(artifact, null, 2) + "\n");
   return rel;
 }
 

@@ -4,6 +4,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import * as store from "./lib/store.ts";
+import { stateEnv } from "./lib/paths.ts";
 import { basename, join } from "node:path";
 
 export interface Job {
@@ -114,8 +115,8 @@ export function stalled(root: string, cfg: Record<string, any>, now = Date.now()
     .map((j) => ({ name: j.name, last: s.last[j.name] ? new Date(s.last[j.name]!).toISOString() : null }));
 }
 
-/** Start every due job that is not still running; children are detached so a serve restart does not cut a sync short. */
-export function tick(root: string, cfg: Record<string, any>, now = Date.now(), bun = process.execPath): string[] {
+/** Start every due job that is not still running; children are detached so a serve restart does not cut a sync short. `root` holds the store and logs/, `codeRoot` the scripts. */
+export function tick(root: string, cfg: Record<string, any>, now = Date.now(), bun = process.execPath, codeRoot = root): string[] {
   const s = readState(root);
   const started: string[] = [];
   const starts = jobs(cfg).some((j) => j.everyRuns) ? store.rows<{ event: string; at: string }>(join(root, "runs")).filter((r) => r.event === "start").map((r) => Date.parse(r.at)) : [];
@@ -125,14 +126,14 @@ export function tick(root: string, cfg: Record<string, any>, now = Date.now(), b
     const since = j.everyRuns ? starts.filter((t) => t > (s.last[j.name] ?? 0)).length : 0;
     if (!due(j, s.last[j.name] ?? 0, now, cfg, since)) continue;
     const [head, ...rest] = j.cmd;
-    const command = head!.startsWith("bun:") ? [bun, join(root, head!.slice(4)), ...rest] : [head!, ...rest];
+    const command = head!.startsWith("bun:") ? [bun, join(codeRoot, head!.slice(4)), ...rest] : [head!, ...rest];
     const argv = j.log.startsWith("review-") ? supervisedCommand(command, bun) : command;
     if (alive(s.pid[j.name], argv, s.last[j.name] ?? 0, command)) continue;
     mkdirSync(join(root, "logs"), { recursive: true });
     const out = openSync(join(root, "logs", `${j.log}.log`), "a"), err = openSync(join(root, "logs", `${j.log}.error.log`), "a");
     try {
       const launchedAt = Date.now();
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: ["ignore", out, err], detached: true, env: process.env });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: codeRoot, stdio: ["ignore", out, err], detached: true, env: { ...process.env, ...stateEnv(root, codeRoot) } });
       child.on("error", (e) => console.error(`error: job ${j.name}: ${e.message}`));
       child.unref();
       s.pid[j.name] = child.pid ?? 0;

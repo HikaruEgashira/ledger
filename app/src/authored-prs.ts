@@ -6,13 +6,14 @@ import { approvalGatedChecks } from "./reviewctl/core.ts";
 import { requireRecommendation } from "./lib/recommend.ts";
 import { gate, type Gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
-import { dirname, join, resolve } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { localConfig, org } from "./lib/org.ts";
 import { exec, pidAlive } from "./lib/util.ts";
 import { FOLLOW_UP_MS } from "./lib/follow-up.ts";
 
-export const AUTHORED_LEDGER = join(resolve(import.meta.dir, "../.."), "authored_prs");
+export const AUTHORED_LEDGER = join(STATE_ROOT, "authored_prs");
 const PR_FIELDS = `
   url number title isDraft createdAt updatedAt headRefOid baseRefOid state changedFiles baseRefName headRefName
   author { login }

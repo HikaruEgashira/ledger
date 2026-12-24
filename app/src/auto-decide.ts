@@ -2,7 +2,8 @@
 // Answer pending authored-PR questions that match past human answers or carry a recommendation, once human decisions settle for QUIET_MS.
 import * as store from "./lib/store.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { CODE_ROOT } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
 import {
   AUTHORED_LEDGER,
@@ -23,7 +24,6 @@ import { exec } from "./lib/util.ts";
 import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
 
 export const QUIET_MS = 10 * 60_000;
-const ROOT = resolve(import.meta.dir, "../..");
 // Distilled policy from human answers; workers read it before dispatching.
 export const memoryPath = (ledger: string) => join(dirname(ledger), "logs", "decision-memory.md");
 export function readMemory(ledger = AUTHORED_LEDGER): string {
@@ -173,7 +173,7 @@ export function parseAnswers(raw: unknown, pending: PendingDecision[], ex: Examp
 }
 
 function ask(text: string): string {
-  const r = exec(oneShot(workerCommand(), text, { ...BATCH, json: true }), { timeoutMs: 10 * 60_000, cwd: ROOT });
+  const r = exec(oneShot(workerCommand(), text, { ...BATCH, json: true }), { timeoutMs: 10 * 60_000, cwd: CODE_ROOT });
   if (r.code !== 0) throw new Error(`auto-decide model call failed: ${r.stderr.slice(0, 300)}`);
   try {
     return String(JSON.parse(r.stdout).result ?? "");

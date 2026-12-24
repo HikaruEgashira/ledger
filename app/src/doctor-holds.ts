@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 // Items the app holds on purpose, keyed by URL, using the app's own predicates so the doctor scan cannot drift from them.
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 import { readLedger } from "./ledger.ts";
 import { isDispatched, isParked, readAuthored, readDispatched, readParked } from "./authored-prs.ts";
 import { reviewIntent } from "../../packages/core/src/review-request.ts";
 import { requestedExcluded } from "../../packages/core/src/review-target.ts";
 import { scopeExcluder, targets } from "./queue.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
 
-export function holds(root = ROOT): Record<string, string> {
+export function holds(root = STATE_ROOT): Record<string, string> {
   const out: Record<string, string> = {};
   const rows = readLedger(join(root, "pull_requests"));
   const excluded = scopeExcluder();
