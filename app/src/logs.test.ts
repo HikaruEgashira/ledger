@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { classify, parseLines, parseWorker } from "./logs.ts";
+import { classify, parseLines, parseWorker, SOURCES } from "./logs.ts";
 import { filterLogs, normalizeEntry } from "../webui/logfilter.ts";
 
 describe("logs", () => {
@@ -98,4 +98,18 @@ describe("sqlite store", () => {
     expect(inRange(e(null), "w", now)).toBe(false);
     expect(inRange(e(null), "m", now)).toBe(true);
   });
+});
+
+it("ingestLogs gives up at once while another process writes, then resumes", () => {
+  const root = mkdtempSync(join(tmpdir(), "ingest-busy-"));
+  const db = openDb(root, join(root, "t.db"));
+  const other = openDb(root, join(root, "t.db"));
+  mkdirSync(join(root, "logs"), { recursive: true });
+  writeFileSync(join(root, SOURCES.serve!), "started\n");
+  other.exec("BEGIN IMMEDIATE");
+  const at = Date.now();
+  expect(() => ingestLogs(db, root)).toThrow("locked");
+  expect(Date.now() - at).toBeLessThan(1000);
+  other.exec("ROLLBACK");
+  expect(ingestLogs(db, root)).toBe(1);
 });
