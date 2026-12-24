@@ -81,7 +81,9 @@ export function syncHost(sample: ReturnType<typeof hostSample>) {
 // Machine load sampled without root: load average, per-process CPU from ps, and the thermal speed limit pmset reports.
 
 const RETENTION_MS = 30 * 86_400_000;
+export const LOAD_INTERVAL_MS = 5 * 60_000;
 const STORED_PROCESSES = 30;
+const TRACKED_PROCESSES = 10;
 const CHARTED_PROCESSES = 5;
 export type LoadSample = { time: number; load1: number; cores: number; cpu: number; limit: number | null; top: { name: string; pct: number }[] };
 
@@ -94,7 +96,7 @@ export function parsePs(text: string, cores: number) {
     procs.set(name, (procs.get(name) ?? 0) + Number(m[1]));
   }
   const total = [...procs.values()].reduce((a, b) => a + b, 0);
-  const top = [...procs].map(([name, pct]) => ({ name, pct: Math.round(pct * 10) / 10 })).sort((a, b) => b.pct - a.pct).slice(0, STORED_PROCESSES);
+  const top = [...procs].map(([name, pct]) => ({ name, pct: Math.round(pct * 10) / 10 })).sort((a, b) => b.pct - a.pct);
   return { cpu: Math.min(100, Math.round(total / Math.max(1, cores) * 10) / 10), top };
 }
 
@@ -113,11 +115,19 @@ export function sampleLoad(now = Date.now()): LoadSample {
   return { time: now, load1: Math.round(loadavg()[0] * 100) / 100, cores, ...parsePs(run(["ps", "-Ao", "pcpu,comm"]), cores), limit: parseTherm(run(["pmset", "-g", "therm"])) };
 }
 
+const heaviest = (db: Database, since: number, limit: number) => db.query<{ name: string }, [number, number]>(
+  "SELECT name FROM host_load_top WHERE time >= ? GROUP BY name ORDER BY SUM(pct) DESC, name LIMIT ?").all(since, limit).map(r => r.name);
+
 export function storeLoad(db: Database, s: LoadSample) {
   db.transaction(() => {
     db.query("INSERT OR REPLACE INTO host_load (time, load1, cores, cpu, speed_limit) VALUES (?, ?, ?, ?, ?)").run(s.time, s.load1, s.cores, s.cpu, s.limit);
     const ins = db.query("INSERT OR REPLACE INTO host_load_top (time, rank, name, pct) VALUES (?, ?, ?, ?)");
-    s.top.forEach((p, i) => ins.run(s.time, i, p.name, p.pct));
+    // Charted processes keep a value in every sample; one that is not running measures 0.
+    const stored = s.top.slice(0, STORED_PROCESSES);
+    if (s.top.length) for (const name of heaviest(db, s.time - 86_400_000, TRACKED_PROCESSES)) {
+      if (!stored.some(p => p.name === name)) stored.push(s.top.find(p => p.name === name) ?? { name, pct: 0 });
+    }
+    stored.forEach((p, i) => ins.run(s.time, i, p.name, p.pct));
     db.query("DELETE FROM host_load WHERE time < ?").run(s.time - RETENTION_MS);
     db.query("DELETE FROM host_load_top WHERE time < ?").run(s.time - RETENTION_MS);
   })();
@@ -126,9 +136,8 @@ export function storeLoad(db: Database, s: LoadSample) {
 export function loadHistory(db: Database, hours: number, now = Date.now()) {
   const rows = db.query<{ time: number; load1: number; cores: number; cpu: number; speed_limit: number | null }, [number]>(
     "SELECT time, load1, cores, cpu, speed_limit FROM host_load WHERE time >= ? ORDER BY time").all(now - hours * 3_600_000);
-  const top = db.query<{ time: number; name: string; pct: number }, [number, number, number]>(`
-    SELECT time, name, pct FROM host_load_top JOIN (
-      SELECT name, SUM(pct) AS total FROM host_load_top WHERE time >= ? GROUP BY name ORDER BY total DESC, name LIMIT ?
-    ) USING (name) WHERE time >= ? ORDER BY total DESC, name, time`).all(now - hours * 3_600_000, CHARTED_PROCESSES, now - hours * 3_600_000);
+  const since = now - hours * 3_600_000;
+  const series = db.query<{ time: number; name: string; pct: number }, [string, number]>("SELECT time, name, pct FROM host_load_top WHERE name = ? AND time >= ? ORDER BY time");
+  const top = heaviest(db, since, CHARTED_PROCESSES).flatMap(name => series.all(name, since));
   return { rows: rows.map(r => ({ time: r.time, load: r.load1, cpu: r.cpu, limit: r.speed_limit, cores: r.cores })), top };
 }

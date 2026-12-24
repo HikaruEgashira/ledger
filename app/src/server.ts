@@ -1,7 +1,7 @@
 import { productionActions } from "./deliveryctl.ts";
 import {taskSnapshot} from "./task-snapshot.ts";
 import { quotaHistory } from "./dashboard-metrics.ts";
-import { expandPlugins, HOST_PANELS, SAMPLED_PANELS, hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
+import { expandPlugins, HOST_PANELS, LOAD_INTERVAL_MS, SAMPLED_PANELS, hostHistory, loadHistory, readHost, sampleLoad, storeLoad, syncHost } from "./host-health.ts";
 import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
@@ -263,14 +263,19 @@ async function deliveryLoop() {
     await Bun.sleep(loopMs());
   }
 }
+// Sampled apart from loop(): its passes take up to half an hour, which left holes in the charts.
+async function loadLoop() {
+  if (process.platform !== "darwin" || !SAMPLED_PANELS.some(id => enabledPlugins.has(id))) return;
+  for (;;) {
+    try { storeLoad(db, sampleLoad()); } catch (e) { console.error("host load:", e); }
+    await Bun.sleep(LOAD_INTERVAL_MS);
+  }
+}
 async function loop() {
   for (;;) {
     healthCheck();
     if (process.platform === "darwin") {
       try { syncHost(readHost()); } catch (e) { console.error("host audit:", e); }
-    }
-    if (SAMPLED_PANELS.some(id => enabledPlugins.has(id)) && process.platform === "darwin") {
-      try { storeLoad(db, sampleLoad()); } catch (e) { console.error("host load:", e); }
     }
     await securityTick();
     await monitorTick();
@@ -507,6 +512,7 @@ async function jobsLoop() {
   }
 }
 void loop();
+void loadLoop();
 void deliveryLoop();
 void jobsLoop();
 void queueLoop();
