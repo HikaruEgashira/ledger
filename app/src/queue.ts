@@ -21,7 +21,7 @@ import { settledReview } from "./task-reviews.ts";
 import { backlogHeld, deliveryArgs, deliveryTargets } from "./delivery-work.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
-import { approvalGatedChecks, evaluate, hasConfirmedApproval, matchingChangeRequest, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
+import { approvalGatedChecks, evaluate, hasConfirmedApproval, matchingChangeRequest, pendingHandoff, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
 import { taskWorkerEnv } from "./aws-profiles.ts";
 import { DENIED_TOOLS, workerArgs as securityArgs, workerEnv as securityEnv, workerPrompt as securityPrompt } from "./security-escalations.ts";
 import { admitted, DIRECT, holdSettles, isRequested, ownedReview, peers, reviewRequests, scopeOf } from "../../packages/core/src/review-request.ts";
@@ -112,6 +112,8 @@ export interface Target {
   requested?: boolean;
   /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
   editable?: boolean;
+  /** A worker handed this review off: a job rebuilt for it still starts on the escalate runner. */
+  escalate?: boolean;
   members?: string[];
   error?: string;
   /** Signature of human events (requests, mentions, replies, answers): a change since the last start bypasses the run brakes. */
@@ -171,7 +173,8 @@ export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), 
     // A local approval with invalidated evidence still needs a fresh read, even on the same head.
     const recheck = r.live?.state === "OPEN" && r.approval?.verification === "post-approval-threads-and-live-state" &&
       !!r.approval.head_sha && r.approval.head_sha === r.live.headRefOid && !hasConfirmedApproval(r, r.live);
-    const resume = (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
+    const handedOff = pendingHandoff(r);
+    const resume = handedOff && (r.status === "changes_requested" || r.status === "ready_to_approve") || (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
       (r.status === "ready_to_approve" || r.status === "changes_requested" || (userAt && (r.status === "waiting_ci" || r.status === "reviewing")) ||
        (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
     const facts = targetFacts(resume || (recheck && r.status === "ready_to_approve") ? { ...r, status: "queued" } : r, excluded, selves);
@@ -198,7 +201,7 @@ export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), 
     if (!requested && !editable && /\|ci:.*failure:/.test(updated)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
     const trigger = recheck ? JSON.stringify(["recheck", asks, r.live.baseRefOid, updated, r.live.lastDiscussionAt, r.live.reviewDecision, r.approval.verified_at]) : asks.length ? JSON.stringify(asks) : undefined;
-    out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}) });
+    out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}), ...(handedOff ? { escalate: true } : {}) });
   }
   return out;
 }

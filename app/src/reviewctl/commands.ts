@@ -11,7 +11,6 @@ import * as store from "../lib/store.ts";
 import { reviewRequests } from "../../../packages/core/src/review-request.ts";
 import { judge } from "../../../packages/core/src/pr.ts";
 import { basename, dirname, join, resolve } from "node:path";
-import { handOff } from "../escalation.ts";
 import { cachedViewer, CHUNK, needsMonitor, readCache, writeCache, type Cache, type Probe, type Viewer } from "./monitor-cache.ts";
 import {
   applyLive,
@@ -44,6 +43,7 @@ import {
   loadArtifact,
   printJson,
   readLedger,
+  handOffReview,
   repeatsChangeRequest,
   unreadReply,
   rejectedWriteStatus,
@@ -555,7 +555,10 @@ export function commandRequestChanges(args: Args): void {
       );
     }
     if (same && previous.write_outcome === "confirmed" && previous.verification === "confirmed" && matchingChangeRequest(row.live, previous)) {
-      if (args.execute && !unreadReply(row)) previous.request_generation = row.request_generation ?? 0;
+      if (args.execute && !unreadReply(row)) {
+        previous.request_generation = row.request_generation ?? 0;
+        delete row.handoff;
+      }
       writeLedger(args.ledger, rows);
       printJson({ action: "already_requested", url: row.url });
       return null;
@@ -571,7 +574,7 @@ export function commandRequestChanges(args: Args): void {
     }
     if (repeatsChangeRequest(row, reasons)) {
       writeLedger(args.ledger, rows);
-      handOff("review", "a second change request on this PR: decide whether the author's answer already settles it");
+      handOffReview(row, "a second change request on this PR: decide whether the author's answer already settles it", () => writeLedger(args.ledger, rows));
     }
     const baseSha: string = row.live.baseRefOid;
     let result, response;

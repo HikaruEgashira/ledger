@@ -1108,6 +1108,25 @@ export function pendingCiOnlyChange(row: Obj, reasons: string[], root = ROOT): b
 export const repeatsChangeRequest = (row: Obj, reasons: string[]): boolean =>
   row.change_request?.write_outcome === "confirmed" && !reasons.some((r) => r.startsWith("failed checks: "));
 
+/** Leaves the hand-off on the row: its status stays changes_requested, which alone is no queue target. */
+export function handOffReview(row: Obj, reason: string, save: () => void, hand = handOff): void {
+  try {
+    hand("review", reason);
+  } catch (e) {
+    row.handoff = { head_sha: row.live.headRefOid, base_sha: row.live.baseRefOid, at: timestamp() };
+    save();
+    throw e;
+  }
+}
+
+/** A handed-off review on the current refs that no later verdict of mine has settled. */
+export function pendingHandoff(row: Obj): boolean {
+  const { handoff, live, change_request: cr, approval } = row;
+  if (!handoff || live?.state !== "OPEN" || handoff.head_sha !== live.headRefOid || handoff.base_sha !== live.baseRefOid) return false;
+  const after = (at: unknown) => !isBlank(at) && parseTime(at) > parseTime(handoff.at);
+  return !(cr?.write_outcome === "confirmed" && after(cr.submitted_at)) && !after(approval?.approved_at);
+}
+
 /** The author wrote after the evidence read the threads, so the verdict has not seen it. */
 export function unreadReply(row: Obj, root = ROOT): boolean {
   const readAt = loadArtifact(row, root)?.review_threads?.verified_at;
