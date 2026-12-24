@@ -475,7 +475,8 @@ function update(path: string, id: string, f: (r: TaskRow) => TaskRow, worker?: {
   rows[i] = f(before);
   if (awaitingReviews(before) && before.reviews?.length) rows[i]!.review_pending = true;
   const current = rows[i]!;
-  if (current.links !== before.links || worker?.cover) {
+  // A reply also adds its PRs as links; the debt it just discharged must not come back.
+  if (current.replied === before.replied && (current.links !== before.links || worker?.cover)) {
     const group = groups(rows).get(id)!;
     if (group.primary !== id && before.ball !== "done" && owesReply(current, storedAsked(path))) {
       const now = new Date().toISOString();
@@ -968,6 +969,11 @@ export function applyReply(r: TaskRow, url: string, input: string[], merged: (pr
   if (open.length) throw new Error(`not merged yet: ${open.join(",")}`);
   return { ...r, ball: "done", owes: undefined, wait_for: undefined, follow_up_at: undefined, replied: { url, at: now, prs, ...(evidence ? { note: evidence } : {}) }, links: [...new Set([...(r.links ?? []), ...prs])], note: `返信済み: ${url}` };
 }
+/** A linked conversation is owed a reply even when its ticket closed before settling it; otherwise `record` asks for a reply that `reply` refuses. */
+export function withDebt(rows: TaskRow[], r: TaskRow, now: string, asked?: Asked): TaskRow {
+  const primary = groups(rows).get(r.id)?.primary;
+  return r.owes || r.ball === "done" || !primary || primary === r.id || !owesReply(r, asked) ? r : { ...r, owes: { to: primary, since: now } };
+}
 /** Canonical API path of a GitHub Issue URL; null for PRs and anything else. */
 export function issuePath(url: string): string | null {
   const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#]|$)/.exec(url);
@@ -1217,7 +1223,8 @@ if (import.meta.main) {
   }
   if (cmd === "reply") {
     if (!v.url) throw new Error("--url is required: the permalink of the posted reply");
-    update(path, id!, (r) => applyReply(r, v.url!, v.pr ?? [], ghMerged, new Date().toISOString(), v.note), { seen: v.seen });
+    const now = new Date().toISOString();
+    update(path, id!, (r) => applyReply(withDebt(readTasks(path), r, now, storedAsked(path)), v.url!, v.pr ?? [], ghMerged, now, v.note), { seen: v.seen });
     console.log(`replied\t${id}`);
     process.exit(0);
   }
