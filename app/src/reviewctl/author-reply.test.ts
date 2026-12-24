@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { authorTurn } from "../queue.ts";
-import { applyLive, authorRepliedAt, repeatsChangeRequest } from "./core.ts";
+import { authorTurn, plan, targets } from "../queue.ts";
+import { applyLive, authorRepliedAt, handOffReview, pendingHandoff, repeatsChangeRequest } from "./core.ts";
 
 const URL = "https://github.com/example-org/x/pull/1";
 const A = "a".repeat(40);
@@ -51,4 +51,41 @@ it("hands a second change request on, except for failed CI", () => {
   expect(repeatsChangeRequest(row(), ["review evidence requests changes"])).toBe(true);
   expect(repeatsChangeRequest(row(), ["failed checks: build"])).toBe(false);
   expect(repeatsChangeRequest({}, ["review evidence requests changes"])).toBe(false);
+});
+
+describe("a handed-off second change request", () => {
+  const none = () => false;
+  const asked = (): Record<string, any> => ({ ...row(), live: live(LATER), relevance: { verdict: "relevant" }, review_request: { active: true, reviewer: "me", observed_at: LATER } });
+  const handOver = (r: Record<string, any>) => {
+    let saved = 0;
+    expect(() => handOffReview(r, "why", () => { saved++; }, () => { throw new Error("handed off"); })).toThrow("handed off");
+    expect(saved).toBe(1);
+    return r;
+  };
+
+  it("keeps the job for the escalate runner while the row still says changes_requested", () => {
+    const r = handOver(asked());
+    expect(r.status).toBe("changes_requested");
+    const [t] = targets([r]);
+    expect(t).toMatchObject({ url: URL, requested: true, escalate: true });
+    const job = { ...t!, state: "running" as const, attempts: 0, enqueued_at: ASKED, exit_code: 1, escalate: true };
+    expect(plan({ [URL]: job }, [t!], 0, none).queue[URL]).toMatchObject({ state: "waiting", escalate: true });
+    // PR activity during the run rebuilds the job.
+    expect(plan({ [URL]: { ...job, updated: "older" } }, [t!], 0, none).queue[URL]).toMatchObject({ attempts: 1, escalate: true });
+  });
+  it("ends with my next verdict or a new head or base", () => {
+    const r = handOver(asked());
+    const later = "2099-01-01T00:00:00Z";
+    expect(pendingHandoff(r)).toBe(true);
+    expect(pendingHandoff({ ...r, change_request: { ...r.change_request, submitted_at: later } })).toBe(false);
+    expect(pendingHandoff({ ...r, approval: { approved_at: later } })).toBe(false);
+    expect(pendingHandoff({ ...r, live: { ...r.live, headRefOid: A } })).toBe(false);
+    expect(pendingHandoff({ ...r, live: { ...r.live, baseRefOid: B } })).toBe(false);
+  });
+  it("stays out of the queue without a hand-off", () => {
+    const r = asked();
+    handOffReview(r, "why", () => {}, () => {});
+    expect(r.handoff).toBeUndefined();
+    expect(targets([r])).toEqual([]);
+  });
 });

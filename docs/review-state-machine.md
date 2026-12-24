@@ -31,7 +31,7 @@
 - `approve` と `request-changes` は status ではなく `evaluate` の結果を見ます。投稿や確認に失敗するとどの行も `error` になり、全体同期は一時障害を再試行し、中断した取り下げは GitHub で対象のレビューとコミットを読み取って照合します。同じ ID・URL・コミットの DISMISSED は取り下げ済み、CHANGES_REQUESTED は未実行として通常の評価に戻します。merge・close は照合より先に反映します。リポジトリを解決できない行は次回も再試行し、後続行を同期します。連続して失敗した行は調査対象にもなります。結果を確認できなければ再投稿せず、未復旧の `error` を原因ごとに調査します。調査終了後も残るエラーには通常の再試行間隔と回数上限を適用します。
 - CI 未完了だけならキューは起動を一定時間保留します。失敗が確定した依頼では他の検査が未完了でもレビューを開始し、失敗に対する修正を求めます。未完了の間は承認できません。
 - 判断済みの 3 つは、PR の更新、新しい CI の失敗や pending、新しい変更依頼で `queued` に戻ります。head・base の変更と draft 化は、open のすべての行を `queued` に戻します。証跡を無効化した台帳の承認は、同じ head で再依頼がなくてもコメント・レビュー・スレッドを再確認します。head・base が同じなら新しい証跡でゲートを通過した後、承認を再投稿せずに照合し直します。merge 直前に PR の更新や変更要求を検出した場合も merge を見送ります。
-- `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。
+- `changes_requested` は、変更依頼より後に作者がコメントかスレッドで返信すると `queued` に戻ります。2 回目の変更依頼は、CI の失敗を伝えるものを除き、投稿前に escalate runner へ引き継ぎます。引き継ぎは行の `handoff` に残り、status が `changes_requested` のままでも、同じ head・base で次の判定を投稿するまでキューの対象です。
 - `changes_requested` と `escalation` は、再依頼と task worker の引き渡しで `queued` に戻ります。オーナーの回答では `ready_to_approve` か `changes_requested` に移ります。
 - GitHub が自分を login で指名している open の PR は、agent を起動せずに `relevant` と記録します。`direct-sync` は未判定の行と `dismissed` の行を `queued` にし、judge の run は agent の起動前に指名を確かめます。poller は `owned = true` の scope で受け付けた候補を自動で `relevant` と記録します。その他の scope の一致やチーム宛ての依頼は agent が判定します。
 - owned の巡回は同じ head でも `closed` の行を再取得し、OPEN を確認すると `applyLive` の `REOPENED` で古い証拠を無効にします。ほかの人のレビューがあっても owned の行は対象に残ります。
