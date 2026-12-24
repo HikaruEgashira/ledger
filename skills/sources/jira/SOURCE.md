@@ -18,6 +18,8 @@ Call `getAccessibleAtlassianResources` first and pass the returned `cloudId` to 
 - `review`: issues assigned to me that are not Done.
 - `respond`: issues I reported that are not Done. Skip issues created by automation without my request; when unsure, skip.
 
+Both searches drop an issue once it is Done, so ask for those by key: split the prompt's `open` keys into groups of 100 and search `key in (<keys>) AND statusCategory = Done` for each, following every page. Request the `status` field only. When Jira rejects a key (deleted or hidden), drop that key and search the rest again. Pass the keys returned to `upsert` as `--ended jira='["PROJ-1"]'`; they need no item line. Leave the flag out when nothing came back or a search failed.
+
 `url` = the issue URL, `counterpart` = the assignee's display name (`""` when unassigned; never a placeholder), `activity` = the issue's `updated`, `ball`: `mine` while my action is owed, `theirs` while waiting on the assignee, `done` when Done.
 
 ## Act

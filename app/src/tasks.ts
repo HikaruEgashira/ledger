@@ -721,6 +721,10 @@ export function watchedThreads(rows: TaskRow[], source: string, limit = WATCH_LI
   return rows.filter((r) => r.source === source && r.ball !== "done" && !r.via && !r.for && r.involved !== false)
     .sort((a, b) => b.activity.localeCompare(a.activity)).slice(0, limit).map((r) => r.url);
 }
+/** Keys of every open task in a system of record: its search lists unfinished items only, so a finished one is found by asking for these keys. */
+export function openRecords(rows: TaskRow[], source: string): string[] {
+  return rows.filter((r) => r.source === source && r.ball !== "done").map((r) => r.id.slice(source.length + 1));
+}
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
 /** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
 export type SyncPhase = "main" | "keyword" | "mention";
@@ -737,6 +741,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     alert_channels: sourceAlertChannels(s.name),
     people: sourcePeople(s.name),
     watch: watchedThreads(rows, s.name),
+    ...(s.record && phase === "main" ? { open: openRecords(rows, s.name) } : {}),
   }));
   const run = phase === "main"
     ? plan.map((p) => ({ ...p, keywords: [] }))
@@ -972,18 +977,20 @@ export function issuePath(url: string): string | null {
 export function unsourcedTasks(rows: TaskRow[], sources = sourceNames()): TaskRow[] {
   return rows.filter((r) => r.ball !== "done" && r.source !== "host-resource" && !sources.includes(r.source));
 }
-/** Close every task whose GitHub Issue is closed. The usual closing guards hold; an answer a worker has not consumed stays with it. */
-export function closeIssueTasks(rows: TaskRow[], closed: Set<string>, now: string): { rows: TaskRow[]; done: string[]; held: { id: string; why: string }[] } {
+/** Close every task whose origin (GitHub Issue, ticket) has ended. The usual closing guards hold; an answer a worker has not consumed stays with it. */
+export function closeEnded(rows: TaskRow[], ended: (r: TaskRow) => boolean, note: string, now: string): { rows: TaskRow[]; done: string[]; held: { id: string; why: string }[] } {
   const next = [...rows], done: string[] = [];
-  const candidates = () => next.filter((r) => r.ball !== "done" && closed.has(issuePath(r.url) ?? ""));
+  const candidates = () => next.filter((r) => r.ball !== "done" && ended(r));
   const blocker = (r: TaskRow) => (answeredQuestion(r) ? r.id + " has an answer to act on" : closeBlocker(next, r.id));
   // Closing a linked member can release its primary, so repeat until nothing moves.
   for (let r: TaskRow | undefined; (r = candidates().find((x) => !blocker(x))); ) {
-    next[next.indexOf(r)] = { ...r, ball: "done", blocked_on: undefined, follow_up_at: undefined, question: undefined, question_id: undefined, options: undefined, answer: undefined, note: `元の Issue が close 済み: ${r.url}`, synced_at: now };
+    next[next.indexOf(r)] = { ...r, ball: "done", blocked_on: undefined, follow_up_at: undefined, question: undefined, question_id: undefined, options: undefined, answer: undefined, note: `${note}: ${r.url}`, synced_at: now };
     done.push(r.id);
   }
   return { rows: next, done, held: candidates().map((r) => ({ id: r.id, why: blocker(r)! })) };
 }
+export const closeIssueTasks = (rows: TaskRow[], closed: Set<string>, now: string) =>
+  closeEnded(rows, (r) => closed.has(issuePath(r.url) ?? ""), "元の Issue が close 済み", now);
 /** Live Issue state; null when it cannot be read, which never closes a task. */
 const ghIssueState = (path: string): string | null => {
   const x = exec([localConfig().gh_path ?? "gh", "api", path, "--jq", ".state"], { timeoutMs: 30_000 });
@@ -1038,6 +1045,7 @@ if (import.meta.main) {
       "covered-until": { type: "string", multiple: true },
       "recent-covered-until": { type: "string", multiple: true },
       "keywords-searched": { type: "string", multiple: true },
+      ended: { type: "string", multiple: true },
       axis: { type: "string" },
       title: { type: "string" },
       link: { type: "string", multiple: true },
@@ -1058,7 +1066,7 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "sync-issues", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|sync-issues|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|sync-issues|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... [--ended SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
   if (v["verify-only"] && cmd !== "check") throw new Error("--verify-only requires check");
@@ -1098,6 +1106,19 @@ if (import.meta.main) {
       const ks = JSON.parse(raw);
       if (!Array.isArray(ks) || ks.some((k) => typeof k !== "string")) throw new Error("--keywords-searched must be SOURCE=<JSON array of strings>");
       markKeywords(path, src, ks);
+    }
+    for (const x of v.ended ?? []) {
+      const [src, raw] = pair("ended", x);
+      const keys = JSON.parse(raw);
+      if (!loadSources().find((s) => s.name === src)?.record) throw new Error(`--ended needs a system of record: ${src}`);
+      if (!Array.isArray(keys) || keys.some((k) => typeof k !== "string")) throw new Error("--ended must be SOURCE=<JSON array of strings>");
+      const ids = new Set(keys.map((k) => `${src}:${k}`));
+      withLedgerLock(path, () => {
+        const { rows, done, held } = closeEnded(readTasks(path), (r) => ids.has(r.id), "元のチケットが完了済み", now);
+        if (done.length) writeTasks(path, rows);
+        for (const id of done) console.log(`ended\t${id}`);
+        for (const h of held) console.error(`ended-held\t${h.id}\t${h.why}`);
+      });
     }
     for (const x of v["recent-covered-until"] ?? []) {
       const [src, at] = pair("recent-covered-until", x);
