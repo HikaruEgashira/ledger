@@ -1,6 +1,6 @@
 // LEDGER_STATE_DIR separates runtime data from the code: a serve whose checkout it cannot write must still work.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stateNote } from "./lib/extensions.ts";
@@ -127,4 +127,51 @@ describe("a checkout apart from its state", () => {
     expect(store.mtime(queuePath(state))).toBeGreaterThan(0);
     expect(files(own)).toEqual(was);
   });
+});
+
+describe("an installed copy the user cannot write", () => {
+  const chmodAll = (root: string, dirMode: number, fileMode: number) => {
+    const all = (readdirSync(root, { recursive: true }) as string[]).map((f) => join(root, f));
+    for (const p of [root, ...all]) chmodSync(p, statSync(p).isDirectory() ? dirMode : fileMode);
+  };
+  it("`bun run serve` serves the built dist without an install, a build or a git update", async () => {
+    const code = dir("installed"), state = dir("installed-state"), bin = dir("installed-bin"), calls = join(bin, "calls");
+    for (const p of ["app/src", "app/webui", "app/package.json", "app/bun.lock", "packages/core/src", "skills"]) cpSync(join(REPO, p), join(code, p), { recursive: true });
+    cpSync(join(REPO, "packages/core"), join(code, "app/node_modules/@hikae/ledger-core"), { recursive: true, filter: (f) => !f.includes("/core/node_modules") });
+    mkdirSync(join(code, "app/dist"));
+    writeFileSync(join(code, "app/dist/index.html"), "prebuilt");
+    // code-sync stays on: the copy has no .git, so it must have nothing to do.
+    mkdirSync(join(code, "config"));
+    const off = ["request-sync", "direct-sync", "mention-sync", "task-sync", "issue-sync", "team-poller", "decide-gh", "tiers"];
+    writeFileSync(join(code, "config/config.toml"), `disabled_jobs = ${JSON.stringify(off.map((j) => `review-${j}`))}\n`);
+    // Every bun the script starts and every git call is recorded, then run for real.
+    writeFileSync(calls, "");
+    for (const [name, real] of [["bun", process.execPath], ["git", Bun.which("git")!]])
+      writeFileSync(join(bin, name!), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const free = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = free.port;
+    await free.stop(true);
+    chmodAll(code, 0o555, 0o444);
+    const before = files(code);
+    const serve = Bun.spawn([process.execPath, "run", "serve", "--port", String(port)], {
+      cwd: join(code, "app"), env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir("home"), LEDGER_STATE_DIR: state }, stdout: "ignore", stderr: "pipe", detached: true,
+    });
+    try {
+      const log = join(state, "logs/review-code-sync.log");
+      const ran = await until(() => serve.exitCode !== null || (existsSync(log) && readFileSync(log, "utf8") !== ""));
+      if (!ran || serve.exitCode !== null) throw new Error(`serve did not run code-sync: ${serve.exitCode !== null ? await new Response(serve.stderr).text() : "timeout"}`);
+      expect(readFileSync(log, "utf8")).toBe("not_a_checkout\n");
+      expect(readFileSync(join(state, "logs/review-code-sync.error.log"), "utf8")).toBe("");
+      expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("prebuilt");
+    } finally {
+      // The whole group: `bun run` starts the server as its child.
+      try { process.kill(-serve.pid, "SIGTERM"); } catch {}
+      await serve.exited;
+      chmodAll(code, 0o755, 0o644);
+    }
+    const made = readFileSync(calls, "utf8").trim().split("\n");
+    expect(made.filter((c) => c.startsWith("bun "))).toEqual([`bun --no-install src/server.ts --port ${port}`]);
+    expect(made.filter((c) => /^git .*\b(fetch|merge|pull|checkout|reset)\b/.test(c))).toEqual([]);
+    expect(files(code)).toEqual(before);
+  }, 30_000);
 });

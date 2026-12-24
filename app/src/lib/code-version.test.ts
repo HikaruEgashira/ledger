@@ -1,7 +1,7 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeMoved, followMain, headOf, restartGate, runMergedMain, syncDeps } from "./code-version.ts";
@@ -118,6 +118,46 @@ describe("restartGate", () => {
     expect([restart(), restart(), restart()]).toEqual([false, false, true]);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain("offline");
+  });
+});
+
+describe("an installed copy that is no checkout", () => {
+  const sh = (cwd: string, ...a: string[]) => spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+  it("follows nothing and never restarts", () => {
+    const root = mkdtempSync(join(tmpdir(), "nc-")), logs: string[] = [];
+    let installs = 0;
+    const restart = restartGate(root, headOf(root), (l) => logs.push(l), () => (installs++, "offline"));
+    expect([followMain(root), followMain(root)]).toEqual(["not_a_checkout", "not_a_checkout"]);
+    expect([restart(), restart()]).toEqual([false, false]);
+    expect([installs, logs, readdirSync(root)]).toEqual([0, [], []]);
+  });
+  it("leaves a repository around it alone", () => {
+    const base = mkdtempSync(join(tmpdir(), "nc-")), origin = join(base, "origin"), outer = join(base, "outer");
+    sh(base, "init", "-q", "-b", "main", origin);
+    sh(origin, "commit", "-q", "--allow-empty", "-m", "a");
+    sh(base, "clone", "-q", origin, outer);
+    sh(origin, "commit", "-q", "--allow-empty", "-m", "b");
+    const root = join(outer, "copy"), before = headOf(outer);
+    mkdirSync(root);
+    let installs = 0;
+    const restart = restartGate(root, headOf(root), () => {}, () => (installs++, null));
+    expect(followMain(root)).toBe("not_a_checkout");
+    expect(headOf(outer)).toBe(before);
+    sh(outer, "commit", "-q", "--allow-empty", "-m", "c");
+    expect(headOf(outer)).not.toBe(before);
+    expect(restart()).toBe(false);
+    expect(installs).toBe(0);
+  });
+  it("still follows main from a linked worktree, whose .git is a file", () => {
+    const base = mkdtempSync(join(tmpdir(), "nc-")), origin = join(base, "origin"), work = join(base, "work"), linked = join(base, "linked");
+    sh(base, "init", "-q", "-b", "main", origin);
+    sh(origin, "commit", "-q", "--allow-empty", "-m", "a");
+    sh(base, "clone", "-q", origin, work);
+    sh(work, "checkout", "-q", "-b", "side");
+    sh(work, "worktree", "add", "-q", linked, "main");
+    sh(origin, "commit", "-q", "--allow-empty", "-m", "b");
+    expect(followMain(linked)).toBe("main");
+    expect(headOf(linked)).toBe(headOf(origin));
   });
 });
 
