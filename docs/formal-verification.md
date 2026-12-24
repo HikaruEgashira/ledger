@@ -16,10 +16,10 @@ ledger とリモートの host のタスク状態機械を Lean 4 で証明し�
 | # | 仕様 | 定理 | 根拠のコード |
 |---|---|---|---|
 | C1 | GitHub で closed のときに限り段階は completed / closed | `Formal.issueStage_terminal_iff` | `stage.ts` `issueStage` |
-| C2 | open で `done:` ラベルがあれば、hold ラベルがあっても verifying | `Formal.done_label_verifying` | 同上 (ラベルの優先順) |
-| C3 | open、`done:` 無し、`factory:paused` 有りなら human_required | `Formal.paused_human_required` | 同上 |
-| C4 | factory 自身の `factory:held` は `factory:paused` として読む | `Formal.held_reads_as_paused` | リモートの host `src/ledger.ts` `issueStageOf`（保存状態は構造化フィールドで検査）、`docs/labels.md` |
-| C5 | モデルの状態を板の段階に写すと `issueStage` と一致する | `Formal.Issue.stage_abstraction` | `stage.ts` とリモートの host のラベル語彙 |
+| C2 | open で完了の根拠 (`evidence`) があれば、hold があっても verifying | `Formal.evidence_verifying` | 同上 (フィールドの優先順) |
+| C3 | open、`evidence` 無し、`paused`・`held`・`blocked`・`needs_info` のいずれかが有れば human_required | `Formal.hold_human_required` | 同上 |
+| C4 | factory 自身の `held` は、人の `paused` と同じ段階になる | `Formal.held_reads_as_paused` | `stage.ts` `issueStage`、リモートの host `src/ledger.ts` `issueStageOf` |
+| C5 | モデルの状態を板の段階に写すと `issueStage` と一致する | `Formal.Issue.stage_abstraction` | `stage.ts` `IssueFactoryState` |
 | S1 | 終端 (done / closed) から factory の遷移は無い。出られるのは人の reopen だけ | `Formal.Issue.terminal_absorbing` | リモートの host `src/ledger.ts` `ISSUE_ACTIONS` の `reopened` |
 | S2 | dispatch は `factory:paused` / `factory:held` と provider hold が無いときだけ | `Formal.Issue.holds_block_dispatch` | リモートの host `src/invoke.ts` `AGENT_KINDS` と `providerHold`、`src/reconcile.ts` `triageHold` |
 | S2b | paused の Issue を Triage は queue に入れない | `Formal.Issue.pause_blocks_admission` | リモートの host `docs/labels.md` (外すと Triage が指名される) |
@@ -149,7 +149,7 @@ liveness は rank 関数で示します。rank は (残りの手動 retry、残�
 `formal/Conformance.lean` がモデルの事実を `formal/conformance/model.json` に出力します。CI は 2 段で突き合わせます。
 
 1. 証明 ↔ golden: `formal/check.sh` が `model.json` を再生成し、commit 済みのものと違えば失敗します。
-2. golden ↔ コード: ledger では `formal/conformance/check-core.ts` が `@hikae/ledger-core` の `issueStage` を 13 個のラベル語彙の全組み合わせ × state × state_reason (49152 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.ts` が `issueStage`、再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT_HOURS` などを `model.json` と比べます。保存済みの状態は `issueStageOf` の優先順位を別に検査します。CI では `scripts/refresh-formal-fixture.ts` が示す `@hikae/ledger-core` のリリースタグ `core-v<version>` の `formal/conformance/model.json` と fixture の一致を確かめます。
+2. golden ↔ コード: ledger では `formal/conformance/check-core.ts` が `@hikae/ledger-core` の `issueStage` を、保存状態のフィールド (`intake` の 4 値と 7 個の真偽値) の全組み合わせ × state × state_reason (3072 行) で評価して表を比べ、status の語彙と hold ラベルも比べます。リモートの host では `tests/formal-conformance.test.ts` が `issueStage`、再試行の上限、`REFUSAL_PROBE_MS`、`AGENT_KINDS`、`DECISIONS`、`RELEASE_WAITING`、`RELEASE_TIMEOUT_HOURS` などを `model.json` と比べます。保存済みの状態は `issueStageOf` の優先順位を別に検査します。CI では `scripts/refresh-formal-fixture.ts` が示す `@hikae/ledger-core` のリリースタグ `core-v<version>` の `formal/conformance/model.json` と fixture の一致を確かめます。
 
 ## 検証していないこと
 

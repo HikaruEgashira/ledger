@@ -1,10 +1,22 @@
-import { issueStage } from "./stage.js";
+import { issueStage, type IssueFactoryState, type IssueStage } from "./stage.js";
 type Row = Record<string, any>;
-type Blocker = (issue: {
+type Waiting = {
   state: string;
+  /** GitHub labels, for display. The stage does not depend on them. */
   labels: { name: string }[];
-}) => string | null | undefined;
+  factory: IssueFactoryState;
+};
+type Blocker = (issue: Waiting) => string | null | undefined;
+const labelObjects = (labels: (string | { name: string })[] | undefined) =>
+  (labels ?? []).map((l) => ({ name: String(typeof l === "object" && l !== null ? (l.name ?? "") : l) }));
+const waitReason = (status: IssueStage, issue: Waiting, blocker: Blocker) =>
+  status === "triage"
+    ? "awaiting triage"
+    : status === "queued"
+      ? (blocker(issue) ?? "waiting for a run slot")
+      : null;
 // Applies one Issue event to its row. Returns the next row, or null when the event is older than the row.
+// `data.issue.factory` is the factory state the host knows with the event; without it the row keeps the state it had.
 export function applyIssue(
   row: Row | null,
   data: Row,
@@ -18,10 +30,10 @@ export function applyIssue(
     i.updated_at < row.live.updated_at
   )
     return null;
-  const labels = i.labels.map((name: string) => ({ name }));
+  const factory: IssueFactoryState = i.factory ?? row?.live?.factory ?? {};
   const status = i.deleted
     ? "closed"
-    : issueStage({ state: i.state, state_reason: i.state_reason, labels });
+    : issueStage({ state: i.state, state_reason: i.state_reason, factory });
   const history = [...(row?.history || [])];
   if (row?.status !== status)
     history.push({ status, at: now, event: data.conclusion });
@@ -37,16 +49,12 @@ export function applyIssue(
       row?.started_at ??
       (["in_progress", "verifying"].includes(status) ? now : null),
     completed_at: status === "completed" ? i.closed_at || now : null,
-    blocker:
-      status === "triage"
-        ? "awaiting triage"
-        : status === "queued"
-          ? (blocker({ state: i.state, labels }) ?? "waiting for a run slot")
-          : null,
+    blocker: waitReason(status, { state: i.state, labels: labelObjects(i.labels), factory }, blocker),
     live: {
       title: i.title,
       author: i.author,
       labels: i.labels,
+      factory,
       state: i.state,
       updated_at: i.updated_at,
     },
@@ -54,44 +62,30 @@ export function applyIssue(
     last_synced_at: now,
   };
 }
-// The factory stage of an open Issue lives in the state store, not in GitHub labels (docs/state-store.md); the
-// webhook copy of the labels alone left every stored stage at triage on the board. `stored` is the store item's label
-// list (null when the store has no row): it is merged with the GitHub labels and the stage is recomputed.
-export function withStoredLabels(
+// The factory state of an open Issue lives in the host's state store, not in the webhook (docs/state-store.md of the
+// host), so a row built from events alone stays at triage. `stored` is the state the store holds (null when it has no
+// row): its fields replace those of the row, and the stage is recomputed.
+export function withStoredState(
   row: Row | null,
-  stored: unknown,
+  stored: IssueFactoryState | null | undefined,
   blocker: Blocker,
 ) {
   if (
     !row ||
     row.kind !== "issue" ||
     row.live?.state !== "open" ||
-    !Array.isArray(stored)
+    !stored ||
+    typeof stored !== "object" ||
+    Array.isArray(stored)
   )
     return row;
-  const names = [
-    ...new Set<string>([
-      ...(row.live.labels || []).map((l: string | { name: string }) =>
-        String(typeof l === "object" && l !== null ? (l.name ?? l) : l),
-      ),
-      ...stored.map(String),
-    ]),
-  ];
-  // The factory's own pause (factory:held) reads as factory:paused, as on GitHub (src/state.mjs view).
-  if (names.includes("factory:held") && !names.includes("factory:paused"))
-    names.push("factory:paused");
-  const labels = names.map((name) => ({ name }));
-  const status = issueStage({ state: "open", labels });
+  const factory: IssueFactoryState = { ...row.live.factory, ...stored };
+  const status = issueStage({ state: "open", factory });
   return {
     ...row,
     status,
-    blocker:
-      status === "triage"
-        ? "awaiting triage"
-        : status === "queued"
-          ? (blocker({ state: "open", labels }) ?? "waiting for a run slot")
-          : null,
-    live: { ...row.live, labels: names },
+    blocker: waitReason(status, { state: "open", labels: labelObjects(row.live.labels), factory }, blocker),
+    live: { ...row.live, factory },
   };
 }
 // Board card for an Issue row, in the same shape as toCard() so the Web UI renders it in the same columns.
