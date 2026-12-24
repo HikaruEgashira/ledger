@@ -20,8 +20,10 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | `task-sync` | 4 分 |
 | `issue-sync`（GitHub Issue を指す task を、Issue の close に合わせて agent なしで `done` にする。connector のない source の未完了 task も `logs/review-issue-sync.error.log` に出す） | 10 分 |
 | `request-sync`（レビュー依頼の全件検索。台帳の同期は monitor と同じ処理とキャッシュを使う） | 10 分 |
-| `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける。git の checkout ではない配置では何もしない） | 10 分 |
+| `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける。git の checkout ではない配置では何もしないため、launchd で常駐する serve には働かない） | 10 分 |
 | `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
+
+`scripts/install-launchd.sh` で常駐させた serve は、root 所有の copy から動く。copy には `.git` がなく serve からも書き換えられないため、`code-sync` による自動更新は働かず、ログに `not_a_checkout` と残る。コードと `config/config.toml` の変更は、checkout を更新して `scripts/install-launchd.sh` を再実行すると反映される（[手順](state-directory.md#launchd-での常駐)）。
 
 `config/config.toml` の `[jobs.<name>]` で `every_seconds`、`at_hour`（`timezone` で毎日その時刻に 1 回）、`every_runs`、`enabled` を上書きできる。
 

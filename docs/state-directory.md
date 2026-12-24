@@ -22,11 +22,77 @@ cd app && bun run serve
 
 - ディレクトリがなければ、最初に DB を開くときに作る。
 - serve が起動する CLI、定期ジョブ、worker には同じ値が渡る。手で `app/src/` の CLI、`scripts/rfq.sh`、`scripts/flow-efficiency.ts` を実行するときも同じ値を設定する。設定しないと checkout 側の DB を開く。
-- launchd で常駐させる場合は、`LEDGER_STATE_DIR` を設定して `scripts/install-launchd.sh` を実行する。plist の環境変数と serve 自身のログの出力先に反映される。値は保存されないため、再実行するときも指定する。
-- `launchd/reviewctl-serve.plist.in` の変更は `code-sync` では反映されない。導入済みの環境では `scripts/install-launchd.sh` を再実行する。
-
-- `bun run start` と launchd の起動コマンドは、起動前に依存の導入と画面の build をコード側で行う。コードに書き込めない環境では、`bun install --frozen-lockfile` と `bun run build` を済ませたコードを置き、`bun run serve` で起動する。`serve` は install も build もしない。
+- `bun run start` は、起動前に依存の導入と画面の build をコード側で行う。コードに書き込めない環境では、`bun install --frozen-lockfile` と `bun run build` を済ませたコードを置き、`bun run serve` で起動する。`serve` は install も build もしない。
 - コード側の root に `.git` がなければ、`code-sync` は `not_a_checkout` とだけ記録して何も更新せず、serve もコードの更新による再起動をしない。`.git` を残して置く場合は、`[jobs.code-sync]` を `enabled = false` にする。
+
+## launchd での常駐
+
+`scripts/install-launchd.sh` は checkout で依存の導入と build を済ませ、起動に要るものだけを root 所有のディレクトリへ copy し、plist をその copy に向ける。利用者の権限で動くプロセスは、常駐するコードを書き換えられない。`sudo` を使うのは copy の作成と入れ替えだけで、script 自体は利用者の権限で実行する。
+
+```sh
+scripts/install-launchd.sh
+```
+
+| 環境変数 | 既定 | 内容 |
+| --- | --- | --- |
+| `LEDGER_INSTALL_DIR` | `/opt/ledger` | copy 先。親ディレクトリはすべて root 所有で、group と other から書けないこと |
+| `LEDGER_STATE_DIR` | 導入済みの plist の値。なければ `~/.local/state/ledger/data` | 可変データとログの置き場所 |
+
+- **更新**: コード、`config/config.toml`、`extensions/` の変更は、installer を再実行するまで反映されない。`code-sync` はこの配置では働かない。
+- **失敗したとき**: copy は `<copy 先>.staging` に作り、検査してから入れ替える。途中で失敗すると、以前の copy、plist、DB の参照先に戻す。
+- **以前の copy**: 直前の copy を `<copy 先>.previous` に残し、次の実行で消す。実行中の worker がそこを作業ディレクトリにしているためである。
+- **bun**: plist には symlink を解決した実体の path を書く。実体やその親ディレクトリに利用者が書ける場合は、`<copy 先>/bin/bun` へ copy して使う。
+- **読み取り**: copy した `config/config.toml` は、このマシンの他の利用者からも読める。資格情報は書かない。
+- **CLI**: 常駐中の台帳を手元の CLI で見るときは `LEDGER_STATE_DIR` を設定する。設定しないと、checkout に残った古い DB を開く。
+
+```sh
+LEDGER_STATE_DIR="$HOME/.local/state/ledger/data" bun app/src/lib/store.ts tables
+```
+
+### checkout の DB からの移行
+
+以前の installer で常駐させた serve は、DB を checkout に置いている。installer は serve を止めてから、以前の plist が使っていた場所（plist がなければ installer のある checkout）のデータを新しい場所へ copy する。元の DB とファイルは消さない。新しい場所に DB があれば copy しない。
+
+1. serve を止め、実行中の worker の終了を待つ。worker が残っていると、copy 後の結果が元の DB に書かれるため、installer は `workers still write to` と表示して何も変えずに止まる。
+
+   ```sh
+   launchctl bootout "gui/$(id -u)/<launchd_label_prefix>.reviewctl-serve"
+   ```
+
+2. `scripts/install-launchd.sh` を実行する。`logs/`、`review-artifacts/`、`delivery-artifacts/`、`repositories/`、`respond-workspaces/` も copy するため、その分の空き容量が要る。
+3. 次節の手順で引き継ぎを確認する。元の DB は、確認が済むまで残しておく。
+
+両方に DB があり、以前の plist が元の DB を使っている場合は、どちらが正しいか決められないため installer は止まる。使わないほうを退避してから再実行する。
+
+### 実機での確認
+
+CI は macOS の launchd と root 権限を使わないため、次は導入したマシンで確認する。
+
+1. 常駐の状態を見る。`state = running` で、`program` と `working directory` が copy 先を指していること。
+
+   ```sh
+   launchctl print "gui/$(id -u)" | grep reviewctl-serve
+   launchctl print "gui/$(id -u)/<launchd_label_prefix>.reviewctl-serve" | grep -E 'state =|program =|working directory ='
+   ```
+
+   `program` は、`bun` を copy しなかった場合は実体の path になる。
+
+2. copy 先の所有者と mode を見る。2 つ目のコマンドは何も出力しないこと。
+
+   ```sh
+   ls -lde /opt /opt/ledger /opt/ledger/app
+   find /opt/ledger \( ! -user 0 -o -perm -020 -o -perm -002 -o -type l \) -print
+   ```
+
+3. DB の引き継ぎを見る。移行の直後に、両方の件数が一致すること（serve が動き始めると新しい側だけが増える）。
+
+   ```sh
+   for db in "$HOME/.local/state/ledger/data/review-factory.db" <checkout>/review-factory.db; do
+     sqlite3 "$db" "SELECT (SELECT count(*) FROM pull_requests), (SELECT count(*) FROM authored_prs), (SELECT count(*) FROM tasks)"
+   done
+   ```
+
+4. `http://127.0.0.1:8765/` が開き、`~/.local/state/ledger/data/logs/reviewctl-serve.error.log` に起動の失敗が出ていないこと。
 
 ## worker
 
@@ -34,4 +100,4 @@ worker の作業ディレクトリはコード側の root のままである。s
 
 ## 既存データの移行
 
-既存のデータは自動では移らない。serve を止め、`review-factory.db`（`-wal` と `-shm` があればそれも）、`logs/`、`review-artifacts/`、`delivery-artifacts/`、`repositories/`、`respond-workspaces/` を新しいディレクトリへ移してから、環境変数を設定して起動する。
+launchd で常駐させる場合は [installer が copy する](#checkout-の-db-からの移行)。それ以外では既存のデータは自動では移らない。serve を止め、`review-factory.db`（`-wal` と `-shm` があればそれも）、`logs/`、`review-artifacts/`、`delivery-artifacts/`、`repositories/`、`respond-workspaces/` を新しいディレクトリへ移してから、環境変数を設定して起動する。

@@ -29,19 +29,24 @@
 	<!-- Background throttles disk reads about 40x, and serve answers HTTP on the thread that reads. -->
 	<key>ProcessType</key>
 	<string>Interactive</string>
+	<!-- Not `bun run serve`: that looks `bun` up on PATH, which has directories the user can write. -->
 	<key>ProgramArguments</key>
 	<array>
 		<string>@BUN@</string>
-		<string>run</string>
-		<string>start</string>
+		<string>--no-install</string>
+		<string>src/server.ts</string>
+		<string>--port</string>
+		<string>8765</string>
+		<string>--interval</string>
+		<string>60</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>@STATE_ROOT@/logs/reviewctl-serve.error.log</string>
+	<string>@STATE_DIR@/logs/reviewctl-serve.error.log</string>
 	<key>StandardOutPath</key>
-	<string>@STATE_ROOT@/logs/reviewctl-serve.log</string>
+	<string>@STATE_DIR@/logs/reviewctl-serve.log</string>
 	<key>WorkingDirectory</key>
-	<string>@REPO_ROOT@/app</string>
+	<string>@INSTALL_ROOT@/app</string>
 </dict>
 </plist>
