@@ -39,6 +39,16 @@ test("loadHistory returns the heaviest processes over the window as time series"
   expect(h.rows.map(r => r.cpu)).toEqual([10, 20]);
   expect(h.top.slice(0, 2)).toEqual([{ time: 1000, name: "b", pct: 1 }, { time: 2000, name: "b", pct: 9 }]);
   expect([...new Set(h.top.map(p => p.name))]).toEqual(["b", "c", "d", "e", "a"]);
+  expect(h.top.filter(p => p.name === "a").map(p => p.pct)).toEqual([5, 0]);
+});
+
+test("storeLoad records a tracked process below the stored ranks and invents nothing when ps fails", () => {
+  const db = schema(new Database(":memory:", { strict: true }));
+  const load = { load1: 1, cores: 8, cpu: 1, limit: null };
+  storeLoad(db, { ...load, time: 1000, top: [{ name: "a", pct: 900 }] });
+  storeLoad(db, { ...load, time: 2000, top: [...Array.from({ length: 40 }, (_, i) => ({ name: "p" + i, pct: 5 })), { name: "a", pct: 2 }] });
+  storeLoad(db, { ...load, time: 3000, top: [] });
+  expect(loadHistory(db, 1, 4000).top.filter(p => p.name === "a")).toEqual([{ time: 1000, name: "a", pct: 900 }, { time: 2000, name: "a", pct: 2 }]);
 });
 
 test("host-health expands to every host chart while specific IDs stay as chosen", async () => {

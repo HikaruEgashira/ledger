@@ -5,7 +5,7 @@ import { HOST_PANELS } from "../src/host-health.ts";
 
 const ids = ["ledger-flow","task-counts","task-first-p90","quota-7d","quota-5h",...HOST_PANELS];
 const samples = [0,1,2,5].map((offset,i) => ({time: Date.now()-(5-offset)*900000, pressure:i===1?"warning":"normal", disk: 12+i}));
-// bun is missing from one sample, which must break its line.
+// bun is missing from one sample, which a dotted line must bridge.
 const top = ([["agent",[150,900,300,250]],["bun",[80,null,60,70]]] as [string,(number|null)[]][]).flatMap(([name,values]) =>
   values.flatMap((pct,i) => pct === null ? [] : [{time:samples[i].time,name,pct}]));
 const server = Bun.serve({
@@ -65,13 +65,15 @@ try {
       const el = els.find(e=>e.querySelector("h2")?.textContent?.includes("CPU 上位プロセス"))!;
       return {
         legend:[...el.querySelectorAll("div span")].map(n=>n.textContent),
-        segments:[...el.querySelectorAll("path")].map(n=>n.getAttribute("d")!.split("M").length-1),
-        axis:[...el.querySelectorAll("svg text")].slice(0,3).map(n=>n.textContent),
+        paths:[...el.querySelectorAll("path")].map(n=>[n.hasAttribute("stroke-dasharray"),n.getAttribute("d")!.split("M").length-1]),
+        circles:[...el.querySelectorAll("path")].at(-1)!.parentElement!.querySelectorAll(":scope > circle[r='2']").length,
+        axis:[...el.querySelectorAll("svg text")].slice(0,5).map(n=>n.textContent),
       };
     });
     assert.deepEqual(cpu.legend.slice(0,2),["agent","bun"]);
-    assert.deepEqual(cpu.segments.slice(0,2),[2,3]);
-    assert.deepEqual(cpu.axis,["0%","500%","1000%"]);
+    assert.deepEqual(cpu.paths.slice(0,4),[[true,1],[false,2],[true,2],[false,3]]);
+    assert.equal(cpu.circles,0);
+    assert.deepEqual(cpu.axis,["0%","250%","500%","750%","1000%"]);
     const firstChart = await page.$(".metric");
     const before = await firstChart!.$$eval("circle",els=>els.length);
     samples.push({time:Date.now()-1000,pressure:"normal",disk:42},{time:Date.now()-86400001,pressure:"normal",disk:1});

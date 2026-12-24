@@ -65,7 +65,7 @@ cd app && bun run start
 - [pstack とのマッピング](docs/pstack-mapping.md)
 - [agent runner の設定](docs/agent-runner.md)
 
-Dashboard は台帳の累積フロー、Task 件数と期末未完了 Task の年齢分布を標準で表示する。Task の件数と年齢は SQLite の `task_events` テーブルに記録した遷移履歴（作成・close・再open）から集計する。記録開始前に作成された Task は台帳の `intake_at` を作成時刻とし、記録開始前に close され close 時刻が残っていないものだけを対象外とする。ホスト監視の警告（`host-resource`）は作業ではないため Task 集計に含めず、Performance Monitoring で確認する。day・week・hour で期間を切り替える。Task の集計は日別と時間別である。箱は第1〜第3四分位数、中央の線は中央値、ひげの両端は最小値と最大値を表す。ホスト固有の拡張は `config/config.toml` の `dashboard_plugins` で選ぶ。Performance Monitoring は直近24時間の実測値を表示する。`host-health` は root 権限なしで load average・CPU 使用率・CPU 上位プロセス・熱による速度上限を毎周期記録し（SQLite、30日保持）、グラフに出す。`host-health` は全ホストグラフをまとめて有効にし、`host-disk`・`host-memory`・`host-cpu`・`host-loadavg`・`host-top` で個別に選べる。CPU 上位プロセスは、直近24時間の CPU 使用率の合計が大きい5件を折れ線で示す。各周期の記録は上位30件で、圏外の時刻は欠損として線を切る。観測値がないグラフは表示しない。ポイントを指すかタップするか、グラフにフォーカスして左右キーを押すと、観測時刻と値を確認できる。
+Dashboard は台帳の累積フロー、Task 件数と期末未完了 Task の年齢分布を標準で表示する。Task の件数と年齢は SQLite の `task_events` テーブルに記録した遷移履歴（作成・close・再open）から集計する。記録開始前に作成された Task は台帳の `intake_at` を作成時刻とし、記録開始前に close され close 時刻が残っていないものだけを対象外とする。ホスト監視の警告（`host-resource`）は作業ではないため Task 集計に含めず、Performance Monitoring で確認する。day・week・hour で期間を切り替える。Task の集計は日別と時間別である。箱は第1〜第3四分位数、中央の線は中央値、ひげの両端は最小値と最大値を表す。ホスト固有の拡張は `config/config.toml` の `dashboard_plugins` で選ぶ。Performance Monitoring は直近24時間の実測値を表示する。`host-health` は root 権限なしで load average・CPU 使用率・CPU 上位プロセス・熱による速度上限を毎周期記録し（SQLite、30日保持）、グラフに出す。`host-health` は全ホストグラフをまとめて有効にし、`host-disk`・`host-memory`・`host-cpu`・`host-loadavg`・`host-top` で個別に選べる。CPU 上位プロセスは、直近24時間の CPU 使用率の合計が大きい5件を折れ線で示す。5分ごとに記録し、記録のない区間は点線でつなぐ。観測値がないグラフは表示しない。ポイントを指すかタップするか、グラフにフォーカスして左右キーを押すと、観測時刻と値を確認できる。
 
 ## Host extensions
 

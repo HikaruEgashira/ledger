@@ -27,7 +27,9 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
   };
   rows = rows.filter(row=>row.time >= start && row.time <= end).sort((a,b)=>a.time-b.time);
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 760 170");
+  const height = mode === "cores" ? 260 : 170;
+  if (mode === "cores") section.style.gridColumn = "1 / -1";
+  svg.setAttribute("viewBox","0 0 760 "+height);
   svg.setAttribute("role","img");
   svg.setAttribute("aria-label",title + "。左右キーで観測値を選択");
   function draw(tag: string, attrs: Record<string,string|number>, label?: string) {
@@ -40,8 +42,8 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
   const peak = mode === "pressure" ? 2 : mode === "percent" ? 100 : Math.max(2,...rows.flatMap(r => series.map(s => (val(r,s.key) ?? 0)/(mode === "cores" ? 100 : 1))));
   const max = mode === "cores" ? Math.ceil(peak/2)*200 : peak;
   const x = (t: number) => 63 + 680 * (t-start)/(end-start);
-  const y = (v: number) => 135 - 117 * v/max;
-  for (const v of [0,max/2,max]) {
+  const y = (v: number) => height-35 - (height-53) * v/max;
+  for (const v of mode === "cores" ? [0,max/4,max/2,max*3/4,max] : [0,max/2,max]) {
     draw("line",{x1:63,x2:743,y1:y(v),y2:y(v),stroke:"var(--border)"});
     draw("text",{x:58,y:y(v)+4,"text-anchor":"end"},mode === "pressure" ? pressure[v] : String(v) + unit);
   }
@@ -49,20 +51,25 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
   for (let i=0; i<=ticks; i++) {
     const time = start + (end-start)*i/ticks;
     const label = end-start === DAY ? new Date(time).toLocaleTimeString("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit"}) : stamp(time).split(" ")[0];
-    draw("text",{x:x(time),y:160,"text-anchor":i===0?"start":i===ticks?"end":"middle"},label + (i===ticks?" JST":""));
+    draw("text",{x:x(time),y:height-10,"text-anchor":i===0?"start":i===ticks?"end":"middle"},label + (i===ticks?" JST":""));
   }
   for (const s of series) {
-    let prev: {t:number; v:number} | undefined;
-    let d = "";
+    let prev: {t:number; v:number} | undefined, missed = false;
+    let d = "", bridge = "";
     for (const r of rows) {
       const v = val(r,s.key);
-      if (v === null) { prev = undefined; continue; }
-      if (prev && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
-      else d += " M"+x(r.time)+" "+y(v);
-      draw("circle",{cx:x(r.time),cy:y(v),r:2,fill:s.color});
+      if (v === null) { if (mode !== "cores") prev = undefined; else if (prev) missed = true; continue; }
+      if (prev && !missed && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
+      else {
+        if (prev && mode === "cores") bridge += " M"+x(prev.t)+" "+y(prev.v)+" L"+x(r.time)+" "+y(v);
+        d += " M"+x(r.time)+" "+y(v);
+      }
+      if (mode !== "cores") draw("circle",{cx:x(r.time),cy:y(v),r:2,fill:s.color});
       prev = {t:r.time,v};
+      missed = false;
     }
-    if (d) draw("path",{d,stroke:s.color,fill:"none","stroke-width":2});
+    if (bridge) draw("path",{d:bridge,stroke:s.color,fill:"none","stroke-width":.75,"stroke-dasharray":"3 3",opacity:.5});
+    if (d) draw("path",{d,"stroke-linejoin":"round",stroke:s.color,fill:"none","stroke-width":mode === "cores" ? 1.25 : 2});
   }
   section.append(svg);
   if (rows.some(row=>series.some(s=>val(row,s.key)!==null))) {
