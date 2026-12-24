@@ -16,6 +16,7 @@
 		<string>agent</string>
 		<key>REVIEWCTL_GH</key>
 		<string>@GH@</string>
+		<key>LEDGER_STATE_DIR</key><string>@STATE_DIR@</string>
 		<key>PATH</key>
 		<string>@PATH@</string>
 		<key>XDG_CACHE_HOME</key>
@@ -36,9 +37,9 @@
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>@REPO_ROOT@/logs/reviewctl-serve.error.log</string>
+	<string>@STATE_ROOT@/logs/reviewctl-serve.error.log</string>
 	<key>StandardOutPath</key>
-	<string>@REPO_ROOT@/logs/reviewctl-serve.log</string>
+	<string>@STATE_ROOT@/logs/reviewctl-serve.log</string>
 	<key>WorkingDirectory</key>
 	<string>@REPO_ROOT@/app</string>
 </dict>

@@ -1,9 +1,9 @@
 // Build one configured runner call from config worker_commands.<kind>, falling back to worker_command.
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CODE_ROOT } from "./paths.ts";
 import { localConfig } from "./org.ts";
 import { runnerFor } from "./runner.ts";
 
-const ROOT = resolve(import.meta.dir, "../../..");
 
 /** One runner call with its prompt replaced (adapter in runner.ts decides the prompt slot and which overrides apply). */
 export const oneShot = (command: string[], prompt: string, opts: { model?: string; effort?: string; json?: boolean } = {}): string[] =>
@@ -39,4 +39,4 @@ export async function probeRunners(cfg: Record<string, any>, exec: (cmd: string[
   }
   return checks;
 }
-export const workerCommand = (kind = "batch"): string[] => commandFor(localConfig(join(ROOT, "config/config.toml")), kind);
+export const workerCommand = (kind = "batch"): string[] => commandFor(localConfig(join(CODE_ROOT, "config/config.toml")), kind);

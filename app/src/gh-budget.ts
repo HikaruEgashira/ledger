@@ -5,7 +5,8 @@
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 
 const HOUR = 3_600_000;
 /** gh invocations one agent may make per sliding hour. 5000 / 500 leaves room for ~8 busy agents plus the reserve. */
@@ -49,7 +50,7 @@ if (import.meta.main) {
     if (g.ok) process.exit(0);
     const wait = Math.ceil(g.waitMs / 1000);
     try {
-      store.append(join(resolve(import.meta.dir, "../.."), "gh_budget"), { event: "GH_BUDGET_EXCEEDED", agent, used: g.used, wait_s: wait, at: new Date().toISOString() });
+      store.append(join(STATE_ROOT, "gh_budget"), { event: "GH_BUDGET_EXCEEDED", agent, used: g.used, wait_s: wait, at: new Date().toISOString() });
     } catch {}
     console.log(wait);
     process.exit(75);

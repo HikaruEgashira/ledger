@@ -1,11 +1,12 @@
 // SQLite is the only store: each collection is a table in review-factory.db, one row per record.
 // A collection is addressed by `<dir>/<name>`: <dir> picks the database (review-factory.db beside it), <name> the table.
 import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { STATE_ROOT } from "./paths.ts";
 import { migrate } from "./store-migrate.ts";
 
 export const DB_FILE = "review-factory.db";
-const ROOT = resolve(import.meta.dir, "../../..");
 
 /** Columns every collection table derives from its payload, so SQL can filter and sort without parsing it. */
 const DERIVED: Record<string, string> = {
@@ -66,10 +67,13 @@ export function ensureTable(db: Database, name: string): void {
 }
 
 const dbs = new Map<string, Database>();
-export function storeDb(dir = ROOT): Database {
+export function storeDb(dir = STATE_ROOT): Database {
   const file = resolve(dir, DB_FILE);
   let db = dbs.get(file);
-  if (!db) dbs.set(file, (db = schema(new Database(file, { create: true, strict: true }))));
+  if (!db) {
+    if (resolve(dir) === STATE_ROOT) mkdirSync(STATE_ROOT, { recursive: true });
+    dbs.set(file, (db = schema(new Database(file, { create: true, strict: true }))));
+  }
   return db;
 }
 
@@ -215,8 +219,8 @@ if (import.meta.main) {
     for (const { name: d } of db.query<{ name: string }, []>("SELECT name FROM docs ORDER BY name").all()) console.log(`${d}\tdoc`);
   } else if (cmd === "rows" && name) {
     const isDoc = db.query("SELECT 1 FROM docs WHERE name = ?").get(name);
-    if (isDoc) console.log(JSON.stringify(doc(resolve(ROOT, name), null), null, 1));
-    else for (const r of rows(resolve(ROOT, name))) console.log(JSON.stringify(r));
+    if (isDoc) console.log(JSON.stringify(doc(resolve(STATE_ROOT, name), null), null, 1));
+    else for (const r of rows(resolve(STATE_ROOT, name))) console.log(JSON.stringify(r));
   } else {
     console.error("usage: bun app/src/lib/store.ts tables | rows <table>   (or query review-factory.db with sqlite3)");
     process.exit(2);

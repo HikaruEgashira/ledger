@@ -4,6 +4,7 @@ import { START_AUTHORED } from "./authored-prs.ts";
 import { JUDGE_SKILL, SETTLED } from "./judge-context.ts";
 import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
+import { stateEnv } from "./lib/paths.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -634,12 +635,12 @@ const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL" --
 const SECURITY_SCRIPT = '"$QUEUE_BUN" "$QUEUE_SECURITY" authorize "$QUEUE_URL" "$QUEUE_SECURITY_HEAD" || { echo 1 > "$QUEUE_EXIT_FILE"; exit 1; }; run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
 let lastGithubBlock: string | null = null;
-function startBudget(root: string, running: number, now: number): number {
+function startBudget(root: string, running: number, now: number, cfg: Record<string, any>): number {
   if (!readWorkerReadiness(root).ready) return 0;
   // Shared GitHub failures and failures with no known provider hold all starts.
   if (now < pausedUntil(root)) return 0;
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
-  const gh = githubBudget(running, now, localConfig(join(root, "config/config.toml")));
+  const gh = githubBudget(running, now, cfg);
   if (gh.starts === 0) {
     const until = gh.until ? new Date(gh.until).toISOString() : "";
     if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
@@ -683,7 +684,8 @@ export function accessEnv(job: Pick<Job, "kind" | "editable">, cfg: Record<strin
   return out;
 }
 
-export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = []): Job[] {
+/** `root` holds the store, logs/ and review artifacts; `codeRoot` holds the scripts, skills and config, and is where workers start. */
+export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = [], codeRoot = root): Job[] {
   recordFinished(root);
   const q = settleExits(readQueue(root), readExit(root));
   for (const j of Object.values(q)) if (j.state === "running" && j.exit_code != null) adoptRunSession(root, j);
@@ -694,14 +696,14 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     ...tasks.map((t) => ({ ...t, kind: "task" as const })),
     ...security.map((t) => ({ ...t, kind: "security" as const })),
   ];
-  const cfg = localConfig(join(root, "config/config.toml"));
+  const cfg = localConfig(join(codeRoot, "config/config.toml"));
   const runs = readRuns(root, now);
   const holdBacklog = backlogHeld(runs, now, delivery);
   const gate = runGate(runs, runPolicy(cfg), now);
   const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now), (j) => logHold(j.url, holdBacklog && (j as Job).scope === "delivery-backlog" ? "delivery_backlog" : providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now, cfg), (j) => logHold(j.url, holdBacklog && (j as Job).scope === "delivery-backlog" ? "delivery_backlog" : providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
@@ -724,7 +726,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.session_id = resume ?? crypto.randomUUID();
         const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
-        const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url,
+        const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...stateEnv(root, codeRoot),
           ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope,
             QUEUE_JUDGE_ALL: String(!!cfg.scopes?.some((s: Row) => s.name === job.scope && s.owned && s.all)) } : {}),
           ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
@@ -738,17 +740,17 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           ...access,
           QUEUE_EXIT_FILE: exit,
           QUEUE_BUN: process.execPath,
-          QUEUE_AUTHORED: join(root, "app/src/authored-prs.ts"),
-          QUEUE_TASKS: join(root, "app/src/tasks.ts"),
-          QUEUE_EVIDENCE: join(root, job.kind === "judge" ? "app/src/judge-context.ts" : "app/src/review-context.ts"),
-          QUEUE_SECURITY: join(root, "app/src/security-escalations.ts"),
-          QUEUE_AWS_PROFILES: join(root, "app/src/aws-profiles.ts"),
+          QUEUE_AUTHORED: join(codeRoot, "app/src/authored-prs.ts"),
+          QUEUE_TASKS: join(codeRoot, "app/src/tasks.ts"),
+          QUEUE_EVIDENCE: join(codeRoot, job.kind === "judge" ? "app/src/judge-context.ts" : "app/src/review-context.ts"),
+          QUEUE_SECURITY: join(codeRoot, "app/src/security-escalations.ts"),
+          QUEUE_AWS_PROFILES: join(codeRoot, "app/src/aws-profiles.ts"),
         };
         const runner = runnerFor(args);
         // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
         if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
         const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" || job.kind === "delivery" || resume ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...args], {
-          cwd: root,
+          cwd: codeRoot,
           stdio: ["ignore", log, log],
           detached: true,
           env,
@@ -766,7 +768,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           const ended = readQueue(root)[job.url];
           if (ended?.nudge_session) return; // the session goes on: a summary now would write to it at the same time
           const sid = ended?.session_id;
-          if (localConfig(join(root, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env);
+          if (localConfig(join(codeRoot, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env, codeRoot);
         });
         child.unref();
         job.pid = child.pid;

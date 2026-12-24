@@ -3,12 +3,12 @@
 // the user's own authentication and other people's property, and only after the existing plans were searched.
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
 import { localConfig } from "./lib/org.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-export const LOG = join(ROOT, "escalations");
+export const LOG = join(STATE_ROOT, "escalations");
 /** Security measures and other spend at or under this per month are carried out without asking (user decision, 2026-12). */
 export const COST_THRESHOLD_USD = 100;
 /** A plan search proves the check for this long; an older one is searched again. */
@@ -42,7 +42,7 @@ export function log(e: Event, path = LOG): void {
 }
 
 /** Hand-offs from a worker to the escalate runner (config worker_commands.escalate), one row per refused human dispatch. */
-export const HANDOFFS = join(ROOT, "ai_escalations");
+export const HANDOFFS = join(STATE_ROOT, "ai_escalations");
 /** Only the escalate runner may reach the human: a worker on any other runner hands the question to it instead. */
 export function handOff(ref: string, reason: string, env = process.env, cfg = localConfig(), path = HANDOFFS): void {
   if (env.LEDGER_JOB !== "1" || env.QUEUE_ESCALATED === "1" || !env.QUEUE_URL || !cfg.worker_commands?.escalate) return;

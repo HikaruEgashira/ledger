@@ -2,13 +2,13 @@
 // Everything a review run needs before its first judgment: the skill with its references, the ledger row, the live PR, its open threads and the diff.
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
 import * as store from "./lib/store.ts";
 import { extensionOf } from "./lib/extensions.ts";
 import { exec } from "./lib/util.ts";
 import { evaluate } from "./reviewctl/core.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
 export const REVIEW_SKILL = "skills/review-ledger-prs/SKILL.md";
 const FILES = [REVIEW_SKILL, "skills/review-ledger-prs/references/policy.md", "skills/review-ledger-prs/references/artifact-schema.md"];
 const BODY_MAX = 6000;
@@ -111,8 +111,8 @@ function fetchLive(url: string): string | null {
 
 if (import.meta.main) {
   const url = process.argv[2]!;
-  const text = FILES.flatMap((p) => [p, extensionOf(p)]).filter((p) => p !== undefined).map((p) => `<!-- ${p} -->\n${readFileSync(join(ROOT, p), "utf8")}`).join("\n");
-  const row = store.rows<Row>(join(ROOT, "pull_requests")).find((r) => r.url === url);
+  const text = FILES.flatMap((p) => [p, extensionOf(p)]).filter((p) => p !== undefined).map((p) => `<!-- ${p} -->\n${readFileSync(join(CODE_ROOT, p), "utf8")}`).join("\n");
+  const row = store.rows<Row>(join(STATE_ROOT, "pull_requests")).find((r) => r.url === url);
   const diff = gh(["pr", "diff", url]);
   const path = join(mkdtempSync(join(tmpdir(), "ledger-review-")), "pr.diff");
   if (diff) writeFileSync(path, diff);

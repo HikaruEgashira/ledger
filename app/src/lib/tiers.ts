@@ -2,12 +2,12 @@
 // Self-improving model routing: each scope is a module whose model is promoted to haiku or demoted back only through a verifier gate.
 import * as store from "./store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { STATE_ROOT } from "./paths.ts";
 import { evolve as coreEvolve, type Learned as CoreLearned, type TierPolicy } from "../../../packages/core/src/tiers.ts";
 
-const ROOT = resolve(import.meta.dir, "../../..");
-export const OUTCOMES = join(ROOT, "tier_outcomes");
-export const LEARNED = join(ROOT, "tier_learned");
+export const OUTCOMES = join(STATE_ROOT, "tier_outcomes");
+export const LEARNED = join(STATE_ROOT, "tier_learned");
 
 export interface Tier {
   model: string;

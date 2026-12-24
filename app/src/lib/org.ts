@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CODE_ROOT } from "./paths.ts";
 
-export const CONFIG_TOML = join(resolve(import.meta.dir, "../../.."), "config/config.toml");
+export const CONFIG_TOML = join(CODE_ROOT, "config/config.toml");
 
 // Machine / organization specific settings (config/config.toml, gitignored).
 export function localConfig(path = CONFIG_TOML): Record<string, any> {

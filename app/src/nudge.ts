@@ -1,13 +1,13 @@
 // Periodically tell authors what they need to do on PRs whose ball is with them (conflicts, red CI, change requests, open threads).
 import { isRelevant } from "../../packages/core/src/review-target.ts";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { STATE_ROOT } from "./lib/paths.ts";
 import * as store from "./lib/store.ts";
 import { localConfig, org } from "./lib/org.ts";
 import { runGh } from "./reviewctl/core.ts";
 import { exec } from "./lib/util.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-export const NUDGE_STATE = join(ROOT, "nudges");
+export const NUDGE_STATE = join(STATE_ROOT, "nudges");
 const HOUR = 3_600_000;
 // Pre-merge states where the agent only waits; approved/escalation/post-merge rows are not the author's turn.
 const WATCHED = new Set(["queued", "waiting_ci", "changes_requested"]);

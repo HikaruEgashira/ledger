@@ -2,6 +2,8 @@
 import { Database } from "bun:sqlite";
 import { parseArgs } from "node:util";
 import { DB_FILE } from "../app/src/lib/store.ts";
+import { STATE_DIR_ENV, STATE_ROOT } from "../app/src/lib/paths.ts";
+import { join } from "node:path";
 
 type Run = { at: number; event: string };
 // Ledger timestamps can include six fractional digits. Integer microseconds preserve
@@ -67,7 +69,7 @@ export function report(db: Database, since = "", until = "9999") {
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { db: { type: "string", default: DB_FILE }, since: { type: "string" }, until: { type: "string" }, help: { type: "boolean", short: "h" } } });
+  const { values } = parseArgs({ options: { db: { type: "string", default: process.env[STATE_DIR_ENV] ? join(STATE_ROOT, DB_FILE) : DB_FILE }, since: { type: "string" }, until: { type: "string" }, help: { type: "boolean", short: "h" } } });
   if (values.help) console.log("Usage: bun scripts/flow-efficiency.ts [--db PATH] [--since ISO] [--until ISO]");
   else {
     using db = new Database(values.db, { readonly: true });

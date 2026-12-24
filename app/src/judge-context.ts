@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // Everything a judge run needs in one prompt: its instructions, the ledger row, the live PR and CODEOWNERS.
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
 import * as store from "./lib/store.ts";
 import { extensionOf } from "./lib/extensions.ts";
 import { exec } from "./lib/util.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
 export const JUDGE_SKILL = "skills/review-ledger-prs/references/judge.md";
 const BODY_MAX = 4000;
 const OWNERS_MAX = 12_000;
@@ -83,9 +83,9 @@ if (import.meta.main) {
   const live = fetchLive(url);
   const asked = askedByName(live);
   // A refused judgment (e.g. a locked ledger) falls through to the agent.
-  if (asked && exec([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "judge", url, "--verdict", "relevant", "--reason", `GitHub requests ${asked} by login`], { cwd: ROOT, timeoutMs: 60_000 }).code === 0) process.exit(SETTLED);
+  if (asked && exec([process.execPath, join(CODE_ROOT, "app/src/reviewctl/cli.ts"), "judge", url, "--verdict", "relevant", "--reason", `GitHub requests ${asked} by login`], { cwd: CODE_ROOT, timeoutMs: 60_000 }).code === 0) process.exit(SETTLED);
   const ext = extensionOf(JUDGE_SKILL);
-  const text = [JUDGE_SKILL, ...(ext ? [ext] : [])].map((p) => readFileSync(join(ROOT, p), "utf8")).join("\n");
-  const row = store.rows<Row>(join(ROOT, "pull_requests")).find((r) => r.url === url);
+  const text = [JUDGE_SKILL, ...(ext ? [ext] : [])].map((p) => readFileSync(join(CODE_ROOT, p), "utf8")).join("\n");
+  const row = store.rows<Row>(join(STATE_ROOT, "pull_requests")).find((r) => r.url === url);
   console.log(context(row, liveEvidence(live), text));
 }

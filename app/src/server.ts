@@ -6,6 +6,7 @@ import { sourceRules } from "./lib/sources.ts";
 import { existsSync, statSync } from "node:fs";
 import * as store from "./lib/store.ts";
 import { join, resolve, sep } from "node:path";
+import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
 import { readLedger, toCard } from "./ledger.ts";
 import { AUTHORED_LEDGER, authoredTargets, closeFailure, decidePending, pendingDecisions, readAuthored, readDecisions, readDispatched, readParked } from "./authored-prs.ts";
@@ -29,8 +30,7 @@ import { nudgeTick } from "./nudge.ts";
 import { config as securityConfig, fold as foldSecurity, readEvents as readSecurity, securityTargets, stats as securityStats } from "./security-escalations.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-const db = openDb(ROOT);
+const db = openDb(STATE_ROOT);
 const DIST = resolve(import.meta.dir, "../dist");
 const HOSTS = ["127.0.0.1", "localhost", "::1"];
 const CSP =
@@ -38,7 +38,7 @@ const CSP =
 
 const { values: args } = parseArgs({
   options: {
-    ledger: { type: "string", default: join(ROOT, "pull_requests") },
+    ledger: { type: "string", default: join(STATE_ROOT, "pull_requests") },
     host: { type: "string", default: "127.0.0.1" },
     port: { type: "string", default: "8765" },
     interval: { type: "string", default: "60" },
@@ -54,7 +54,7 @@ const loopMs = () => {
   const base = Math.min(MAX_LOOP_MS, Math.max(60, Number(args.interval)) * 1000);
   try {
     if (!cadence || Date.now() - cadence.at > 60 * 60_000) {
-      const cfg = localConfig(join(ROOT, "config/config.toml"));
+      const cfg = localConfig(join(CODE_ROOT, "config/config.toml"));
       const tz = cfg.timezone || "UTC";
       cadence = { at: Date.now(), tz, p: profile(humanTimes(db, cfg.task_self_authors ?? []), tz) };
     }
@@ -72,7 +72,7 @@ const fail = (e: unknown) => new Response((e as Error).message, { status: 500 })
 // Child process keeps synchronous gh calls off the HTTP event loop.
 async function monitorTick(): Promise<void> {
   try {
-    await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "monitor", "--once"], {
+    await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "monitor", "--once"], {
       stdio: ["ignore", "inherit", "inherit"],
     }).exited;
   } catch (e) {
@@ -82,7 +82,7 @@ async function monitorTick(): Promise<void> {
 // Lands PRs whose approval this ledger verified: merge now or enable auto-merge (opt-in: approved_merge = true).
 async function mergeTick(): Promise<void> {
   try {
-    await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "merge-approved"], {
+    await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "merge-approved"], {
       // Same write identity that lands own PRs (authored-prs merge).
       env: typeof AUTO_MERGE_APP === "string" && AUTO_MERGE_APP ? { ...process.env, GHTKN_APP: AUTO_MERGE_APP } : process.env,
       stdio: ["ignore", "inherit", "inherit"],
@@ -96,7 +96,7 @@ async function deploymentTick(): Promise<void> {
   const app = localConfig().deployment_app ?? AUTO_MERGE_APP;
   if (typeof app !== "string" || !app) return;
   try {
-    await Bun.spawn([process.execPath, join(ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "approve-deployments"], {
+    await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/reviewctl/cli.ts"), "--ledger", args.ledger, "approve-deployments"], {
       env: { ...process.env, GHTKN_APP: app },
       stdio: ["ignore", "inherit", "inherit"],
     }).exited;
@@ -107,7 +107,7 @@ async function deploymentTick(): Promise<void> {
 // Advances merged rows: completes not_applicable deliveries and records GitHub Actions releases.
 async function deliveryTick(): Promise<void> {
   try {
-    await Bun.spawn([process.execPath, join(ROOT, "app/src/deliveryctl.ts"), "--ledger", args.ledger, "due", "--auto"], {
+    await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/deliveryctl.ts"), "--ledger", args.ledger, "due", "--auto"], {
       stdio: ["ignore", "ignore", "inherit"],
     }).exited;
   } catch (e) {
@@ -118,7 +118,7 @@ async function deliveryTick(): Promise<void> {
 async function securityTick(): Promise<void> {
   if (!securityConfig()) return;
   try {
-    await Bun.spawn([process.execPath, join(ROOT, "app/src/security-escalations.ts"), "sync"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
+    await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/security-escalations.ts"), "sync"], { stdio: ["ignore", "inherit", "inherit"] }).exited;
   } catch (e) {
     console.error(`error: security sync: ${(e as Error).message}`);
   }
@@ -130,7 +130,7 @@ const RESPOND = localConfig().authored_respond === true;
 // Work-tool inbox (skills/sources): the task-sync job (scheduler.ts) fills the tasks table; the queue runs workers for tasks whose ball is mine.
 const TASKS = localConfig().tasks_respond === true;
 async function authoredTick(): Promise<void> {
-  const script = join(ROOT, "app/src/authored-prs.ts");
+  const script = join(CODE_ROOT, "app/src/authored-prs.ts");
   try {
     const synced = await Bun.spawn([process.execPath, script, "sync"], { stdio: ["ignore", "ignore", "inherit"] }).exited;
     if (synced !== 0 || typeof AUTO_MERGE_APP !== "string" || !AUTO_MERGE_APP) return;
@@ -171,7 +171,7 @@ async function autoDecideLoop() {
       if (w.state === "due" || (rec && rec !== recommended)) {
         recommended = rec;
         if (w.state === "due") writeHandled(AUTHORED_LEDGER, w.last);
-        await Bun.spawn([process.execPath, join(ROOT, "app/src/auto-decide.ts")], { stdio: ["ignore", "inherit", "inherit"] }).exited;
+        await Bun.spawn([process.execPath, join(CODE_ROOT, "app/src/auto-decide.ts")], { stdio: ["ignore", "inherit", "inherit"] }).exited;
       }
     } catch (e) {
       console.error(`error: auto-decide: ${(e as Error).message}`);
@@ -184,14 +184,14 @@ async function autoDecideLoop() {
 const MAX_TICK_FAILURES = 5;
 async function queueLoop() {
   let failures = 0;
-  const restart = restartGate(ROOT, headOf(ROOT), console.error);
+  const restart = restartGate(CODE_ROOT, headOf(CODE_ROOT), console.error);
   for (;;) {
     if (restart()) {
       console.log("checkout moved to a new commit; exiting for restart");
       process.exit(0);
     }
     try {
-      tick(ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets());
+      tick(STATE_ROOT, readLedger(args.ledger), Date.now(), RESPOND ? authoredTargets(readAuthored(), readDispatched(), readDecisions(), readParked()) : [], TASKS ? taskTargets(readTasks()) : [], securityTargets(), CODE_ROOT);
       failures = 0;
     } catch (e) {
       console.error(`error: queue tick: ${(e as Error).message}`);
@@ -207,10 +207,10 @@ async function queueLoop() {
   }
 }
 // Worker health: a failure streak of the agent runner shows a dashboard banner; credentials are the runner's concern.
-let health: WorkerHealth = readHealth(join(ROOT, "worker_health"));
+let health: WorkerHealth = readHealth(join(STATE_ROOT, "worker_health"));
 function healthCheck() {
   try {
-    const r = healthTick(ROOT);
+    const r = healthTick(STATE_ROOT);
     health = r.state;
     if (r.transition) console.error(JSON.stringify(r.transition));
   } catch (e) {
@@ -221,18 +221,18 @@ function healthCheck() {
 async function ssoLoop() {
   for (;;) {
     let wait = SSO_CHECK_MS;
-    const cfg = localConfig(join(ROOT, "config/config.toml"));
+    const cfg = localConfig(join(CODE_ROOT, "config/config.toml"));
     const o = configuredOrg();
     if (o) {
       try {
         const exec = async (cmd: string[], env: Record<string, string | undefined>) => {
-          const p = Bun.spawn(cmd, { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+          const p = Bun.spawn(cmd, { cwd: CODE_ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
           const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
           return { code, out: out + err };
         };
         const now = Date.now();
         const probe = await probeApps(ssoApps(cfg, o), o, exec, cfg.gh_path ?? "gh");
-        const changed = probe.unavailable.length ? null : applySso(pausePath(ROOT), probe.revoked, now);
+        const changed = probe.unavailable.length ? null : applySso(pausePath(STATE_ROOT), probe.revoked, now);
         if (changed === "paused") console.error(JSON.stringify({ event: "TOKEN_SSO_REVOKED", apps: probe.revoked }));
         if (changed === "resumed") console.log(JSON.stringify({ event: "TOKEN_SSO_RESTORED" }));
         const blockers = [
@@ -243,15 +243,15 @@ async function ssoLoop() {
         const budget = githubBudget(0, now, cfg);
         if (budget.starts === 0) blockers.push(budget.reason ?? LIMITS_UNKNOWN);
         wait = nextProbeMs(probe, budget.reason === LIMITS_UNKNOWN);
-        if (pausedUntil(ROOT) > now) blockers.push("worker rate limit active");
-        const { previous, current } = writeWorkerReadiness(ROOT, blockers, now, runners);
+        if (pausedUntil(STATE_ROOT) > now) blockers.push("worker rate limit active");
+        const { previous, current } = writeWorkerReadiness(STATE_ROOT, blockers, now, runners);
         if (previous.ready !== current.ready) console.log(JSON.stringify({ event: current.ready ? "WORKER_READINESS_READY" : "WORKER_READINESS_BLOCKED", blockers: current.blockers }));
       } catch (e) {
-        writeWorkerReadiness(ROOT, [`preflight failed: ${(e as Error).message}`]);
+        writeWorkerReadiness(STATE_ROOT, [`preflight failed: ${(e as Error).message}`]);
         console.error(`error: sso check: ${(e as Error).message}`);
       }
     } else {
-      writeWorkerReadiness(ROOT, ["GitHub organization is not configured"]);
+      writeWorkerReadiness(STATE_ROOT, ["GitHub organization is not configured"]);
     }
     await Bun.sleep(wait);
   }
@@ -287,7 +287,7 @@ async function loop() {
       console.error(`error: nudge: ${(e as Error).message}`);
     }
     try {
-      ingestLogs(db, ROOT);
+      ingestLogs(db, STATE_ROOT);
     } catch (e) {
       console.error(`error: db ingest: ${(e as Error).message}`);
     }
@@ -319,7 +319,7 @@ function events(req: Request): Response {
 }
 
 function rows(): Response {
-  const queue = queueByMember(readQueue(ROOT));
+  const queue = queueByMember(readQueue(STATE_ROOT));
   const tag = (url: string) => {
     const j = queue.get(url);
     return j ? { state: j.state, attempts: j.attempts, started_at: j.started_at ?? null, next_at: j.next_at ?? null } : null;
@@ -471,15 +471,15 @@ Bun.serve({
       return {rows: [...hostHistory(hours), ...load.rows].sort((a, b) => a.time! - b.time!), top: load.top};
     }),
     "/api/rows": () => { try { return rows(); } catch (e) { return fail(e); } },
-    "/api/summary": (req) => json(readSummary(ROOT, new URL(req.url).searchParams.get("url") ?? "")),
+    "/api/summary": (req) => json(readSummary(STATE_ROOT, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/thread": (req) => json(readThread(db, new URL(req.url).searchParams.get("url") ?? "")),
     "/api/todos": (req) => {
-      const sid = readQueue(ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
-      return json(sid ? readTodos(configDir(localConfig(join(ROOT, "config/config.toml")).worker_command), sid) : []);
+      const sid = readQueue(STATE_ROOT)[new URL(req.url).searchParams.get("url") ?? ""]?.session_id;
+      return json(sid ? readTodos(configDir(localConfig(join(CODE_ROOT, "config/config.toml")).worker_command), sid) : []);
     },
     "/api/security": () => { try { const all = foldSecurity(readSecurity()); return json({ stats: securityStats(all), escalations: all }); } catch (e) { return fail(e); } },
-    "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(ROOT)) }),
-    "/api/logs": () => { try { ingestLogs(db, ROOT); return json(readLogs(ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
+    "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(STATE_ROOT)) }),
+    "/api/logs": () => { try { ingestLogs(db, STATE_ROOT); return json(readLogs(STATE_ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,
     "/api/host-health": () => json(process.platform === "darwin" ? readHost() : null),
     "/api/decisions": () => { try { return json([...pendingDecisions(readAuthored(), readDispatched(), readDecisions()), ...taskDecisions()]); } catch (e) { return fail(e); } },
@@ -497,13 +497,13 @@ Bun.serve({
   fetch: (req) => asset(new URL(req.url).pathname),
 });
 console.error(`http://${args.host}:${args.port}/`);
-const priorReadiness = readWorkerReadiness(ROOT);
-writeWorkerReadiness(ROOT, priorReadiness.ready ? ["preflight pending"] : priorReadiness.blockers);
+const priorReadiness = readWorkerReadiness(STATE_ROOT);
+writeWorkerReadiness(STATE_ROOT, priorReadiness.ready ? ["preflight pending"] : priorReadiness.blockers);
 // Syncs and pollers run here (app/src/scheduler.ts); launchd only keeps serve itself alive.
 async function jobsLoop() {
   for (;;) {
     try {
-      const started = tickJobs(ROOT, localConfig(join(ROOT, "config/config.toml")));
+      const started = tickJobs(STATE_ROOT, localConfig(), Date.now(), process.execPath, CODE_ROOT);
       if (started.length) console.log(JSON.stringify({ event: "JOBS_STARTED", jobs: started }));
     } catch (e) {
       console.error(`error: jobs: ${(e as Error).message}`);

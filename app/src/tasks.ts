@@ -4,7 +4,8 @@ import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
 import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
 import { localConfig } from "./lib/org.ts";
@@ -15,8 +16,7 @@ import { exec, stableStringify, withLedgerLock } from "./lib/util.ts";
 import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-export const TASK_LEDGER = join(ROOT, "tasks");
+export const TASK_LEDGER = join(STATE_ROOT, "tasks");
 export const SYNC_SKILL = "skills/sync-tasks/SKILL.md";
 export const RESPOND_SKILL = "skills/respond-tasks/SKILL.md";
 
@@ -734,7 +734,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
   const rows = phase === "main" ? readTasks(path) : [];
   const plan = sources.map((s) => ({
     source: s.name,
-    connector: s.path.slice(ROOT.length + 1),
+    connector: s.path.slice(CODE_ROOT.length + 1),
     mcp: s.mcp,
     recent_from: readWatermark(path, now, s.name, "recent"),
     backfill_from: readWatermark(path, now, s.name, "backfill"),
@@ -848,7 +848,7 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
     const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
     if (!prompt) continue;
     const env = { ...process.env, TASK_LEDGER: path, TASK_SYNC_PHASE: phase };
-    const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"], env });
+    const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: CODE_ROOT, stdio: ["ignore", "inherit", "inherit"], env });
     code ||= r.exitCode ?? 1;
   }
   settleFromLedger(path);

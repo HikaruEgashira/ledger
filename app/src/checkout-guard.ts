@@ -122,7 +122,8 @@ if (import.meta.main) {
     // Metric: denied writes to a shared checkout, per day.
     try {
       const { append } = await import("./lib/store.ts");
-      append(join(resolve(import.meta.dir, "../.."), "shared_checkout"), { event: "SHARED_CHECKOUT_DENIED", top: hit.top, sub: hit.sub, session: input.session_id, cwd: input.cwd, at: new Date().toISOString() });
+      const { STATE_ROOT } = await import("./lib/paths.ts");
+      append(join(STATE_ROOT, "shared_checkout"), { event: "SHARED_CHECKOUT_DENIED", top: hit.top, sub: hit.sub, session: input.session_id, cwd: input.cwd, at: new Date().toISOString() });
     } catch {}
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: hit.reason } }));
   }

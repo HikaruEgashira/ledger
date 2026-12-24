@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { observationHold, productionActions, type ProductionAction } from "../../app/src/deliveryctl.ts";
 import { directRequestsEnabled } from "../../app/src/review-requests.ts";
 import { holds } from "../../app/src/doctor-holds.ts";
 import { closeFailure, readAuthored, readDecisions } from "../../app/src/authored-prs.ts";
 import { readLedger } from "../../app/src/ledger.ts";
 import { localConfig, org } from "../../app/src/lib/org.ts";
+import { STATE_ROOT } from "../../app/src/lib/paths.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
 import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
 import { backlogHeld } from "../../app/src/delivery-work.ts";
@@ -16,7 +17,7 @@ import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHold, pidAlive,
 import { activityMs, groups, issuePath, readTasks, taskTargets, unsourcedTasks, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
-const root = resolve(import.meta.dir, "../..");
+const root = STATE_ROOT;
 // Only serve is a launchd agent; it runs the syncs and pollers (app/src/scheduler.ts), checked as `job_stalled`.
 const jobs = ["reviewctl-serve"];
 function serviceLabels() {
