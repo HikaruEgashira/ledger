@@ -71,10 +71,12 @@ export function hostTickets(rows: TaskRow[], sample: ReturnType<typeof hostSampl
   return changed;
 }
 
-export function syncHost(sample: ReturnType<typeof hostSample>) {
-  withLedgerLock(TASK_LEDGER, () => {
-    const rows = readTasks();
-    if (hostTickets(rows, sample, new Date().toISOString())) writeTasks(TASK_LEDGER, rows);
+export function syncHost(sample: ReturnType<typeof hostSample>, path = TASK_LEDGER) {
+  // The lock wait blocks serve's HTTP thread, so take it only when an alert changes.
+  if (!hostTickets(readTasks(path), sample, new Date().toISOString())) return;
+  withLedgerLock(path, () => {
+    const rows = readTasks(path);
+    if (hostTickets(rows, sample, new Date().toISOString())) writeTasks(path, rows);
   });
 }
 

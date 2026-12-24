@@ -49,6 +49,7 @@ if (!(Number(args.interval) >= 30)) throw new Error("--interval must be at least
 
 // GitHub-polling loops follow when humans write to me (cadence.ts); the queue loop keeps its pace so a mention still starts a worker at once.
 const MAX_LOOP_MS = 5 * 60_000;
+const LOGS_INTERVAL_MS = 10_000;
 let cadence: { at: number; p: Profile; tz: string } | null = null;
 const loopMs = () => {
   const base = Math.min(MAX_LOOP_MS, Math.max(60, Number(args.interval)) * 1000);
@@ -273,6 +274,17 @@ async function loadLoop() {
     await Bun.sleep(LOAD_INTERVAL_MS);
   }
 }
+// ingestLogs gives up at once while another process writes; the next pass resumes from the same offset.
+async function logsLoop() {
+  for (;;) {
+    try {
+      ingestLogs(db, STATE_ROOT);
+    } catch (e) {
+      if (!(e as Error).message.includes("database is locked")) console.error(`error: db ingest: ${(e as Error).message}`);
+    }
+    await Bun.sleep(LOGS_INTERVAL_MS);
+  }
+}
 async function loop() {
   for (;;) {
     healthCheck();
@@ -287,11 +299,6 @@ async function loop() {
       for (const u of nudgeTick(readLedger(args.ledger))) console.log(`nudged\t${u}`);
     } catch (e) {
       console.error(`error: nudge: ${(e as Error).message}`);
-    }
-    try {
-      ingestLogs(db, STATE_ROOT);
-    } catch (e) {
-      console.error(`error: db ingest: ${(e as Error).message}`);
     }
     await Bun.sleep(loopMs());
   }
@@ -481,7 +488,7 @@ Bun.serve({
     },
     "/api/security": () => { try { const all = foldSecurity(readSecurity()); return json({ stats: securityStats(all), escalations: all }); } catch (e) { return fail(e); } },
     "/api/queue": () => json({ limit: CONCURRENCY, jobs: Object.values(readQueue(STATE_ROOT)) }),
-    "/api/logs": () => { try { ingestLogs(db, STATE_ROOT); return json(readLogs(STATE_ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
+    "/api/logs": () => { try { return json(readLogs(STATE_ROOT, readLedger(args.ledger), db)); } catch (e) { return fail(e); } },
     "/api/events": events,
     "/api/host-health": () => json(process.platform === "darwin" ? readHost() : null),
     "/api/decisions": () => { try { return json([...pendingDecisions(readAuthored(), readDispatched(), readDecisions()), ...taskDecisions()]); } catch (e) { return fail(e); } },
@@ -515,6 +522,7 @@ async function jobsLoop() {
 }
 void loop();
 void loadLoop();
+void logsLoop();
 void deliveryLoop();
 void jobsLoop();
 void queueLoop();

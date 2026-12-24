@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import { hostSample, hostTickets } from "./host-health.ts";
-import type { TaskRow } from "./tasks.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hostSample, hostTickets, syncHost } from "./host-health.ts";
+import { readTasks, type TaskRow } from "./tasks.ts";
 
 test("missing observations keep incidents open until fresh evidence of recovery", () => {
   const rows: TaskRow[] = [];
@@ -55,4 +58,13 @@ test("host-health expands to every host chart while specific IDs stay as chosen"
   const { expandPlugins, HOST_PANELS } = await import("./host-health.ts");
   expect(expandPlugins(["ledger-flow", "host-health"])).toEqual(["ledger-flow", ...HOST_PANELS]);
   expect(expandPlugins(["host-cpu"])).toEqual(["host-cpu"]);
+});
+
+test("syncHost leaves the ledger lock alone when no alert changes", () => {
+  const root = mkdtempSync(join(tmpdir(), "host-sync-"));
+  const path = join(root, "tasks");
+  mkdirSync(path + ".lock.d");
+  writeFileSync(path + ".lock.d/pid", String(process.ppid));
+  syncHost({ time: 1, freshness: "fresh", pressure: "normal", disk: 50 }, path);
+  expect(readTasks(path)).toEqual([]);
 });
