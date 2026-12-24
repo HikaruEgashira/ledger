@@ -7,6 +7,7 @@ import { todoEnv } from "./todos.ts";
 import { stateEnv } from "./lib/paths.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { exec } from "./lib/util.ts";
 import { escapeRe, localConfig, org, writeApp } from "./lib/org.ts";
@@ -634,6 +635,7 @@ const TASK_SCRIPT = 'run "$@"; "$QUEUE_BUN" "$QUEUE_TASKS" check "$QUEUE_URL" --
 // An escalation is done only when its current cycle carries an investigation record.
 const SECURITY_SCRIPT = '"$QUEUE_BUN" "$QUEUE_SECURITY" authorize "$QUEUE_URL" "$QUEUE_SECURITY_HEAD" || { echo 1 > "$QUEUE_EXIT_FILE"; exit 1; }; run "$@"; "$QUEUE_BUN" "$QUEUE_SECURITY" check "$QUEUE_URL"; c=$?; echo $c > "$QUEUE_EXIT_FILE"; exit $c';
 
+const WORKER_NICE = 10;
 let lastGithubBlock: string | null = null;
 function startBudget(root: string, running: number, now: number, cfg: Record<string, any>): number {
   if (!readWorkerReadiness(root).ready) return 0;
@@ -771,6 +773,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
           if (localConfig(join(codeRoot, "config/config.toml")).session_summary === true && shouldSummarize(code) && sid) void summarize(root, job.url, args, sid, env, codeRoot);
         });
         child.unref();
+        // Agents yield the CPU to serve and to the person at the machine.
+        try { if (child.pid) setPriority(child.pid, WORKER_NICE); } catch {}
         job.pid = child.pid;
         job.provider = runner.name;
         job.model = escalated(job, cfg) ? "escalate" : runner.tiered ? tierOf(job.scope)?.model ?? "default" : "default";

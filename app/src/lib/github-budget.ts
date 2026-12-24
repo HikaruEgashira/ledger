@@ -30,19 +30,38 @@ export function budget(l: Limits, reserve = DEFAULT_RESERVE, perWorker = PER_WOR
 
 let cached: { gh: string; at: number; limits: Limits | null } | null = null;
 
+const TIMEOUT_MS = 20_000;
+const command = (gh: string) => [gh, "api", "rate_limit", "--jq", "{core: .resources.core, graphql: .resources.graphql}"];
+const fresh = (gh: string, now: number) => cached?.gh === gh && now - cached.at < TTL_MS;
+
+function parse(code: number, stdout: string): Limits | null {
+  if (code !== 0) return null;
+  const data = JSON.parse(stdout);
+  return [data?.core, data?.graphql].every((b) => Number.isFinite(b?.remaining) && Number.isFinite(b?.limit) && Number.isFinite(b?.reset))
+    ? { core: data.core, graphql: data.graphql } : null;
+}
+
 export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path ?? "gh"): Limits | null {
-  if (cached?.gh === gh && now - cached.at < TTL_MS) return cached.limits;
+  if (fresh(gh, now)) return cached!.limits;
   let limits: Limits | null = null;
   try {
-    const r = exec([gh, "api", "rate_limit", "--jq", "{core: .resources.core, graphql: .resources.graphql}"], { timeoutMs: 20_000 });
-    if (r.code === 0) {
-      const data = JSON.parse(r.stdout);
-      if ([data?.core, data?.graphql].every((b) => Number.isFinite(b?.remaining) && Number.isFinite(b?.limit) && Number.isFinite(b?.reset)))
-        limits = { core: data.core, graphql: data.graphql };
-    }
+    const r = exec(command(gh), { timeoutMs: TIMEOUT_MS });
+    limits = parse(r.code, r.stdout);
   } catch {}
   cached = { gh, at: now, limits };
   return limits;
+}
+
+/** Fills the cache without blocking the event loop; serve awaits it before each synchronous githubBudget. */
+export async function refreshLimits(gh: string = localConfig().gh_path ?? "gh"): Promise<void> {
+  if (fresh(gh, Date.now())) return;
+  let limits: Limits | null = null;
+  try {
+    const p = Bun.spawn(command(gh), { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: TIMEOUT_MS });
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    limits = parse(code, out);
+  } catch {}
+  cached = { gh, at: Date.now(), limits };
 }
 
 export const LIMITS_UNKNOWN = "GitHub rate limit unavailable";
