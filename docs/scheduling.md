@@ -27,6 +27,8 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 
 `issue-sync` は `task-sync` を無効にしても動く。返信義務、レビュー待ち、`wait_for`、未処理の回答が残る task は閉じず、理由をログに出す。Issue の状態を読めないときも閉じない。connector のない source の未完了 task は Dashboard のカードにエラーとして表示し、doctor の `scan` は `task_source_missing` として報告する。
 
+チケット（Jira など `record: true` の source）の完了は `task-sync` が拾う。収集の検索は未完了のチケットだけを返すため、台帳で未完了の全チケットのキーを毎回照会し、完了していた task を `upsert --ended` で `done` にする。閉じない条件は `issue-sync` と同じで、理由は `logs/review-task-sync.error.log` に出る。
+
 ## follow-up のタイマー
 
 相手の対応を待つとき、skill は follow-up を設定する。タイマーが切れると queue がその task をもう一度実行する。worker は `tasks.ts show` の `pr_states`（PR の現在の状態）と、依頼先のチケットや doc を読む。PR のレビュー待ちは状態の確認にとどめる。それ以外の依頼が残っていれば相手に状況を尋ね、済んでいれば task を `done` にする。
