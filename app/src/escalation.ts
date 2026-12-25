@@ -47,7 +47,13 @@ export const HANDOFFS = join(STATE_ROOT, "ai_escalations");
 export function handOff(ref: string, reason: string, env = process.env, cfg = localConfig(), path = HANDOFFS): void {
   if (env.LEDGER_JOB !== "1" || env.QUEUE_ESCALATED === "1" || !env.QUEUE_URL || !cfg.worker_commands?.escalate) return;
   store.append(path, { url: env.QUEUE_URL, ref, reason, at: new Date().toISOString() });
-  throw new Error("強いモデルに引き継いだ。人に上げず、ここで何も書かずに終了する。");
+  throw new Error(HANDED_OFF);
+}
+const HANDED_OFF = "強いモデルに引き継いだ。人に上げず、ここで何も書かずに終了する。";
+/** Refuse a write that would hold the item this run already handed off: a held item never starts the escalate runner. */
+export function refuseAfterHandOff(ref: string, since: string, env = process.env, path = HANDOFFS): void {
+  if (env.LEDGER_JOB !== "1" || env.QUEUE_ESCALATED === "1") return;
+  if (store.rows<{ ref: string; at: string }>(path).some((h) => h.ref === ref && h.at >= since)) throw new Error(HANDED_OFF);
 }
 
 export interface Gate {
