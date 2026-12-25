@@ -80,6 +80,11 @@ describe("loadScopes", () => {
     expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00Z"))).toBe(`org:${ORG} author:bot updated:>=2026-10-31`);
     expect(() => loadScopes({ scopes: [{ name: "a", authors: ["bot"], max_age_days: 1, stale_hours: 1 }] }, workspace(), ORG, "cfg")).toThrow(PollerExit);
   });
+  it("selects only PRs created from created_after on", () => {
+    const load = (created_after: unknown) => loadScopes({ scopes: [{ name: "a", authors: ["x"], created_after }] }, workspace(), ORG, "cfg");
+    expect(qualifier(load("2026-11-30T09:00:00+09:00")[0], ORG)).toBe(`org:${ORG} author:x created:>=2026-11-30T00:00:00Z`);
+    for (const bad of ["", "2026-11-30", "2026-11-30T09:00:00", "2026-13-30T09:00:00Z", 1]) expect(() => load(bad)).toThrow(PollerExit);
+  });
   it("selects only PRs untouched for stale_hours", () => {
     const s = loadScopes({ scopes: [{ name: "a", authors: ["bot"], stale_hours: 24 }] }, workspace(), ORG, "cfg");
     expect(qualifier(s[0], ORG, new Date("2026-11-30T12:00:00.500Z"))).toBe(`org:${ORG} author:bot draft:false updated:<2026-11-29T12:00:00Z`);
