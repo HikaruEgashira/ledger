@@ -107,6 +107,9 @@ launchd_label_prefix = "com.example"
 # exclude_repos = ["example-org/skip-repo"]
 # A [[scopes]] entry with exclude_repo_patterns = ["example-org/terraform-*"] drops matching repos after search (no 256-char query limit).
 # A [[scopes]] entry with max_age_days = N skips PRs not updated for N days (long-abandoned bulk PRs).
+# A [[scopes]] entry with created_after = "2026-01-31T09:00:00+09:00" takes only PRs created from then on, leaving the existing backlog out.
+# A [[scopes]] entry with owned = true reviews every PR in it as if requested, without a judge run.
+# Deleting a [[scopes]] entry stops its unrequested PRs, including ones already queued. When scopes overlap, the first one takes the PR.
 # Syncs and pollers run inside serve (app/src/scheduler.ts). Override or turn one off, or add your own:
 # [jobs.task-sync]
 # every_seconds = 300

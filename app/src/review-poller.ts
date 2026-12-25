@@ -24,7 +24,7 @@ query($q: String!, $cursor: String) {
   }
 }
 `;
-export type Scope = { name: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; all?: boolean; owned?: boolean; stale_hours?: number; max_age_days?: number };
+export type Scope = { name: string; repo?: string; repos?: string[]; authors?: string[]; exclude_authors?: string[]; exclude_reviewers?: string[]; exclude_repos?: string[]; exclude_repo_patterns?: string[]; title?: string; claim_reviewed?: boolean; review_required?: boolean; all?: boolean; owned?: boolean; stale_hours?: number; max_age_days?: number; created_after?: string };
 export class PollerExit extends Error {}
 // Per-process GraphQL usage so each poll line shows its own cost.
 export const graphqlUsage = { cost: 0, remaining: null as number | null };
@@ -49,6 +49,9 @@ export function loadScopes(config: Record<string, any>, root = CODE_ROOT, orgNam
       throw new PollerExit(`${where}: scope ${s.name} stale_hours must be a positive integer`);
     if (s.max_age_days !== undefined && !(Number.isInteger(s.max_age_days) && s.max_age_days > 0 && !s.stale_hours))
       throw new PollerExit(`${where}: scope ${s.name} max_age_days must be a positive integer without stale_hours`);
+    if (s.created_after !== undefined && !(typeof s.created_after === "string" &&
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(s.created_after) && !Number.isNaN(Date.parse(s.created_after))))
+      throw new PollerExit(`${where}: scope ${s.name} created_after must be a quoted ISO 8601 date-time with a time zone`);
     if (s.title !== undefined && (!s.title.trim() || s.title.includes('"')))
       throw new PollerExit(`${where}: scope ${s.name} title must be non-empty without double quotes`);
     s.exclude_authors = [...(config.exclude_authors ?? []), ...(s.exclude_authors ?? [])];
@@ -78,6 +81,8 @@ export function qualifier(s: Scope, orgName = org(), now = new Date()): string {
   if (s.stale_hours) base += ` updated:<${new Date(now.getTime() - s.stale_hours * 3_600_000).toISOString().slice(0, 19)}Z`;
   // max_age_days: skip long-abandoned PRs (e.g. old bulk changes) on full sweeps.
   if (s.max_age_days) base += ` updated:>=${new Date(now.getTime() - s.max_age_days * 86_400_000).toISOString().slice(0, 10)}`;
+  // created_after: skip the backlog that was already open when the scope was added.
+  if (s.created_after) base += ` created:>=${new Date(s.created_after).toISOString().slice(0, 19)}Z`;
   return [
     base,
     ...(s.exclude_authors ?? []).map((a) => `-author:${a}`),
