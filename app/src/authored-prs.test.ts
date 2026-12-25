@@ -520,6 +520,22 @@ test("an answered review goes back to its reviewer before a worker may wait for 
   expect(workerPark(path, url, "waits: approval", run).note).toBe("waits: approval");
 });
 
+test("a run that handed its question off cannot park the PR away from the escalate runner", () => {
+  const dir = mkdtempSync(pj(tmpdir(), "handoff-park-")), path = pj(dir, "authored_prs");
+  const url = "https://github.com/acme/app/pull/1";
+  const live = { url, number: 1, title: "t", isDraft: false, state: "OPEN", headRefOid: "h", author: { login: "me" }, repository: { nameWithOwner: "acme/app" }, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED" };
+  const run = () => JSON.stringify({ data: { repository: { pullRequest: live } } });
+  const env = { LEDGER_JOB: "1" };
+  writeAuthored(path, [toRow(live, "")]);
+  store.updateMap(pj(dir, "queue"), (q: any) => ({ ...q, [url]: { url, started_at: "2026-01-02T00:00:00Z" } }));
+  store.append(pj(dir, "ai_escalations"), { url, ref: url, reason: "old", at: "2026-01-01T00:00:00Z" });
+  expect(workerPark(path, url, "waits: infra", run, env).note).toBe("waits: infra");
+  store.append(pj(dir, "ai_escalations"), { url, ref: url, reason: "grant", at: "2026-01-02T00:01:00Z" });
+  expect(() => workerPark(path, url, "waits: grant", run, env)).toThrow("強いモデルに引き継いだ");
+  expect(readParked(path)[url]!.note).toBe("waits: infra");
+  expect(workerPark(path, url, "waits: grant", run, { ...env, QUEUE_ESCALATED: "1" }).note).toBe("waits: grant");
+});
+
 import { merge } from "./authored-prs.ts";
 test("retry transient auto-merge failures after cooldown, using fresh mergeability and owner intent", () => {
   const dir = mkdtempSync(pj(tmpdir(), "enable-")), path = pj(dir, "authored_prs");

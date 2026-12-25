@@ -4,7 +4,7 @@ import { isHumanActor } from "../../packages/core/src/review-request.ts";
 import { approvalGatedChecks } from "./reviewctl/core.ts";
 // Sync the authenticated user's own open PRs into the authored_prs table (separate from the review ledger).
 import { requireRecommendation } from "./lib/recommend.ts";
-import { gate, type Gate } from "./escalation.ts";
+import { gate, refuseAfterHandOff, type Gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { STATE_ROOT } from "./lib/paths.ts";
 import { dirname, join } from "node:path";
@@ -828,7 +828,9 @@ export function reRequest(path: string, url: string, run = gh, view?: typeof mer
 
 const APPROVAL_WAIT = /^(?:waits?:\s*)?(?:approvals?|承認待ち)$|\b(?:PR|pull request|reviewer|code review) approvals?\b|\bre-?review\b|(?:PR|プルリク|レビュー)の?承認待ち|再レビュー|レビュー待ち/i;
 /** A worker's park. Waiting for an approval nobody is asked for never ends, so it is refused until the reviewers are requested again. */
-export function workerPark(path: string, url: string, note: string, run = gh): Park {
+export function workerPark(path: string, url: string, note: string, run = gh, env = process.env): Park {
+  const since = store.map<{ started_at?: string }>(join(dirname(path), "queue"))[url]?.started_at ?? "";
+  refuseAfterHandOff(url, since, env, join(dirname(path), "ai_escalations"));
   check(path, url, true, run);
   const row = readAuthored(path).find((r) => r.url === url);
   if (row?.reason === "re_request" && APPROVAL_WAIT.test(note.trim())) {
