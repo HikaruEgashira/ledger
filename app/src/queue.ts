@@ -86,6 +86,8 @@ export interface Job {
   requested?: boolean;
   /** The attempt ended on a wait, or a review without a verdict: the next start resumes this session instead of a new run. */
   nudge_session?: string;
+  /** The resumed session left its own work unfinished, rather than declaring a wait. */
+  nudge_unfinished?: boolean;
   /** The one resume was used; a second such ending settles as it is. */
   nudged?: boolean;
   /** A dependency bot opened it: nobody else will act on its blockers, so the worker fixes them on its branch. */
@@ -449,6 +451,12 @@ export function undecided(row: Row | undefined, root?: string): boolean {
 export const VERDICT_NUDGE =
   "前のターンは判定を記録せずに終わった。gate に残る理由は review evidence is missing だけで、その証拠を書くのがこの run の仕事である。続きから再開し、残りの差分と検証を終えて verdict を決めよ。release・監視・復旧の計画は対象 repo の workflow と差分から自分で書く。手元で動かせない検証は policy の Approval gate 5 に従う。artifact を review-artifacts/ に保存して record と gate を実行し、gate の結果に従って進めよ。承認できない具体的な理由があれば verdict を changes_requested にして record する。PR への書き込みの可否は最初の指示のとおり。";
 
+/** Kinds whose exit code is a live re-check of the item: a failure means the work is still mine. */
+const RECHECKED_KINDS = new Set(["authored", "task"]);
+/** The one resume of a run that stopped with its own work left. */
+export const UNFINISHED_NUDGE =
+  "前のターンは自分の作業を残したまま終わり、終了後の check もまだ自分の番と判定した。続きから再開し、最初に読んだ skill の手順を最後まで進めよ。前のターンの書き込みは現在の状態で確かめ、残りだけを行う。他者を待つ作業だけが残るときは、その skill の手順で記録する。check が通ることを確かめて終えよ。";
+
 export const rateLimitPath = (root: string) => join(root, "poller_rate_limit");
 /** A runner's configuration failure or usage limit holds only jobs on that runner. */
 export const providerPausePath = (root: string, provider: string) => join(root, `poller_rate_limit_${provider}`);
@@ -511,7 +519,8 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
     blockWorkerReadiness(root, "ghtkn authentication unavailable");
   }
   // A handed-off question reruns on the escalate runner without spending an attempt.
-  if (!job.escalate && store.rows<{ url: string; at: string }>(join(root, "ai_escalations")).some((h) => h.url === url && h.at >= (job.started_at ?? ""))) {
+  const handedOff = !job.escalate && store.rows<{ url: string; at: string }>(join(root, "ai_escalations")).some((h) => h.url === url && h.at >= (job.started_at ?? ""));
+  if (handedOff) {
     Object.assign(job, { escalate: true, exit_code: 1, attempts: Math.max(0, job.attempts - 1) });
     console.log(JSON.stringify({ event: "AI_ESCALATED", url, at: new Date().toISOString() }));
   }
@@ -545,7 +554,8 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       }
     }
   }
-  if (code !== 0 && !job.rate_limited_until && job.kind && job.kind !== "delivery" && job.session_id) {
+  // The escalate runner cannot resume the session of the runner that handed off.
+  if (code !== 0 && !handedOff && !job.error && !job.rate_limited_until && job.kind && job.kind !== "delivery" && job.session_id) {
     // The check says the ball is still mine; a final message that only promises to wait is not an outcome.
     const last = finalMessage(output, session);
     if (needsNudge(last)) {
@@ -554,6 +564,9 @@ export function recordExit(root: string, url: string, pid: number | undefined, c
       const ev = { event: "WAIT_DECLARED", url, outcome, attempt: job.attempts, at: new Date().toISOString(), tail: last.slice(-200) };
       store.append(join(root, "wait_declared"), ev);
       console.log(JSON.stringify(ev));
+    } else if (!job.nudged && RECHECKED_KINDS.has(job.kind) && last.trim()) {
+      Object.assign(job, { nudge_session: job.session_id, nudged: true, nudge_unfinished: true });
+      console.log(JSON.stringify({ event: "WORK_UNFINISHED", url, attempt: job.attempts, at: new Date().toISOString(), tail: last.slice(-200) }));
     }
   }
   // Resuming keeps the diff already read; a new run would read it all again and stop at the same place.
@@ -724,9 +737,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
         const resume = job.nudge_session;
-        job.nudge_session = undefined;
+        const nudge = !job.kind ? VERDICT_NUDGE : job.nudge_unfinished ? UNFINISHED_NUDGE : NUDGE;
+        job.nudge_session = job.nudge_unfinished = undefined;
         job.session_id = resume ?? crypto.randomUUID();
-        const command = resume ? resumeArgs(argv(root, job, cfg), resume, job.kind ? NUDGE : VERDICT_NUDGE) : withSessionId(argv(root, job, cfg), job.session_id);
+        const command = resume ? resumeArgs(argv(root, job, cfg), resume, nudge) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...stateEnv(root, codeRoot),
           ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope,

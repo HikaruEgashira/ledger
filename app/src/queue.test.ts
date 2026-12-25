@@ -738,6 +738,33 @@ describe("wait ending", () => {
   });
 });
 
+describe("an own PR run that stops with its work left", () => {
+  const t = { url: "https://github.com/acme/app/pull/1", kind: "authored" as const, scope: "authored-re_request", head: "h", updated: "x", priority: 1 };
+  const end = (root: string, text: string, over = {}) => {
+    const session_id = "s1";
+    store.setMap(queuePath(root), { [t.url]: { ...t, state: "running" as const, attempts: 1, enqueued_at: "", started_at: "2026-01-02T00:00:00Z", pid: 999_999, session_id, ...over } });
+    mkdirSync(join(root, "logs/review-poller"), { recursive: true });
+    writeFileSync(join(root, "logs/review-poller/worker.log"), text && JSON.stringify({ type: "result", session_id, result: text }) + "\n");
+    recordExit(root, t.url, 999_999, 1);
+    return plan(readQueue(root), [t], 1, dead);
+  };
+  it("resumes its session once without spending an attempt, then backs off", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-unfinished-"));
+    const first = end(root, "2 comments are unanswered. I have not re-requested the review yet.");
+    expect(first.start.map((j) => [j.nudge_session, j.nudge_unfinished])).toEqual([["s1", true]]);
+    expect(first.queue[t.url]).toMatchObject({ attempts: 1, nudged: true });
+    expect(end(root, "Still not done.", { nudged: true }).start).toEqual([]);
+  });
+  it("starts over when the worker said nothing or handed its question off", () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-unfinished-"));
+    expect(end(root, "").start).toEqual([]);
+    store.append(join(root, "ai_escalations"), { url: t.url, ref: t.url, reason: "r", at: "2026-01-02T00:01:00Z" });
+    end(root, "Handed off.");
+    expect(readQueue(root)[t.url]!.escalate).toBe(true);
+    expect(readQueue(root)[t.url]!.nudge_session).toBeUndefined();
+  });
+});
+
 describe("launch failures", () => {
   test("a runner that never executed says nothing about the model tier", () => {
     expect(launchFailed(127)).toBe(true);

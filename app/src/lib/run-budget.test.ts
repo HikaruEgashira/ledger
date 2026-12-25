@@ -53,6 +53,14 @@ describe("runGate", () => {
     expect(runGate([1, 2, 3].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBe("burst_cap");
     expect(runGate([1, 2, 5].map((i) => start(60 * i, `h${i + 1}`)), policy, NOW)(job)).toBeNull();
   });
+  it("leaves a start that the pre-check settled without a worker out of the burst", () => {
+    const run = (m: number, id: string, exit: Partial<RunRecord>): RunRecord[] => [
+      { ...start(m, id), session_id: id }, { event: "exit", at: ago(m - 1), url: "u", session_id: id, ...exit }];
+    const worked = [...run(60, "h2", { exit_code: 1, turns: 1 }), ...run(120, "h3", { exit_code: 0, turns: 1 })];
+    expect(runGate([...worked, ...run(180, "h4", { exit_code: 0 })], policy, NOW)(job)).toBeNull();
+    expect(runGate([...worked, ...run(180, "h4", { exit_code: 1 })], policy, NOW)(job)).toBe("burst_cap");
+    expect(runGate([...worked, ...run(180, "h4", { exit_code: 0, turns: 1 })], policy, NOW)(job)).toBe("burst_cap");
+  });
   it("holds a review while CI is pending, up to the hold limit", () => {
     const gate = runGate([], policy, NOW);
     expect(gate({ ...job, updated: "t|ci:pending" })).toBe("ci_pending");

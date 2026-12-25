@@ -84,6 +84,8 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
   const byUrl = new Map<string, RunRecord[]>();
   const exitAt = new Map<string, number>();
   const exitClean = new Map<string, boolean>();
+  // A clean exit without usage, still under the id given at start: the pre-check settled the item before any worker ran.
+  const idle = new Set(runs.filter((r) => r.event === "exit" && r.exit_code === 0 && r.turns === undefined && r.cost_usd === undefined && r.model === undefined).map((r) => r.session_id));
   // Brakes count runs of the same kind only: a judge that just finished is not a review to debounce.
   const key = (url: string, kind?: string) => `${kind ?? "review"}|${url}`;
   for (const r of runs) {
@@ -103,7 +105,7 @@ export function runGate(runs: RunRecord[], policy: RunPolicy, now: number): Gate
     // A human event since the last start (mention, new request, reply, answer) jumps the brakes below: someone is waiting.
     if (job.trigger && latest?.trigger !== job.trigger &&
         (!latest || latest.trigger !== undefined || (job.requested && (!job.kind || job.kind === "judge")))) return null;
-    if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs).length >= policy.burstRunsPerUrl) return "burst_cap";
+    if (mine.filter((r) => now - Date.parse(r.at) < policy.burstWindowMs && !(r.session_id && idle.has(r.session_id))).length >= policy.burstRunsPerUrl) return "burst_cap";
     const last = mine.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0);
     const sameHead = mine.some((r) => Date.parse(r.at) === last && r.head === job.head);
     const exited = exitAt.get(k) ?? 0;
