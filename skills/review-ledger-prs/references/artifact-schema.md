@@ -15,7 +15,7 @@ Store one JSON object per PR under `review-artifacts/`.
     "diff": "pass",
     "security": "pass",
     "tests": "pass",
-    "test_evidence": ["project verification command: pass"],
+    "test_evidence": ["the redirect target is compared with the registered value before use"],
     "tests_not_applicable_reason": null
   },
   "review_threads": {
@@ -69,8 +69,9 @@ Store one JSON object per PR under `review-artifacts/`.
 Allowed verdicts are `approve`, `changes_requested`, and `escalation`; the
 escalate runner never writes `escalation`.
 Diff and security coverage may be `pass` or `incomplete`; `approve` requires
-both to be `pass`. Tests may be `pass`, `not_applicable`, or `incomplete`;
-`not_applicable` requires a concrete reason. Findings use Critical, High,
+both to be `pass`. CI runs the tests and `gate` checks them, so set `tests` to
+`pass` and put the fact you confirmed in the code in `test_evidence`; use
+`not_applicable` with a concrete reason when there is no code to confirm. Findings use Critical, High,
 Medium, or Low severity and `open` or `resolved` status.
 
 For `escalation`, set `escalation.required` to `true` and use exactly
