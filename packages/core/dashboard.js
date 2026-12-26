@@ -74,21 +74,15 @@ var S = [
   ],
   U = { day: 30, week: 12 },
   x = e => e.completed_at || (e.status === 'closed' ? e.updated_at : null);
-function G(e, n) {
-  let t = o => !!o && new Date(o) < n;
-  if (!t(e.added_at)) return null;
-  return t(x(e))
-    ? 'done'
-    : t(e.merged_at)
-      ? 'merged'
-      : t(e.approved_at)
-        ? 'approved'
-        : e.kind !== 'authored'
-          ? 'added'
-          : e.status === 'mine_changes_requested'
-            ? 'need_respond'
-            : 'responded';
-}
+const instant = value => value ? +new Date(value) : NaN;
+// Parse each card's timestamps once: every render compares every card with every period.
+const cardTimes = card => ({
+  added: instant(card.added_at), approved: instant(card.approved_at), merged: instant(card.merged_at), done: instant(x(card)),
+  waiting: card.kind !== 'authored' ? 'added' : card.status === 'mine_changes_requested' ? 'need_respond' : 'responded',
+});
+const stageOf = (times, at) =>
+  !(times.added < at) ? null : times.done < at ? 'done' : times.merged < at ? 'merged' : times.approved < at ? 'approved' : times.waiting;
+const G = (card, at) => stageOf(cardTimes(card), +at);
 function ledgerPeriods(unit, selectedDay) {
   const day = 86400000, hour = 3600000;
   const today = Date.parse(jstStamp(Date.now()).slice(0, 10) + 'T00:00:00+09:00');
@@ -108,18 +102,20 @@ function ledgerPeriods(unit, selectedDay) {
     return {start, end: new Date(+start + step), label: unit === 'hourly' ? stamp.slice(11, 16) : stamp.slice(5, 10)};
   });
 }
-function ledgerMetrics(e, periods) {
-  let o = e.filter(r => r.status !== 'delivery_abandoned'),
-    i = (r, s) => !!r && new Date(r) >= s.start && new Date(r) < s.end;
-  return periods.map(r => ({
-    start: r.start, label: r.label,
-    added: o.filter(s => i(s.added_at, r)).length,
-    approved: o.filter(s => i(s.approved_at, r)).length,
-    merged: o.filter(s => i(s.merged_at, r)).length,
-    done: o.filter(s => i(x(s), r)).length,
-    open: o.filter(s => s.added_at && new Date(s.added_at) < r.end && !(x(s) && new Date(x(s)) < r.end)).length,
-    stage: Object.fromEntries(y.map(([s]) => [s, o.filter(l => G(l, r.end) === s).length])),
-  }));
+function ledgerMetrics(cards, periods) {
+  const times = cards.filter(card => card.status !== 'delivery_abandoned').map(cardTimes);
+  return periods.map(period => {
+    const start = +period.start, end = +period.end;
+    const row = {start: period.start, label: period.label, added: 0, approved: 0, merged: 0, done: 0, open: 0,
+      stage: Object.fromEntries(y.map(([key]) => [key, 0]))};
+    for (const card of times) {
+      for (const [key] of S) if (card[key] >= start && card[key] < end) row[key]++;
+      if (card.added < end && !(card.done < end)) row.open++;
+      const stage = stageOf(card, end);
+      if (stage) row.stage[stage]++;
+    }
+    return row;
+  });
 }
 function R(e) {
   if (e <= 4) return 4;

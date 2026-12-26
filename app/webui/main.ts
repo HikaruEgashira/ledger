@@ -37,6 +37,9 @@ const COLUMNS = [
   ["mine_changes_requested", "--red"],
   ["mine_ready_to_merge", "--green"],
 ];
+const PAGE = 50;
+// Cards each column draws; a column without an entry draws one page.
+const shown = new Map<string, number>();
 const collapsed = new Set(["completed", "closed", "delivery_abandoned"]);
 function route() {
   const hash = location.hash.slice(1);
@@ -62,8 +65,8 @@ const avatar = (login: string) => {
   i.loading = "lazy";
   return i;
 };
-const column = (r: Card) =>
-  r.production_action || pending.some((p) => p.url === r.url && !p.held) ? "human_required" : r.queue?.state === "running" ? "in_progress"
+const column = (r: Card, asks: Map<string, Pending>) =>
+  r.production_action || asks.has(r.url) ? "human_required" : r.queue?.state === "running" ? "in_progress"
   // A queued row with a waiting job is what the worker picks up next; plain queued may be a draft or unjudged row with no job.
   : r.status === "queued" && r.queue?.state === "waiting" ? "in_queue" : r.status;
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
@@ -186,14 +189,17 @@ document.addEventListener("keydown", (e) => {
 const boardRows = () => [...last, ...pending.filter((p) => !last.some((r) => r.url === p.url)).map((p) => sideCard(p.url)!)];
 function renderBoard(rows: Card[]) {
   const known = new Set(COLUMNS.map((c) => c[0]));
-  const extra = [...new Set(rows.map(column).filter((s) => !known.has(s)))].map((s) => [
+  const asks = new Map(pending.filter((p) => !p.held).map((p) => [p.url, p]));
+  const byColumn = Map.groupBy(rows, (r) => column(r, asks));
+  const extra = [...byColumn.keys()].filter((s) => !known.has(s)).map((s) => [
     s,
     "--gray",
   ]);
-  document.getElementById("board")!.replaceChildren(
+  const board = document.getElementById("board")!;
+  const scrolled = new Map([...board.querySelectorAll<HTMLElement>(".cards")].map((n) => [n.dataset.status, n.scrollTop]));
+  board.replaceChildren(
     ...[...COLUMNS, ...extra].map(([status, color]) => {
-      const items = rows
-        .filter((r) => column(r) === status)
+      const items = (byColumn.get(status) ?? [])
         .sort(
           (a, b) =>
             (b.priority ?? 0) - (a.priority ?? 0) ||
@@ -212,8 +218,10 @@ function renderBoard(rows: Card[]) {
       };
       head.append(dot, el("span", "name", status), el("span", "count", items.length));
       const list = el("div", "cards");
+      list.dataset.status = status;
+      const limit = shown.get(status) ?? PAGE;
       if (!collapsed.has(status))
-        for (const r of items) {
+        for (const r of items.slice(0, limit)) {
           const card = el("div", "card" + (r.queue?.state === "running" ? " running" : "") + (r.kind === "authored" ? " mine" : ""));
           card.onclick = () => openSide(r.url);
           if (r.url === side) card.classList.add("selected");
@@ -241,14 +249,24 @@ function renderBoard(rows: Card[]) {
             tags.append(t);
           }
           if (tags.childElementCount) card.append(tags);
-          const ask = pending.find((p) => p.url === r.url && !p.held);
+          const ask = asks.get(r.url);
           if (ask) card.append(decideCard(ask));
           list.append(card);
         }
+      if (!collapsed.has(status) && items.length > limit) {
+        const more = el("button", "more", `もっと見る（残り ${items.length - limit} 件）`);
+        more.onclick = () => {
+          shown.set(status, limit + PAGE);
+          render();
+        };
+        list.append(more);
+      }
       col.append(head, list);
       return col;
     }),
   );
+  // Redrawing replaces the lists, so each column returns to where it was read.
+  for (const n of board.querySelectorAll<HTMLElement>(".cards")) n.scrollTop = scrolled.get(n.dataset.status) ?? 0;
 }
 
 const taskUnit = document.querySelector<HTMLSelectElement>("#task-unit")!;
@@ -434,6 +452,7 @@ for (const id of ["view"] as const)
   };
 document.getElementById("q")!.oninput = (e) => {
   state.q = (e.target as HTMLInputElement).value;
+  shown.clear();
   render();
 };
 window.addEventListener("hashchange", () => {
@@ -489,9 +508,7 @@ events.onmessage = () => {
 
   void refreshDecisions();
 };
-void refresh();
-// Answers and dispatches live outside the ledgers the event stream watches, so poll as well as listen.
-void refreshDecisions();
+// The stream's first message loads rows and decisions; answers and dispatches live outside the ledgers it watches, so poll those as well.
 setInterval(refreshDecisions, 30_000);
 
 const syncButton = document.getElementById("sync") as HTMLButtonElement;

@@ -311,7 +311,7 @@ function events(req: Request): Response {
   let timer: Timer;
   const stream = new ReadableStream({
     start(c) {
-      timer = setInterval(() => {
+      const send = () => {
         const mtime = [args.ledger, AUTHORED_LEDGER, TASK_LEDGER].reduce((m, p) => m + store.mtime(p), 0);
         c.enqueue(mtime !== seen ? "data: changed\n\n" : ": ping\n\n");
         seen = mtime;
@@ -319,7 +319,10 @@ function events(req: Request): Response {
         sentSync = syncState;
         if (health !== sentHealth) c.enqueue(`event: worker\ndata: ${JSON.stringify(health)}\n\n`);
         sentHealth = health;
-      }, 1000);
+      };
+      // The first message is what loads the page, so it goes out on connect.
+      send();
+      timer = setInterval(send, 1000);
       req.signal.addEventListener("abort", () => clearInterval(timer));
     },
     cancel: () => clearInterval(timer),
