@@ -38,7 +38,7 @@ describe("issue-sync", () => {
     writeTasks(ledger, [T(1)]);
     writeFileSync(gh, `#!/bin/sh\n[ "$2" = "${path(1)}" ] && echo closed\n`);
     chmodSync(gh, 0o755);
-    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), "sync-issues", "--ledger", ledger], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "tasks.ts"), "sync-issues", "--ledger", ledger], { env: { ...process.env, REVIEWCTL_GH: gh } });
     expect(r.stdout.toString()).toBe("issue-closed\tbrowser:example-org/r#1\n");
     expect(r.exitCode).toBe(0);
     expect(readTasks(ledger)[0]!.ball).toBe("done");

@@ -999,7 +999,7 @@ export const closeIssueTasks = (rows: TaskRow[], closed: Set<string>, now: strin
   closeEnded(rows, (r) => closed.has(issuePath(r.url) ?? ""), "元の Issue が close 済み", now);
 /** Live Issue state; null when it cannot be read, which never closes a task. */
 const ghIssueState = (path: string): string | null => {
-  const x = exec([localConfig().gh_path ?? "gh", "api", path, "--jq", ".state"], { timeoutMs: 30_000 });
+  const x = exec([process.env.REVIEWCTL_GH || (localConfig().gh_path ?? "gh"), "api", path, "--jq", ".state"], { timeoutMs: 30_000 });
   if (x.code !== 0) console.error(`issue-unreadable\t${path}\t${x.stderr.trim()}`);
   return x.code === 0 ? x.stdout.trim() : null;
 };
