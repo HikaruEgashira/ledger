@@ -105,14 +105,17 @@ When CodeRabbit is configured for the repository:
      privileges.
   Never name a viewpoint or this list in author-facing text; state only the
   concrete action needed.
-- Review by reading. Running code (tests, linters, type checks, builds)
-  belongs to CI, and `reviewctl gate` reads its results.
+- Test suites, type checks, linters and builds belong to CI, and `reviewctl
+  gate` reads their results. Run code only to verify a concrete problem you
+  already found by reading, such as a security or authorization flaw: extract
+  the head with `git -C <clone> archive <headRefOid> | tar -x -C "$(mktemp -d)"`
+  and exercise just that path.
 - A finding survives only when the code itself shows it: name the input, the
   path it takes through the real lines at the head, the wrong result, and what
   the PR's intent requires instead. Leave out what you could not trace: style,
   naming, structure, and risks that need a future change to matter. When a
-  concern is disputed, trace it again with the reply in hand and drop it if
-  the path does not hold. No findings is a valid result.
+  concern is disputed, check it again with the reply in hand and drop it if
+  it does not hold. No findings is a valid result.
 - Request a new test only when repository policy or required CI explicitly
   requires it.
 - Avoid review drip after the author addresses requested changes. Re-review the
@@ -351,7 +354,7 @@ fresh verdict. Keep the frozen delivery plan. A successful `record` returning
 - When the code at the current head disproves every blocking finding of your own change request
   (see "Correcting an erroneous agent review" in the policy), withdraw it without
   waiting for the user. Use only the guarded command below, and state in
-  `--message` which lines show it.
+  `--message` which lines or which run show it.
   Bind the exact current base, head, and REST review ID printed by the ledger.
   Run it without `--execute` first and inspect the exact target. The executed
   command accepts only the row's current confirmed change request, requires
