@@ -20,6 +20,7 @@ import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type Scope
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
+import type { PrStatus } from "../../packages/core/src/pr.ts";
 import { backlogHeld, deliveryArgs, deliveryTargets } from "./delivery-work.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
@@ -168,19 +169,35 @@ export function authorTurn(r: Row, selves: Set<string>): boolean {
 export const conflicting = (r: Row): boolean =>
   r.live?.mergeable === "CONFLICTING" || (r.live?.mergeable === "UNKNOWN" && !!r.conflict_head && r.conflict_head === r.live.headRefOid);
 
+/** Who acts next on a row in this status while its verdict is still owed. `me`: the status is only what the evaluator recommends, nothing has reached GitHub yet. */
+export const NEXT_ACTOR: Record<PrStatus, "me" | "ci" | "elsewhere"> = {
+  queued: "me", reviewing: "me", changes_requested: "me", ready_to_approve: "me",
+  waiting_ci: "ci",
+  // Judgment, write recovery, verification, the owner's answer, delivery and finished rows each have their own path.
+  candidate: "elsewhere", dismissed: "elsewhere", error: "elsewhere", approval_pending_verification: "elsewhere", approved: "elsewhere", escalation: "elsewhere",
+  merged_waiting_release: "elsewhere", release_in_progress: "elsewhere", post_release_monitoring: "elsewhere", recovering: "elsewhere", recovered_monitoring: "elsewhere",
+  completed: "elsewhere", closed: "elsewhere", delivery_abandoned: "elsewhere",
+};
+
+/** An open PR I must answer stays work until GitHub holds my verified verdict, whoever asked and however far the last run got. */
+export function owesVerdict(r: Row, mustAnswer: boolean): boolean {
+  if (!mustAnswer || r.live?.state !== "OPEN" || settledReview(r)) return false;
+  const next = NEXT_ACTOR[r.status as PrStatus];
+  return next === "me" || (next === "ci" && ciKey(r.live.checks).startsWith("ci:failure:"));
+}
+
 export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), selves: Set<string> = selfLogins()): Target[] {
   const out: Target[] = [];
   for (const r of rows) {
-    // A recommendation or CI wait can precede the actual write for a requested review.
     const reqs = reviewRequests(r);
+    // requested: any tool (GitHub, a task, ...) asked me, or an owned scope (review-poller owned = true) asks by configuration, so the run must leave a verdict.
+    const requested = isRequested(reqs) || ownedReview(r, excluded.ownedScopes);
     const userAt = reqs.find((q) => q.source === "user" && q.active && q.strength === "required")?.at;
     // A local approval with invalidated evidence still needs a fresh read, even on the same head.
     const recheck = r.live?.state === "OPEN" && r.approval?.verification === "post-approval-threads-and-live-state" &&
       !!r.approval.head_sha && r.approval.head_sha === r.live.headRefOid && !hasConfirmedApproval(r, r.live);
     const handedOff = pendingHandoff(r);
-    const resume = handedOff && (r.status === "changes_requested" || r.status === "ready_to_approve") || (r.ask || userAt) && r.live?.state === "OPEN" && !settledReview(r) &&
-      (r.status === "ready_to_approve" || r.status === "changes_requested" || (userAt && (r.status === "waiting_ci" || r.status === "reviewing")) ||
-       (r.status === "waiting_ci" && ciKey(r.live.checks).startsWith("ci:failure:")));
+    const resume = handedOff && (r.status === "changes_requested" || r.status === "ready_to_approve") || owesVerdict(r, requested);
     const facts = targetFacts(resume || (recheck && r.status === "ready_to_approve") ? { ...r, status: "queued" } : r, excluded, selves);
     if (isRequested(reqs) && !settledReview(r)) facts.evidence = false;
     if (recheck) { facts.admitted = true; facts.evidence = false; }
@@ -193,9 +210,6 @@ export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), 
     const evidence = r.evidence_sha256 ?? null;
     const base = { url: r.url, scope, head, updated, priority: r.priority ?? 50, evidence };
     if (kind === "verify") { out.push({ ...base, ...(isRequested(reqs) ? { requested: true, trigger: JSON.stringify(reqs) } : {}) }); continue; }
-    // requested: any tool (GitHub, a task, ...) asked me, so the run must leave a verdict.
-    // An owned scope (review-poller owned = true) asks me by configuration, so the run must leave a verdict too.
-    const requested = isRequested(reqs) || ownedReview(r, excluded.ownedScopes);
     if (kind === "triage") { out.push({ ...base, kind: "judge" as const, updated: "", ...(userAt ? { trigger: userAt } : {}), ...(requested ? { requested } : {}) }); continue; }
     if (!requested && authorTurn(r, selves)) continue;
     const editable = EDITABLE_AUTHORS.has(r.live?.author?.login ?? "");
