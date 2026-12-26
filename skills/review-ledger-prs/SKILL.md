@@ -159,7 +159,7 @@ Before a second change request, check that the author can satisfy it now and tha
 
 When the queue prompt says a dependency bot (dependabot, renovate) opened the PR, nobody else will answer its blockers, so act on them instead of holding:
 
-- Check out the head branch in a worktree under `respond-workspaces/` (`gh q get <owner/repo>`, then `gh wt add`).
+- Clone the head branch into `respond-workspaces/<owner>/<repo>-<number>`.
 - Apply every open change request and fix failing CI caused by the bump (regenerate lockfiles and exported requirements, adapt code to the new version). Stay within the dependency change; never widen the bump.
 - Commit and push to the same head branch with `GHTKN_APP=<write_app>` and reply on each change request with what was done, then re-request review only if GitHub's history confirms a previous individual request to that reviewer. GitHub notifies them.
 - The new head re-enters the queue; review it then. If a blocker cannot be fixed on the branch (e.g. the bump itself is unsafe), send `request-changes`/comment explaining why instead of holding silently.
@@ -264,16 +264,24 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    existing rows.
 
 2. For each selected PR, verify its live base and head SHAs. Work only on the
-   ledger URL. Read repository content from `repositories/<owner>/<repo>`; if
-   absent, create an authenticated local checkout with standard Git tooling.
+   ledger URL. Read repository content from the local clone `gh q get
+   <owner>/<repo>` provides, by SHA and without checking anything out:
+
+   ```bash
+   git -C <clone> fetch origin <baseRefOid> refs/pull/<number>/head
+   git -C <clone> diff <baseRefOid>...<headRefOid>
+   git -C <clone> show <headRefOid>:<path>
+   git -C <clone> grep -n <pattern> <headRefOid> -- <path>
+   ```
 
 3. Restate the PR's intent from its description, commits and linked issue
    before reading the diff; when the intent stays unclear after reading all
    three and the diff, request that the author state it. Review the
-   exact `baseRefOid...headRefOid` diff in an isolated checkout against that
-   intent. Use a standard Git worktree. Read all repository instructions,
-   inspect callers and tests, run proportionate tests and linters, and perform
-   a security diff review. Try to break the change rather than confirm it. Do
+   exact `baseRefOid...headRefOid` diff against that intent. Read all
+   repository instructions, inspect callers and tests, and perform a security
+   diff review. When a finding needs a run to prove it, extract the head with
+   `git -C <clone> archive <headRefOid> | tar -x -C "$(mktemp -d)"` and run it
+   there. Try to break the change rather than confirm it. Do
    not infer safety from file count, author, labels, prior approvals, or green
    CI; verify against the real artifact, and when a check fails, suspect your
    observation method before the system.
