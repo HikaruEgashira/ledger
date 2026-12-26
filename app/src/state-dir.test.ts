@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stateNote } from "./lib/extensions.ts";
-import { CODE_ROOT, STATE_ROOT, stateEnv, stateRoot } from "./lib/paths.ts";
+import { CODE_ROOT, STATE_DIR_RECORD, STATE_ROOT, stateEnv, stateRoot } from "./lib/paths.ts";
 import * as store from "./lib/store.ts";
 import { queuePath, readQueue, tick } from "./queue.ts";
 import { DEFAULT_LEDGER, resolveArtifactPath } from "./reviewctl/core.ts";
@@ -33,12 +33,30 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 15_000): Promise
 
 describe("paths", () => {
   it("keeps the store in the checkout when the variable is unset or empty", () => {
-    expect(stateRoot({})).toBe(REPO);
-    expect(stateRoot({ LEDGER_STATE_DIR: "" })).toBe(REPO);
-    expect([CODE_ROOT, STATE_ROOT]).toEqual([REPO, REPO]);
-    expect([DEFAULT_LEDGER, AUTHORED_LEDGER, TASK_LEDGER]).toEqual(["pull_requests", "authored_prs", "tasks"].map((t) => join(REPO, t)));
+    const code = dir("plain");
+    expect(stateRoot({}, code)).toBe(code);
+    expect(stateRoot({ LEDGER_STATE_DIR: "" }, code)).toBe(code);
+    expect(CODE_ROOT).toBe(REPO);
+    expect([DEFAULT_LEDGER, AUTHORED_LEDGER, TASK_LEDGER]).toEqual(["pull_requests", "authored_prs", "tasks"].map((t) => join(STATE_ROOT, t)));
     expect(stateEnv(REPO)).toEqual({});
-    expect(stateNote()).toBe("");
+    expect(stateNote(REPO)).toBe("");
+  });
+  it("takes the variable, then the installer's record, then the checkout", () => {
+    const code = dir("recorded");
+    writeFileSync(join(code, STATE_DIR_RECORD), "/var/lib/recorded state/\n");
+    expect(stateRoot({}, code)).toBe("/var/lib/recorded state");
+    expect(stateRoot({ LEDGER_STATE_DIR: "/var/lib/ledger" }, code)).toBe("/var/lib/ledger");
+  });
+  it("refuses a record it cannot use instead of falling back to the old store", () => {
+    const code = dir("broken");
+    for (const text of ["", "\n", "state\n"]) {
+      writeFileSync(join(code, STATE_DIR_RECORD), text);
+      expect(() => stateRoot({}, code)).toThrow(`${STATE_DIR_RECORD} must be an absolute path`);
+    }
+  });
+  it("tests run on a store of their own, not the one this checkout resolves to", () => {
+    expect(STATE_ROOT).toBe(process.env.LEDGER_STATE_DIR!);
+    expect(STATE_ROOT.startsWith(join(realpathSync(tmpdir()), "ledger-test-state-"))).toBe(true);
   });
   it("takes an absolute directory only", () => {
     expect(stateRoot({ LEDGER_STATE_DIR: "/var/lib/ledger/" })).toBe("/var/lib/ledger");

@@ -4,6 +4,8 @@
 #   LEDGER_INSTALL_DIR  the copy (default /opt/ledger). Its parent must already be root-owned.
 #   LEDGER_STATE_DIR    review-factory.db and logs/ (absolute; default: the installed plist's, else ~/.local/state/ledger/data).
 #                       A store the previous plist (or, without one, this checkout) used is copied there, never removed.
+#                       The result is recorded in this checkout's .ledger-state-dir, which code started from the checkout
+#                       without LEDGER_STATE_DIR follows (app/src/lib/paths.ts). It also stands in for a missing plist.
 # Tool paths come from LEDGER_BUN / LEDGER_GH (or config gh_path) / LEDGER_CLAUDE, else `command -v` in the installing shell.
 # Jobs listed in config disabled_jobs are unloaded and not rendered. sudo is used only for the copy.
 set -eu
@@ -46,12 +48,16 @@ fi
 
 # --- where the data goes, and where it is now ---
 serve_plist="$dest/$prefix.reviewctl-serve.plist"
+state_record="$repo_root/.ledger-state-dir"
 from=$repo_root
 installed_state=
 if [ -f "$serve_plist" ]; then
   installed_state=$(sed -n 's#.*<key>LEDGER_STATE_DIR</key><string>\(.*\)</string>.*#\1#p' "$serve_plist")
   from=$(sed -n 's#.*<string>\(.*\)/logs/reviewctl-serve\.log</string>.*#\1#p' "$serve_plist")
   [ -n "$from" ] || from=$repo_root
+elif [ -f "$state_record" ]; then
+  installed_state=$(cat "$state_record")
+  from=$installed_state
 fi
 state_dir=${LEDGER_STATE_DIR:-${installed_state:-$HOME/.local/state/ledger/data}}
 case "$state_dir" in /*) ;; *) die "LEDGER_STATE_DIR must be an absolute path: $state_dir";; esac
@@ -89,7 +95,7 @@ if user_writable "$bun_real"; then copy_bun=1; fi
 # Without a template, macOS mktemp ignores TMPDIR.
 work=$(mktemp -d "${TMPDIR:-/tmp}/install-launchd.XXXXXX")
 mkdir "$work/new" "$work/old" "$work/removed"
-staged='' swapping='' stopped='' migrating=''
+staged='' swapping='' stopped='' migrating='' recording=''
 discard_copy() { sudo rm -rf "${parent:?}/${name:?}.${1:?}"; }
 unlink_plist() { [ ! -f "$dest/$1" ] || mv -f "$dest/$1" "$work/removed/"; }
 stop() {
@@ -109,6 +115,11 @@ finish() {
     fi
     if [ -n "$swapping" ] && [ ! -d "$staging" ]; then sudo mv "$install_root" "$staging"; fi
     if [ -n "$swapping" ] && [ -d "$previous" ]; then sudo mv "$previous" "$install_root"; fi
+    # Before the store it names is moved away, or a CLI would create an empty one there.
+    if [ -n "$recording" ]; then
+      if [ -f "$work/state-record" ]; then cp -p "$work/state-record" "$state_record.new" && mv -f "$state_record.new" "$state_record"
+      else rm -f "$state_record" "$state_record.new"; fi
+    fi
     # The copy this run made: the original is intact, and a stale copy would block the next run.
     if [ -n "$migrating" ]; then
       for s in "" -wal -shm; do [ ! -f "$state_dir/$db$s" ] || mv -f "$state_dir/$db$s" "$state_dir/$db.failed-install$s"; done
@@ -199,6 +210,12 @@ if [ -n "$migrate" ]; then
   "$bun" "$store_copy" copy "$from/$db" "$state_dir/$db"
   echo "copied $from/$db -> $state_dir/$db (the original is kept)"
 fi
+# After the copy, which needs the new store not to exist yet. Renamed into place: hooks read it at any moment.
+[ ! -f "$state_record" ] || cp -p "$state_record" "$work/state-record"
+recording=1
+printf '%s\n' "$state_dir" > "$state_record.new"
+mv -f "$state_record.new" "$state_record"
+echo "recorded $state_dir in $state_record"
 for f in "$work"/new/*.plist; do
   label=$(basename "$f" .plist)
   out="$dest/$label.plist"

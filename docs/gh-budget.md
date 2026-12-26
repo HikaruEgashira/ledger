@@ -16,8 +16,8 @@
 
 ## 指標
 
-枠の超過は、残量があって通した呼び出しも含めて SQLite の `gh_budget` テーブルに 1 行ずつ記録する。
+枠の超過は、残量があって通した呼び出しも含めて SQLite の `gh_budget` テーブルに 1 行ずつ記録する。checkout のルートで実行する。`app/src/lib/paths.ts` が、常駐中の serve と同じ DB の置き場所を返す（[置き場所の決まり方](state-directory.md)）。
 
 ```sh
-sqlite3 review-factory.db "select substr(at, 1, 13), data ->> '$.agent', count(*) from gh_budget group by 1, 2"
+sqlite3 "$(bun app/src/lib/paths.ts)/review-factory.db" "select substr(at, 1, 13), data ->> '$.agent', count(*) from gh_budget group by 1, 2"
 ```

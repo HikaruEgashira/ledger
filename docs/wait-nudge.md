@@ -28,8 +28,8 @@ Claude Code は、Stop hook が終了を止めるたびに `stop hook problem ·
 
 ## 指標
 
-検出のたびに SQLite の `wait_declared` テーブルに 1 行を追加する。`outcome` は `resumed` (差し戻した) か `failed` (再開後も待ちで終わった) である。待ちの宣言での終了の件数 / 日は次で数える。
+検出のたびに SQLite の `wait_declared` テーブルに 1 行を追加する。`outcome` は `resumed` (差し戻した) か `failed` (再開後も待ちで終わった) である。待ちの宣言での終了の件数 / 日は次で数える。checkout のルートで実行する。`app/src/lib/paths.ts` が、常駐中の serve と同じ DB の置き場所を返す（[置き場所の決まり方](state-directory.md)）。
 
 ```sh
-sqlite3 review-factory.db "select substr(at, 1, 10), count(*) from wait_declared group by 1"
+sqlite3 "$(bun app/src/lib/paths.ts)/review-factory.db" "select substr(at, 1, 10), count(*) from wait_declared group by 1"
 ```

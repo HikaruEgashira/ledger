@@ -1,6 +1,6 @@
 # Operational snapshot
 
-Run `bun app/src/operational-snapshot.ts . /tmp/new-ledger-snapshot` from the repository root with a new output directory. The exporter opens SQLite read-only, reads local artifacts and logs, and writes seven private scalar JSON files. `observed_at` is the inspection start in Unix seconds. Sources are not atomic.
+Run `bun app/src/operational-snapshot.ts "$(bun app/src/lib/paths.ts)" /tmp/new-ledger-snapshot` from the repository root with a new output directory. The exporter opens SQLite read-only, reads local artifacts and logs, and writes seven private scalar JSON files. `observed_at` is the inspection start in Unix seconds. Sources are not atomic.
 
 A positive assurance requires a nonempty population and complete evidence. `null` means unavailable, inapplicable, or insufficient independent evidence. `false` indicates contradictory records or incomplete coverage in the inspected sources. Starts come from the `runs` table, excluding resumes. A launch configuration alone never verifies effective access.
 
