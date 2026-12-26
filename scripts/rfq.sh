@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Query the local store with DuckDB: scripts/rfq.sh "SELECT ..."  (no argument opens the DuckDB shell)
 set -euo pipefail
-db="${LEDGER_STATE_DIR:-$(cd "$(dirname "$0")/.." && pwd)}/review-factory.db"
+state="$(bun --no-install "$(dirname "$0")/../app/src/lib/paths.ts")"
+db="$state/review-factory.db"
 duck() { duckdb -light-mode "$@"; }
 
 # DuckDB fetches extensions over plain http, which the proxy rejects; fetch over https with curl and install from the file.

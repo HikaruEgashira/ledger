@@ -193,6 +193,69 @@ test("a rerun without LEDGER_STATE_DIR keeps the installed one", () => {
   expect(strings(readFileSync(plist, "utf8"), "LEDGER_STATE_DIR")).toEqual([own]);
 });
 
+const record = () => join(code, ".ledger-state-dir");
+/** A program started from the checkout the way a hook starts it: no LEDGER_STATE_DIR. */
+function fromCheckout(argv: string[], env: Record<string, string> = {}, stdin = "") {
+  const r = Bun.spawnSync(argv.map((a) => (a.startsWith("app/") || a.startsWith("scripts/") ? join(code, a) : a)), { cwd: base, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ...env }, stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe" });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+const count = (dir: string, table: string) => Number(bunRun(`console.log(store.rows(${JSON.stringify(join(dir, table))}).length)`));
+
+test("code started from the checkout without LEDGER_STATE_DIR follows the installed serve's store", () => {
+  oldAgent();
+  seed(code, "kept");
+  const budget = { GH_BUDGET_DIR: join(base, "budget"), GH_BUDGET_PER_AGENT: "1" };
+  const gate = () => fromCheckout([process.execPath, "app/src/gh-budget.ts", "gate", "repro"], budget).code;
+  expect([gate(), gate()]).toEqual([0, 75]);
+  expect(count(code, "gh_budget")).toBe(1);
+
+  ok();
+  expect(readFileSync(record(), "utf8")).toBe(`${state}\n`);
+  expect(existsSync(join(root, ".ledger-state-dir"))).toBe(false);
+  expect(gate()).toBe(75);
+  const hook = fromCheckout([process.execPath, "app/src/wait-nudge.ts", "stop-hook"], {}, JSON.stringify({ last_assistant_message: "deploy の完了を待ちます" }));
+  expect(JSON.parse(hook.out).decision).toBe("block");
+  expect([count(state, "gh_budget"), count(state, "wait_declared")]).toEqual([2, 1]);
+  expect([count(code, "gh_budget"), count(code, "wait_declared")]).toEqual([1, 0]);
+
+  seed(state, "later");
+  expect(fromCheckout([process.execPath, "app/src/lib/store.ts", "rows", "probe"]).out).toBe('{"event":"kept"}\n{"event":"later"}\n');
+  expect(fromCheckout([process.execPath, "app/src/lib/paths.ts"]).out).toBe(`${state}\n`);
+  // Only the default path is under test here: the stand-in for DuckDB prints the statement that attaches the store.
+  script("duckdb", `case "$*" in *duckdb_extensions*) echo true;; *) echo "$*";; esac`);
+  expect(fromCheckout(["/usr/bin/env", "bash", "scripts/rfq.sh", "SELECT 1"]).out).toContain(`ATTACH '${state}/${store.DB_FILE}'`);
+  bunRun(`store.rows(${JSON.stringify(join(state, "pull_requests"))})`);
+  const flow = fromCheckout([process.execPath, "scripts/flow-efficiency.ts"]);
+  expect(flow).toMatchObject({ code: 0 });
+  expect(flow.out).toContain("n=0");
+});
+
+test("without a plist the record says where the data is", () => {
+  const own = join(base, "own-state");
+  ok({ LEDGER_STATE_DIR: own });
+  seed(own, "live");
+  rmSync(plist);
+  ok();
+  expect(strings(readFileSync(plist, "utf8"), "LEDGER_STATE_DIR")).toEqual([own]);
+  rmSync(plist);
+  ok({ LEDGER_STATE_DIR: state });
+  expect(events(state)).toBe("live");
+  expect(readFileSync(record(), "utf8")).toBe(`${state}\n`);
+});
+
+test("a failed install puts the record back, or removes the one it made", () => {
+  oldAgent();
+  seed(code, "kept");
+  expect(install({ FAIL_BOOTSTRAP: "1" }).code).not.toBe(0);
+  expect(readdirSync(code).filter((f) => f.startsWith(".ledger"))).toEqual([]);
+  ok();
+  const other = join(base, "other-state");
+  expect(install({ FAIL_BOOTSTRAP: "1", LEDGER_STATE_DIR: other }).code).not.toBe(0);
+  expect(existsSync(join(other, `${store.DB_FILE}.failed-install`))).toBe(true);
+  expect(readFileSync(record(), "utf8")).toBe(`${state}\n`);
+  expect(readdirSync(code).filter((f) => f.startsWith(".ledger"))).toEqual([".ledger-state-dir"]);
+});
+
 test("two live stores are not chosen between", () => {
   const before = oldAgent();
   seed(code, "live");
