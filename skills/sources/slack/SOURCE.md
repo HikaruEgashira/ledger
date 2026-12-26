@@ -26,6 +26,10 @@ Run only the searches the prompt gives inputs for: keyword searches come in thei
 
 Skip my DM with myself, and relays of items another inbox owns (GitHub PR events belong to the PR ledgers). Keep other bot and app DMs. Drop hits that do not contain the searched mention: a search tool that ignores a `<@id>` filter returns every channel. Group hits by thread root: `url` = thread root permalink, `activity` = ISO time of the newest hit in the thread, `ball: "triage"`, `axis: "review"` (placeholder). Read each root with `slack_read_thread` and add `thread`: every message as `{author: <display name or user ID>, at: <ISO time of that message's ts>, text}` (`at` is `""` only when the read gave no time; `text` verbatim as read, keeping `<@U…>` and `<!subteam^…>` mentions, never paraphrased), oldest first; omit `thread` when the read fails, never rebuild it from search hits.
 
+## Acknowledge
+
+When the answer needs no words, such as a plain approval, a reaction on the message that asked is enough (✅ fits an approval): `slack_add_reaction`, after checking `slack_get_reactions` for one of mine. Private conversations allow it too.
+
 ## Act
 
 - `via: "keyword"` tasks: never post, react, draft or join the channel for them. Record what it is about in one line and why it may matter to me: `record <ID> --ball done --note "<one line> <thread link>"`.

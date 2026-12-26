@@ -155,6 +155,12 @@ An open thread is a question to judge, and its open state alone is never a findi
 
 Before a second change request, check that the author can satisfy it now and that their latest reply does not already answer it. `request-changes` hands a second one to the escalate runner unless CI failed.
 
+## Answer where the review was asked
+
+A review is often asked for in a conversation as well as on GitHub, and the person waiting there does not see the verdict. After the verdict is confirmed on GitHub, find the message that asked me: the row's request, the `tasks` table, or a search for the PR through a connector under `skills/sources`. Read the thread, then follow that connector's `SOURCE.md` for how to answer. Judge from the conversation what the asker still needs: an approval alone usually takes only a reaction, a change request or another question takes a reply. When nobody asked me in a conversation, or it is already answered, post nothing.
+
+When that thread has a task (`bun app/src/tasks.ts show <ID>`), record the outcome on it. An unreachable connector never holds the verdict: name it in the worker result.
+
 ## Dependency bot PRs
 
 When the queue prompt says a dependency bot (dependabot, renovate) opened the PR, nobody else will answer its blockers, so act on them instead of holding:
