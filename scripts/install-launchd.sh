@@ -86,7 +86,8 @@ if user_writable "$bun_real"; then copy_bun=1; fi
 [ -z "$copy_bun" ] || run_bun="$install_root/bin/bun"
 
 # --- undo everything below when a step fails ---
-work=$(mktemp -d)
+# Without a template, macOS mktemp ignores TMPDIR.
+work=$(mktemp -d "${TMPDIR:-/tmp}/install-launchd.XXXXXX")
 mkdir "$work/new" "$work/old" "$work/removed"
 staged='' swapping='' stopped='' migrating=''
 discard_copy() { sudo rm -rf "${parent:?}/${name:?}.${1:?}"; }

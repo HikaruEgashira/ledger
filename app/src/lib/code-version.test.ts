@@ -1,4 +1,4 @@
-import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { describe, expect, it, setDefaultTimeout, onTestFinished } from "bun:test";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -167,7 +167,14 @@ describe("syncDeps", () => {
     for (const d of ["app", "dep"]) mkdirSync(join(root, d));
     writeFileSync(join(root, "dep/package.json"), '{"name":"dep","version":"1.0.0"}');
     writeFileSync(join(root, "app/package.json"), '{"name":"app","dependencies":{"dep":"file:../dep"}}');
-    expect(spawnSync(process.execPath, ["install"], { cwd: join(root, "app") }).status).toBe(0);
+    // bun's cache is under the home directory, which a sandbox may keep read-only.
+    const cache = process.env.BUN_INSTALL_CACHE_DIR;
+    process.env.BUN_INSTALL_CACHE_DIR = join(root, "cache");
+    onTestFinished(() => {
+      if (cache === undefined) delete process.env.BUN_INSTALL_CACHE_DIR;
+      else process.env.BUN_INSTALL_CACHE_DIR = cache;
+    });
+    expect(spawnSync(process.execPath, ["install"], { cwd: join(root, "app"), env: process.env }).status).toBe(0);
     const installed = join(root, "app/node_modules/dep/package.json");
     rmSync(join(root, "app/node_modules"), { recursive: true });
     expect(syncDeps(root)).toBeNull();

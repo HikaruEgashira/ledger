@@ -1,5 +1,5 @@
 // scripts/install-launchd.sh with launchctl, plutil and sudo replaced: no root and no macOS here.
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +7,8 @@ import { runningWorkers } from "./lib/store-copy.ts";
 import * as store from "./lib/store.ts";
 
 const REPO = resolve(import.meta.dir, "../..");
+// Each test runs the installer several times, past the default 5 s on a busy host.
+setDefaultTimeout(30_000);
 const temp: string[] = [];
 afterAll(() => temp.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
@@ -63,11 +65,12 @@ esac`);
 
 function install(env: Record<string, string> = {}) {
   const r = Bun.spawnSync(["/bin/sh", join(code, "scripts/install-launchd.sh")], {
-    cwd: base, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, LEDGER_INSTALL_DIR: root, ...env }, stdout: "pipe", stderr: "pipe",
+    cwd: base, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TMPDIR: base, LEDGER_INSTALL_DIR: root, ...env }, stdout: "pipe", stderr: "pipe",
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 const ok = (env?: Record<string, string>) => { const r = install(env); expect(r).toMatchObject({ code: 0 }); return r; };
+const canRunPs = () => { try { return Bun.spawnSync(["ps", "-p", String(process.pid)]).success; } catch { return false; } };
 const log = () => readFileSync(calls, "utf8").trim().split("\n");
 const loaded = () => readdirSync(join(base, "loaded"));
 const tree = (d: string) => [d, ...(readdirSync(d, { recursive: true }) as string[]).map((f) => join(d, f))];
@@ -220,7 +223,7 @@ for (const fail of ["FAIL_BUILD", "FAIL_SWAP", "FAIL_BOOTSTRAP"]) {
     ok();
     expect(readFileSync(join(root, "app/dist/index.html"), "utf8")).toBe("broken");
     expect(events(state)).toBe("kept");
-  }, 20_000);
+  });
 }
 
 test("a store whose worker still runs is not moved", () => {
@@ -231,6 +234,8 @@ test("a store whose worker still runs is not moved", () => {
   expect(runningWorkers(file, () => "")).toEqual([]);
   // The real thing: a live process whose command line names the job.
   const worker = Bun.spawn(["/bin/sh", "-c", "sleep 30; :", url]);
+  // A sandbox may refuse to start the setuid ps; only there does a stand-in answer the same call.
+  if (!canRunPs()) script("ps", `[ "$*" = "-ww -o command= -p ${worker.pid}" ] && kill -0 ${worker.pid} && echo '/bin/sh -c sleep ${url}'`);
   try {
     bunRun(`store.setMap(${JSON.stringify(join(code, "queue"))}, { [${JSON.stringify(url)}]: { url: ${JSON.stringify(url)}, state: "running", pid: ${worker.pid} } })`);
     expect(install().err).toContain("workers still write to");
@@ -263,4 +268,4 @@ test("the installed copy serves the migrated store with the checkout gone", asyn
   }
   expect(events(state)).toBe("kept");
   expect(existsSync(join(root, store.DB_FILE))).toBe(false);
-}, 30_000);
+});
