@@ -2,7 +2,7 @@
 
 ledger は、読むだけのコードと、実行時に書き込むデータの置き場所を分けられる。可変データのディレクトリは次の順に決まる。
 
-1. 環境変数 `LEDGER_STATE_DIR`（空は未設定とみなす）
+1. 環境変数 `LEDGER_STATE_DIR`。空文字を設定すると、記録があっても checkout のルートになる
 2. checkout のルートにある `.ledger-state-dir`。`scripts/install-launchd.sh` が、常駐させた serve の置き場所を 1 行で記録する。Git では管理しない
 3. checkout のルート。コードとデータを同じ場所に置く
 
@@ -27,7 +27,7 @@ cd app && bun run serve
 ```
 
 - ディレクトリがなければ、最初に DB を開くときに作る。
-- serve が起動する CLI、定期ジョブ、worker には同じ値が渡る。手で `app/src/` の CLI、`scripts/rfq.sh`、`scripts/flow-efficiency.ts` を実行するときも同じ値を設定する。installer が置き場所を記録した checkout では、設定しなくてよい。
+- serve が起動する CLI、定期ジョブ、worker には同じ値が渡る。手で `app/src/` の CLI、`scripts/rfq.sh`、`scripts/flow-efficiency.ts` を実行するときも同じ値を設定する。installer が置き場所を記録した checkout では、設定しなくてよい。serve が checkout のルートの DB を使っているときは、子プロセスが記録に従わないように空文字を渡す。
 - `bun run start` は、起動前に依存の導入と画面の build をコード側で行う。コードに書き込めない環境では、`bun install --frozen-lockfile` と `bun run build` を済ませたコードを置き、`bun run serve` で起動する。`serve` は install も build もしない。
 - コード側の root に `.git` がなければ、`code-sync` は `not_a_checkout` とだけ記録して何も更新せず、serve もコードの更新による再起動をしない。`.git` を残して置く場合は、`[jobs.code-sync]` を `enabled = false` にする。
 
@@ -42,7 +42,7 @@ scripts/install-launchd.sh
 | 環境変数 | 既定 | 内容 |
 | --- | --- | --- |
 | `LEDGER_INSTALL_DIR` | `/opt/ledger` | copy 先。親ディレクトリはすべて root 所有で、group と other から書けないこと |
-| `LEDGER_STATE_DIR` | 導入済みの plist の値。plist がなければ `.ledger-state-dir` の記録。どちらもなければ `~/.local/state/ledger/data` | 可変データとログの置き場所 |
+| `LEDGER_STATE_DIR` | 導入済みの plist の値。plist がなければ `.ledger-state-dir` の記録。どちらもなければ `~/.local/state/ledger/data`。installer では空文字も未設定とみなす | 可変データとログの置き場所 |
 
 - **更新**: コード、`config/config.toml`、`extensions/` の変更は、installer を再実行するまで反映されない。`code-sync` はこの配置では働かない。
 - **失敗したとき**: copy は `<copy 先>.staging` に作り、検査してから入れ替える。途中で失敗すると、以前の copy、plist、DB の参照先、`.ledger-state-dir` の記録に戻す。記録がなかった場合は消す。
