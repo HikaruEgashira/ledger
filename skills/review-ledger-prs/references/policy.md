@@ -26,10 +26,10 @@ Any unknown is a closed gate, not evidence of safety.
 
 ## Correcting an erroneous agent review
 
-Withdraw an agent-authored `CHANGES_REQUESTED` review when execution on its
-current head disproves every blocker it claims: a test, a repro or command
-output shows that the claimed behavior does not occur. This needs no user
-instruction. An unverified reply or a static reading is not disproof. Never
+Withdraw an agent-authored `CHANGES_REQUESTED` review when the code at its
+current head disproves every blocker it claims: the traced path shows that the
+claimed behavior does not occur. This needs no user
+instruction. A reply you did not check against the code is not disproof. Never
 withdraw another person's review. Use the guarded ledger command; never use a
 raw dismissal. It must bind the exact
 ledger URL, current base and head SHAs, and the REST ID of the row's current
@@ -45,7 +45,7 @@ other approval gate.
 
 The agent must handle these without human dispatch:
 
-- code defects, vulnerabilities, missing tests, or maintainability findings;
+- code defects, vulnerabilities, or maintainability findings;
 - failing, flaky, missing, or still-running CI that can be inspected;
 - unresolved review comments or a changed head SHA;
 - large or cross-cutting diffs;

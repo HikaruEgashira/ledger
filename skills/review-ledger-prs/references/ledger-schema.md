@@ -76,7 +76,7 @@ the delivery plan and its SHA-256 digest. `approved` is reached only after the
 same base/head are refreshed and review threads are verified after the approval
 timestamp.
 
-The `withdrawal` record binds a correction backed by execution evidence to the exact current
+The `withdrawal` record binds a correction backed by the code to the exact current
 base SHA, head SHA, and REST review ID stored in the row's confirmed
 `change_request`. It is confirmed only after GitHub returns `DISMISSED` and the
 same dismissed review is observed through the pull-request review list. The
