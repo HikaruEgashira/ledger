@@ -25,7 +25,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
 - 指摘は実行で証明できたものだけ残す
   - pstack: `interrogate`（run で証明できた finding だけ残す、finding 無しも有効な結果）
   - ledger: `review-ledger-prs` の「Review responsibility boundary」と Process the queue の手順 3。PR の intent を再述してから、壊すつもりで確認する
-  - 外した部分: 複数モデルの adversary を worktree ごとに並列で走らせる fan-out
+  - 外した部分: 複数モデルの adversary を並列で走らせる fan-out
 - subagent の扱い
   - pstack: `poteto-mode` の Subagents（brief は goal から、file pointer を渡す、結果は自分で検証する、再試行は fresh な subagent）
   - ledger: `review-ledger-prs` の「Parallel execution」。1 PR の gate と guarded action は担当 subagent が持つ規則は据え置き

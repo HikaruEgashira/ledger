@@ -46,7 +46,7 @@ guard that "might help" is a hypothesis, not a fix, and does not ship.
 
 ## Working copy
 
-Work in a dedicated clone or worktree of the PR head branch under
+Work in a dedicated clone of the PR head branch under
 `respond-workspaces/<owner>/<repo>-<number>` (gitignored). Never use the
 read-only review checkouts under `repositories/`. Commit with the repository's
 normal signing and push with a normal non-force push to the PR head branch.
