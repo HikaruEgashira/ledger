@@ -20,6 +20,9 @@ const dir = (name: string) => {
 };
 afterAll(() => temp.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
+/** A gh that fails at once: serve probes it at startup, and the real one needs the network and the user's HOME. */
+const fakeGh = (bin: string) => writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
 /** Every file under `root` with its size and mtime: any write shows. */
 const files = (root: string) => (readdirSync(root, { recursive: true }) as string[]).sort()
   .map((f) => { const s = statSync(join(root, f)); return `${f} ${s.isDirectory() ? "dir" : `${s.size} ${s.mtimeMs}`}`; });
@@ -51,9 +54,11 @@ describe("paths", () => {
 });
 
 describe("a checkout apart from its state", () => {
-  let code: string, before: string[];
+  let code: string, bin: string, before: string[];
   beforeAll(() => {
     code = dir("code");
+    bin = dir("bin");
+    fakeGh(bin);
     for (const p of ["app/src", "app/webui", "packages/core/src", "skills"]) cpSync(join(REPO, p), join(code, p), { recursive: true });
     cpSync(join(REPO, "packages/core"), join(code, "app/node_modules/@hikae/ledger-core"), { recursive: true, filter: (f) => !f.includes("/core/node_modules") });
     writeFileSync(join(code, "app/src/probe.ts"), [
@@ -69,7 +74,7 @@ describe("a checkout apart from its state", () => {
       `disabled_jobs = ${JSON.stringify(off.map((j) => `review-${j}`))}\n[jobs.probe]\ncmd = ["bun:app/src/probe.ts"]\nevery_seconds = 3600\n`);
     before = files(code);
   });
-  const env = (state?: string) => ({ PATH: process.env.PATH, HOME: dir("home"), ...(state ? { LEDGER_STATE_DIR: state } : {}) });
+  const env = (state?: string) => ({ PATH: `${bin}:${process.env.PATH}`, HOME: dir("home"), ...(state ? { LEDGER_STATE_DIR: state } : {}) });
   const cli = (state: string, script: string, ...args: string[]) => {
     const r = Bun.spawnSync([process.execPath, "--no-install", join(code, script), ...args], { cwd: code, env: env(state), stdout: "pipe", stderr: "pipe" });
     expect(r.stderr.toString()).toBe("");
@@ -96,6 +101,26 @@ describe("a checkout apart from its state", () => {
     expect(store.rows(join(state, "probe"))).toEqual([{ event: "probe", cwd: code }]);
     expect(store.doc<any>(join(state, "scheduler"), {}).last.probe).toBeGreaterThan(0);
     expect(files(code)).toEqual(before);
+  }, 30_000);
+
+  it("serve stops its running gh probe when it is terminated", async () => {
+    const state = dir("probe"), slow = dir("slow-bin"), pidFile = join(slow, "pid");
+    writeFileSync(join(slow, "gh"), `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`, { mode: 0o755 });
+    const free = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = free.port;
+    await free.stop(true);
+    const serve = Bun.spawn([process.execPath, "--no-install", join(code, "app/src/server.ts"), "--port", String(port)], { cwd: code, env: { ...env(state), PATH: `${slow}:${process.env.PATH}` }, stdout: "ignore", stderr: "ignore" });
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let pid = 0;
+    try {
+      expect(await until(() => existsSync(pidFile) && (pid = Number(readFileSync(pidFile, "utf8"))) > 0)).toBe(true);
+      serve.kill();
+      await serve.exited;
+      expect(await until(() => !alive(pid), 3_000)).toBe(true);
+    } finally {
+      serve.kill("SIGKILL");
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
   }, 30_000);
 
   it("the CLIs serve starts read the same store", () => {
@@ -146,6 +171,7 @@ describe("an installed copy the user cannot write", () => {
     writeFileSync(join(code, "config/config.toml"), `disabled_jobs = ${JSON.stringify(off.map((j) => `review-${j}`))}\n`);
     // Every bun the script starts and every git call is recorded, then run for real.
     writeFileSync(calls, "");
+    fakeGh(bin);
     for (const [name, real] of [["bun", process.execPath], ["git", Bun.which("git")!]])
       writeFileSync(join(bin, name!), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
     const free = Bun.serve({ port: 0, fetch: () => new Response() });
