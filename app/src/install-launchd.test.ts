@@ -101,7 +101,10 @@ const seed = (dir: string, text: string) => bunRun(`store.append(${JSON.stringif
 const events = (dir: string) => bunRun(`console.log(store.rows(${JSON.stringify(join(dir, "probe"))}).map((r) => r.event).join())`);
 
 test("the plist starts the copy and names neither the checkout nor a bun the user can replace", () => {
-  ok();
+  // The bun running the tests may itself be out of the user's reach (nix), so name one that is not.
+  const mine = join(bin, "real-bun");
+  script("real-bun", "exit 0");
+  ok({ FAKE_BUN_REAL: mine });
   const xml = readFileSync(plist, "utf8");
   expect(strings(xml, "ProgramArguments")).toEqual([join(root, "bin/bun"), "--no-install", "src/server.ts", "--port", "8765", "--interval", "60"]);
   expect(strings(xml, "WorkingDirectory")).toEqual([join(root, "app")]);
