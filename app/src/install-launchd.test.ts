@@ -221,9 +221,17 @@ test("code started from the checkout without LEDGER_STATE_DIR follows the instal
   seed(state, "later");
   expect(fromCheckout([process.execPath, "app/src/lib/store.ts", "rows", "probe"]).out).toBe('{"event":"kept"}\n{"event":"later"}\n');
   expect(fromCheckout([process.execPath, "app/src/lib/paths.ts"]).out).toBe(`${state}\n`);
+  const main = join(home, "ghq/example-org/r");
+  mkdirSync(join(main, ".git"), { recursive: true });
+  const guard = fromCheckout([process.execPath, "app/src/checkout-guard.ts"], { LEDGER_JOB: "1" }, JSON.stringify({ tool_name: "Bash", tool_input: { command: "git commit -m x" }, cwd: main }));
+  expect(JSON.parse(guard.out).hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(count(state, "shared_checkout")).toBe(1);
   // Only the default path is under test here: the stand-in for DuckDB prints the statement that attaches the store.
   script("duckdb", `case "$*" in *duckdb_extensions*) echo true;; *) echo "$*";; esac`);
-  expect(fromCheckout(["/usr/bin/env", "bash", "scripts/rfq.sh", "SELECT 1"]).out).toContain(`ATTACH '${state}/${store.DB_FILE}'`);
+  const rfq = (env = {}) => fromCheckout(["/usr/bin/env", "bash", "scripts/rfq.sh", "SELECT 1"], env).out;
+  expect(rfq()).toContain(`ATTACH '${state}/${store.DB_FILE}'`);
+  // Set but empty is not unset: it names the checkout's own store.
+  expect(rfq({ LEDGER_STATE_DIR: "" })).toContain(`ATTACH '${code}/${store.DB_FILE}'`);
   bunRun(`store.rows(${JSON.stringify(join(state, "pull_requests"))})`);
   const flow = fromCheckout([process.execPath, "scripts/flow-efficiency.ts"]);
   expect(flow).toMatchObject({ code: 0 });

@@ -30,15 +30,17 @@ function recorded(code: string): string | undefined {
 
 /**
  * review-factory.db, logs/ and review artifacts: the variable, else the installer's record, else the checkout.
+ * An empty variable is the checkout itself, whatever the record says.
  * Absolute only: children run in different directories, so a relative path would name different stores.
  */
 export function stateRoot(env: Record<string, string | undefined> = process.env, code = CODE_ROOT): string {
   const dir = env[STATE_DIR_ENV];
-  return dir ? absolute(dir, STATE_DIR_ENV) : (recorded(code) ?? code);
+  if (dir === undefined) return recorded(code) ?? code;
+  return dir === "" ? code : absolute(dir, STATE_DIR_ENV);
 }
 export const STATE_ROOT = stateRoot();
 
-/** What a child process needs in its environment to open the store under `state`. */
-export const stateEnv = (state: string, code = CODE_ROOT): Record<string, string> => (state === code ? {} : { [STATE_DIR_ENV]: state });
+/** What a child process needs in its environment to open the store under `state`. Never nothing: the child would follow a record its parent did not. */
+export const stateEnv = (state: string, code = CODE_ROOT): Record<string, string> => ({ [STATE_DIR_ENV]: state === code ? "" : state });
 
 if (import.meta.main) console.log(STATE_ROOT);

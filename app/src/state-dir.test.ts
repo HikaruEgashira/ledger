@@ -8,6 +8,7 @@ import { CODE_ROOT, STATE_DIR_RECORD, STATE_ROOT, stateEnv, stateRoot } from "./
 import * as store from "./lib/store.ts";
 import { queuePath, readQueue, tick } from "./queue.ts";
 import { DEFAULT_LEDGER, resolveArtifactPath } from "./reviewctl/core.ts";
+import { builtins, tick as tickJobs } from "./scheduler.ts";
 import { AUTHORED_LEDGER } from "./authored-prs.ts";
 import { TASK_LEDGER } from "./tasks.ts";
 
@@ -38,7 +39,7 @@ describe("paths", () => {
     expect(stateRoot({ LEDGER_STATE_DIR: "" }, code)).toBe(code);
     expect(CODE_ROOT).toBe(REPO);
     expect([DEFAULT_LEDGER, AUTHORED_LEDGER, TASK_LEDGER]).toEqual(["pull_requests", "authored_prs", "tasks"].map((t) => join(STATE_ROOT, t)));
-    expect(stateEnv(REPO)).toEqual({});
+    expect(stateEnv(REPO)).toEqual({ LEDGER_STATE_DIR: "" });
     expect(stateNote(REPO)).toBe("");
   });
   it("takes the variable, then the installer's record, then the checkout", () => {
@@ -46,6 +47,11 @@ describe("paths", () => {
     writeFileSync(join(code, STATE_DIR_RECORD), "/var/lib/recorded state/\n");
     expect(stateRoot({}, code)).toBe("/var/lib/recorded state");
     expect(stateRoot({ LEDGER_STATE_DIR: "/var/lib/ledger" }, code)).toBe("/var/lib/ledger");
+  });
+  it("gives a child its parent's store even when the checkout has a record", () => {
+    const code = dir("child");
+    writeFileSync(join(code, STATE_DIR_RECORD), "/var/lib/recorded\n");
+    for (const state of [code, "/var/lib/recorded", "/var/lib/ledger"]) expect(stateRoot(stateEnv(state, code), code)).toBe(state);
   });
   it("refuses a record it cannot use instead of falling back to the old store", () => {
     const code = dir("broken");
@@ -151,6 +157,17 @@ describe("a checkout apart from its state", () => {
     cli(state, "app/src/tasks.ts", "list");
     expect(files(code)).toEqual(before);
   });
+
+  it("a scheduled job writes to its parent's store in the checkout, not to the recorded one", async () => {
+    const own = dir("job-code"), other = dir("job-recorded");
+    cpSync(code, own, { recursive: true });
+    writeFileSync(join(own, STATE_DIR_RECORD), `${other}\n`);
+    // The test process has a LEDGER_STATE_DIR of its own, which the job must not inherit either.
+    expect(tickJobs(own, { jobs: { probe: { cmd: ["bun:app/src/probe.ts"], every_seconds: 3600 } }, disabled_jobs: builtins({}).map((j) => `review-${j.name}`) }, Date.now(), process.execPath, own)).toEqual(["probe"]);
+    expect(await until(() => store.rows(join(own, "probe")).length > 0)).toBe(true);
+    expect(store.rows(join(own, "probe"))).toEqual([{ event: "probe", cwd: own }]);
+    expect(readdirSync(other)).toEqual([]);
+  }, 30_000);
 
   it("a queue worker starts in the code directory with the state directory in its environment", async () => {
     const state = dir("queue"), own = dir("queue-code");
