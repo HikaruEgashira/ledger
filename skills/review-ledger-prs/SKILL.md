@@ -105,20 +105,19 @@ When CodeRabbit is configured for the repository:
      privileges.
   Never name a viewpoint or this list in author-facing text; state only the
   concrete action needed.
-- A finding survives only when a run proves it. Prove each one against the
-  real code with a failing test, a repro script, or command output that shows
-  the wrong behavior and the output the PR's intent requires. Leave out what
-  you did not run: style, naming, structure, and risks that need a future
-  change to matter. When a static concern is disputed or the user asks for
-  execution evidence, run the real local code path with controlled inputs. If
+- Tests, linters, type checks and builds belong to CI. `reviewctl gate` reads
+  their results, so review the code itself and leave running them to CI.
+- A finding survives only when it is proven against the real code: a small
+  repro, or command output, that shows the wrong behavior and the output the
+  PR's intent requires. Leave out what you did not prove: style, naming,
+  structure, and risks that need a future change to matter. When a static
+  concern is disputed or the user asks for execution evidence, run the real
+  code path with controlled inputs. If
   the behavior works and current-head CodeRabbit findings are resolved,
   withdraw the concern and do not retain it as an approval blocker. If it
   fails, report the concrete runtime impact. No findings is a valid result.
-- Do not require the author to add a test merely to preserve a behavior that
-  the agent can execute directly. Representative execution of the real
-  affected path is sufficient review evidence when it passes. Request a new
-  test only when repository policy or required CI explicitly requires it, or
-  when the claimed fix cannot be safely verified through actual execution.
+- Request a new test only when repository policy or required CI explicitly
+  requires it.
 - Avoid review drip after the author addresses requested changes. Re-review the
   requested fixes and regressions directly introduced by the new commits; do
   not turn pre-existing behavior, outside-diff cleanup, optional hardening,
@@ -175,8 +174,7 @@ When the queue prompt says a dependency bot (dependabot, renovate) opened the PR
 Report one concise disposition line, followed only by what still blocks
 approval. Label each remaining item as `code change required`, `CI failed`,
 `CI pending`, or `thread action required`. Omit resolved or disproven findings,
-CodeRabbit-owned fine-grained feedback, and requests to add tests when direct
-execution already passed. Do not repeat review history merely to show work.
+and CodeRabbit-owned fine-grained feedback. Do not repeat review history merely to show work.
 
 ## DM通知
 
@@ -197,8 +195,8 @@ specific evidence that supports LGTM.
 - When several independent changes are required, use one short bullet per
   action. Each bullet must be independently actionable.
 - For an approval, write only the facts that support LGTM. Put the exact change
-  and why it is safe in the first Japanese sentence of `notes`; name the actual
-  local verification in `coverage.test_evidence`. The guarded approval renders
+  and why it is safe in the first Japanese sentence of `notes`; name the
+  fact you confirmed in the code in `coverage.test_evidence`. The guarded approval renders
   those facts without labels, CI status, or review-comment counts:
 
   ```markdown
@@ -284,8 +282,8 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    before reading the diff; when the intent stays unclear after reading all
    three and the diff, request that the author state it. Review the
    exact `baseRefOid...headRefOid` diff against that intent. Read all
-   repository instructions, inspect callers and tests, and perform a security
-   diff review. When a finding needs a run to prove it, extract the head with
+   repository instructions, inspect callers, and perform a security
+   diff review. When a finding needs a repro to prove it, extract the head with
    `git -C <clone> archive <headRefOid> | tar -x -C "$(mktemp -d)"` and run it
    there. Try to break the change rather than confirm it. Do
    not infer safety from file count, author, labels, prior approvals, or green

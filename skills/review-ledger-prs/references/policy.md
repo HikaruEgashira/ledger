@@ -7,9 +7,9 @@ Approve only when all conditions are true immediately before the write:
 1. The exact PR URL is present in the `pull_requests` table.
 2. The PR is open, non-draft, and not conflicting.
 3. Live base and head SHAs equal the SHAs in the completed evidence artifact.
-4. The exact diff, affected callers, tests, and security impact were reviewed.
-5. Proportionate local verification passed or is explicitly not applicable with
-   a concrete reason.
+4. The exact diff, affected callers, and security impact were reviewed.
+5. The evidence names a concrete fact confirmed in the code that supports the
+   approval.
 6. Required CI has no pending or failed result.
 7. Unresolved review threads are verified as zero using the gh cli, after each
    one was judged as in the skill's "Unresolved threads".
