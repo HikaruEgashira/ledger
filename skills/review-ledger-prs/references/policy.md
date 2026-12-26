@@ -27,8 +27,8 @@ Any unknown is a closed gate, not evidence of safety.
 ## Correcting an erroneous agent review
 
 Withdraw an agent-authored `CHANGES_REQUESTED` review when the code at its
-current head disproves every blocker it claims: the traced path shows that the
-claimed behavior does not occur. This needs no user
+current head disproves every blocker it claims: the traced path, or a run of
+exactly that path, shows that the claimed behavior does not occur. This needs no user
 instruction. A reply you did not check against the code is not disproof. Never
 withdraw another person's review. Use the guarded ledger command; never use a
 raw dismissal. It must bind the exact
