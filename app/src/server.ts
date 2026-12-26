@@ -19,7 +19,7 @@ import { readLogs } from "./logs.ts";
 import { ingestLogs, openDb } from "./db.ts";
 import { readThread } from "./threads.ts";
 import { CONCURRENCY, pausedUntil, queueByMember, readQueue, tick, whenJudged } from "./queue.ts";
-import { githubBudget, LIMITS_UNKNOWN, refreshLimits } from "./lib/github-budget.ts";
+import { githubBudget, LIMITS_UNKNOWN, refreshLimits, stopProbe } from "./lib/github-budget.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readSummary } from "./session-summary.ts";
 import { tick as tickJobs } from "./scheduler.ts";
@@ -180,6 +180,8 @@ async function autoDecideLoop() {
     await Bun.sleep(30_000);
   }
 }
+process.on("exit", stopProbe);
+for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]] as const) process.on(signal, () => process.exit(code));
 // Dispatch runs on its own cadence so a slow ledger sync never delays starting workers.
 // Consecutive failures mean a broken process (e.g. EBADF); exit so launchd KeepAlive restarts it.
 const MAX_TICK_FAILURES = 5;

@@ -52,15 +52,21 @@ export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path
   return limits;
 }
 
+let probe: { kill(): void } | null = null;
+/** The timeout below lives in this process, so a probe left behind by an exit would run unbounded. */
+export const stopProbe = () => probe?.kill();
+
 /** Fills the cache without blocking the event loop; serve awaits it before each synchronous githubBudget. */
 export async function refreshLimits(gh: string = localConfig().gh_path ?? "gh"): Promise<void> {
   if (fresh(gh, Date.now())) return;
   let limits: Limits | null = null;
   try {
     const p = Bun.spawn(command(gh), { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: TIMEOUT_MS });
+    probe = p;
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     limits = parse(code, out);
   } catch {}
+  probe = null;
   cached = { gh, at: Date.now(), limits };
 }
 
