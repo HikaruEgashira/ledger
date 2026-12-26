@@ -105,23 +105,20 @@ When CodeRabbit is configured for the repository:
      privileges.
   Never name a viewpoint or this list in author-facing text; state only the
   concrete action needed.
-- Tests, linters, type checks and builds belong to CI. `reviewctl gate` reads
-  their results, so review the code itself and leave running them to CI.
-- A finding survives only when it is proven against the real code: a small
-  repro, or command output, that shows the wrong behavior and the output the
-  PR's intent requires. Leave out what you did not prove: style, naming,
-  structure, and risks that need a future change to matter. When a static
-  concern is disputed or the user asks for execution evidence, run the real
-  code path with controlled inputs. If
-  the behavior works and current-head CodeRabbit findings are resolved,
-  withdraw the concern and do not retain it as an approval blocker. If it
-  fails, report the concrete runtime impact. No findings is a valid result.
+- Review by reading. Running code (tests, linters, type checks, builds)
+  belongs to CI, and `reviewctl gate` reads its results.
+- A finding survives only when the code itself shows it: name the input, the
+  path it takes through the real lines at the head, the wrong result, and what
+  the PR's intent requires instead. Leave out what you could not trace: style,
+  naming, structure, and risks that need a future change to matter. When a
+  concern is disputed, trace it again with the reply in hand and drop it if
+  the path does not hold. No findings is a valid result.
 - Request a new test only when repository policy or required CI explicitly
   requires it.
 - Avoid review drip after the author addresses requested changes. Re-review the
   requested fixes and regressions directly introduced by the new commits; do
   not turn pre-existing behavior, outside-diff cleanup, optional hardening,
-  unexecuted hypotheses, or missing extra tests into new blockers. Add a new
+  untraced hypotheses, or missing extra tests into new blockers. Add a new
   blocker only for a confirmed material runtime, security/authorization,
   data-loss, or required-CI regression introduced by the changed head.
 - Validate functional or security impact before sending `request-changes`.
@@ -135,7 +132,7 @@ When CodeRabbit is configured for the repository:
   I am not (see "Requested vs unrequested").
 
 This boundary never waives stale-ref checks, failed or pending required CI,
-unresolved current threads, active changes requested, reproducible functional
+unresolved current threads, active changes requested, confirmed functional
 or security findings, or any other approval gate in the policy.
 
 ## Requested vs unrequested
@@ -283,9 +280,7 @@ A queue run for one PR gets this skill, its references, the ledger row, the live
    three and the diff, request that the author state it. Review the
    exact `baseRefOid...headRefOid` diff against that intent. Read all
    repository instructions, inspect callers, and perform a security
-   diff review. When a finding needs a repro to prove it, extract the head with
-   `git -C <clone> archive <headRefOid> | tar -x -C "$(mktemp -d)"` and run it
-   there. Try to break the change rather than confirm it. Do
+   diff review. Try to break the change rather than confirm it. Do
    not infer safety from file count, author, labels, prior approvals, or green
    CI; verify against the real artifact, and when a check fails, suspect your
    observation method before the system.
@@ -353,10 +348,10 @@ fresh verdict. Keep the frozen delivery plan. A successful `record` returning
   A confirmed change request remains current while its base and head remain
   unchanged; do not refresh or resend it merely because its evidence aged.
 
-- When execution disproves every blocking finding of your own change request
+- When the code at the current head disproves every blocking finding of your own change request
   (see "Correcting an erroneous agent review" in the policy), withdraw it without
   waiting for the user. Use only the guarded command below, and state in
-  `--message` what the run showed.
+  `--message` which lines show it.
   Bind the exact current base, head, and REST review ID printed by the ledger.
   Run it without `--execute` first and inspect the exact target. The executed
   command accepts only the row's current confirmed change request, requires
