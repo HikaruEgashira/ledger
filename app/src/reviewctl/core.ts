@@ -1108,9 +1108,10 @@ export function pendingCiOnlyChange(row: Obj, reasons: string[], root = ROOT): b
   return findings.length > 0 && pending.length > 0 && findings.every((f) => pending.some((n) => text(f).includes(n)));
 }
 
-/** A second change request means the first did not settle the PR; one that reports failed CI is routine. */
+/** A second change request means the first did not settle the PR; one that reports failed CI on a new head is routine. */
 export const repeatsChangeRequest = (row: Obj, reasons: string[]): boolean =>
-  row.change_request?.write_outcome === "confirmed" && !reasons.some((r) => r.startsWith("failed checks: "));
+  row.change_request?.write_outcome === "confirmed" &&
+  (sameValue(row.change_request.head_sha, row.live?.headRefOid) || !reasons.some((r) => r.startsWith("failed checks: ")));
 
 /** Leaves the hand-off on the row: its status stays changes_requested, which alone is no queue target. */
 export function handOffReview(row: Obj, reason: string, save: () => void, hand = handOff): void {

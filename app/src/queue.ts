@@ -155,12 +155,16 @@ const selfLogins = (cfg: Record<string, any> = localConfig()) => new Set<string>
 
 export { selfApprovedHead } from "./reviewctl/core.ts";
 
+/** The author wrote after my last confirmed change request, whichever head it was on. */
+export const repliedSinceChangeRequest = (r: Row): boolean =>
+  r.change_request?.write_outcome === "confirmed" && !!r.live?.authorRepliedAt && Date.parse(r.live.authorRepliedAt) > Date.parse(r.change_request.submitted_at);
+
 /** My confirmed change request still stands on the current head: until the author pushes, replies or re-requests, a run only reaches the same hold. */
 export function authorTurn(r: Row, selves: Set<string>): boolean {
   const head = r.live?.headRefOid;
   const cr = r.change_request;
   if (!head || cr?.head_sha !== head || cr?.write_outcome !== "confirmed" || !matchingChangeRequest(r.live, cr, undefined, selves)) return false;
-  if (r.live?.authorRepliedAt && Date.parse(r.live.authorRepliedAt) > Date.parse(cr.submitted_at)) return false;
+  if (repliedSinceChangeRequest(r)) return false;
   const mine = ((r.live?.latestReviews ?? []) as Row[]).filter((v) => selves.has(String(v?.author?.login ?? "").toLowerCase()));
   return mine.length > 0 && mine.every((v) => v?.state === "CHANGES_REQUESTED");
 }
@@ -218,6 +222,8 @@ export function targets(rows: Row[], excluded: ScopeExcluder = scopeExcluder(), 
     // Nobody asked and a required check already failed: approval is blocked the same way until the author pushes or CI is rerun.
     if (!requested && !editable && /\|ci:.*failure:/.test(updated)) continue;
     const asks = reqs.filter((q) => q.active && q.strength === "required").map((q) => [q.source, q.from, q.at ?? null]);
+    // An author who answered my change request waits on me as much as a requester does. Bots answer by themselves, so they never jump the brakes.
+    if (requested && !editable && repliedSinceChangeRequest(r)) asks.push(["author", r.live.author?.login ?? "", r.live.authorRepliedAt]);
     const trigger = recheck ? JSON.stringify(["recheck", asks, r.live.baseRefOid, updated, r.live.lastDiscussionAt, r.live.reviewDecision, r.approval.verified_at]) : asks.length ? JSON.stringify(asks) : undefined;
     out.push({ ...base, ...(trigger ? { trigger } : {}), ...(requested ? { requested } : {}), ...(editable ? { editable } : {}), ...(handedOff ? { escalate: true } : {}) });
   }
