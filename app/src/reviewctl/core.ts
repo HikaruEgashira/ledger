@@ -1,6 +1,6 @@
 import { handOff } from "../escalation.ts";
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
-import { localConfig, org } from "../lib/org.ts";
+import { configuredOrg, localConfig, org, writeApp } from "../lib/org.ts";
 import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
 import { reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
 import * as store from "../lib/store.ts";
@@ -338,12 +338,13 @@ export class GhTimeout extends ReviewCtlError {}
 /** Raises Node's spawn errors (e.g. ENOENT) so callers treat them as OSError. */
 export function runGh(
   args: string[],
-  opts: { input?: string; timeoutSec?: number } = {},
+  opts: { input?: string; timeoutSec?: number; app?: string } = {},
 ): GhResult | "timeout" {
   // Task runners reorder PATH, so launchd pins the token-injecting gh wrapper explicitly.
   const r = exec([process.env.REVIEWCTL_GH || "gh", ...args], {
     input: opts.input,
     timeoutMs: (opts.timeoutSec ?? 60) * 1000,
+    env: opts.app ? { ...process.env, GHTKN_APP: opts.app } : undefined,
   });
   if (r.timedOut) return "timeout";
   return { returncode: r.code, stdout: r.stdout, stderr: r.stderr };
@@ -398,8 +399,9 @@ export function ghReviews(url: string): Obj[] {
   return reviews;
 }
 
+/** Writes pick the configured write app themselves: an empty or read GHTKN_APP from the caller's shell gets a 403. */
 export function ghWrite(args: string[], input?: string): GhResult {
-  const result = runGh(args, { input });
+  const result = runGh(args, { input, app: writeApp(localConfig(), configuredOrg()) });
   if (result === "timeout") throw new ReviewCtlError("GitHub write command timed out");
   return result;
 }

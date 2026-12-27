@@ -41,17 +41,12 @@
 - Recovery: `bun --no-install app/src/reviewctl/cli.ts sync URL`; the row returns to `queued`.
 - Fix: on a 4xx rejection `request-changes` re-reads the PR and settles as `changes_requested` when an identical-head request already stands; unresolved rejections still need triage.
 
-## Request-changes write rejected: integration cannot access the resource (HTTP 403)
-- Symptom: `error` with `commit-bound request-changes write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)`.
-- Cause: the GitHub integration identity used for the write lacks access to the target repository or permission to write pull request reviews; this is a permission rejection, not a transient service outage.
-- Recovery: restore the integration's repository access and pull request review write permission, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for every affected row.
-- Fix: Unresolved permission errors remain in triage. The access grant itself is configured outside this repository.
-
-## Approval write rejected: integration cannot access the resource (HTTP 403)
-- Symptom: `error` with `commit-bound approval write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)`.
-- Confirm: read the exact PR and review list with `gh pr view URL --json state,headRefOid,reviews,reviewDecision`; compare the live head to `approval.head_sha`. An empty review list at that head confirms the approval did not land. This is a repository-access or pull-request-review-write permission rejection, not a transient API outage.
-- Recovery: restore the integration's access to the repository and permission to write pull request reviews, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for each affected row. Until access is restored, leave the row in `error`; retrying the approval cannot recover it.
-- Fix: the access grant is configured outside this repository. Keep the error visible for triage rather than classifying a permission rejection as an outage.
+## Review write rejected: integration cannot access the resource (HTTP 403)
+- Symptom: `error` with `commit-bound approval write was rejected (HTTP 403): gh: Resource not accessible by integration (HTTP 403)`, or the same for `request-changes`.
+- Confirm: find the failed `approve` / `request-changes` command in `logs/review-poller/worker.log` and check which `GHTKN_APP` it resolved to. Other PRs in the same repository approved around the same time rule out a missing access grant.
+- Cause: the write ran as the read app. The worker read `ghtkn_write_app` from `config.toml` with `sed`; the key was unset, so `GHTKN_APP` was empty and the `gh` wrapper fell back to its read default.
+- Recovery: read the live head and reviews with `gh pr view URL --json state,headRefOid,reviews,reviewDecision`, then run `bun --no-install app/src/reviewctl/cli.ts sync URL` for each row. It returns to `queued` and is reviewed again. When the user already approved the head and no request is active, `app/src/doctor-holds.ts` reports it as `approved_at_head` and no run is needed.
+- Fix: `ghWrite` sets `GHTKN_APP` to the configured write app (`ghtkn_write_app`, else `<org>/write`) whatever the caller's shell holds. If the 403 recurs with that app, its repository access or pull request review write permission is missing; that grant is configured outside this repository, so keep the error visible.
 
 ## Evidence path escapes the workspace (foreign ROOT)
 - Symptom: `error` with `evidence_path escapes the workspace` while `evidence_path` is a plain `review-artifacts/records/<name>.json`.
