@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { authorTurn, plan, targets } from "../queue.ts";
+import { runGate, runPolicy } from "../lib/run-budget.ts";
 import { applyLive, authorRepliedAt, handOffReview, pendingHandoff, repeatsChangeRequest } from "./core.ts";
 
 const URL = "https://github.com/example-org/x/pull/1";
@@ -47,9 +48,10 @@ describe("a reply to my change request", () => {
   });
 });
 
-it("hands a second change request on, except for failed CI", () => {
+it("hands a second change request on, except for failed CI on a new head", () => {
   expect(repeatsChangeRequest(row(), ["review evidence requests changes"])).toBe(true);
-  expect(repeatsChangeRequest(row(), ["failed checks: build"])).toBe(false);
+  expect(repeatsChangeRequest(row(), ["failed checks: build"])).toBe(true);
+  expect(repeatsChangeRequest({ ...row(), live: { ...live(LATER), headRefOid: A } }, ["failed checks: build"])).toBe(false);
   expect(repeatsChangeRequest({}, ["review evidence requests changes"])).toBe(false);
 });
 
@@ -87,5 +89,30 @@ describe("a handed-off second change request", () => {
     handOffReview(r, "why", () => {}, () => {});
     expect(r.handoff).toBeUndefined();
     expect(targets([r])).toEqual([]);
+  });
+});
+
+describe("a reply on a PR an owned scope asks me to review", () => {
+  const NOW = Date.parse("2026-12-02T01:00:00Z");
+  const owned = Object.assign(() => false, { ownedScopes: new Set(["team"]) });
+  const reviewed = (over: Record<string, any> = {}): Record<string, any> => ({
+    ...row(), status: "queued", relevance: { verdict: "relevant" }, intake: { source: "review-poller", scope: "team", mode: "trusted-exact-url" },
+    live: { ...live(LATER), headRefOid: A, author: { login: "dev" }, ...over },
+  });
+  const target = (r: Record<string, any>) => targets([r], owned, new Set(["me"]))[0]!;
+  const starts = [1, 2, 3].map((h) => ({ event: "start" as const, at: new Date(NOW - h * 3_600_000).toISOString(), url: URL, head: B, kind: "review" }));
+  const hold = (t: any, runs: any[] = starts) => runGate(runs, runPolicy({}), NOW)({ ...t, enqueued_at: ASKED });
+
+  it("jumps the burst cap once per reply", () => {
+    const t = target(reviewed());
+    expect(t.requested).toBe(true);
+    expect(hold(t)).toBeNull();
+    const answered = [...starts, { ...starts[0]!, at: new Date(NOW - 1000).toISOString(), trigger: t.trigger }];
+    expect(hold(t, answered)).toBe("burst_cap");
+    expect(hold(target(reviewed({ authorRepliedAt: "2026-12-02T00:30:00Z" })), answered)).toBeNull();
+  });
+  it("keeps the cap without a reply and for a bot author", () => {
+    expect(hold(target(reviewed({ authorRepliedAt: null })))).toBe("burst_cap");
+    expect(hold(target(reviewed({ author: { login: "app/renovate" } })))).toBe("burst_cap");
   });
 });

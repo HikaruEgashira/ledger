@@ -14,7 +14,9 @@ Keep the `pull_requests` table as the sole action-scope boundary. It is a SQLite
 `bun app/src/reviewctl/cli.ts list | rg <url>`, never by grepping files. The queue already applied scope config; a
 requested review is in scope even when a scope's `exclude_repo_patterns` matches its repo, so never skip it for that.
 CI blockers are only the checks `reviewctl gate` reports; never ask an author to fix a check it leaves out (config
-`approval_gated_checks` pass only after an approval), even if `statusCheckRollup` shows it failing. Read
+`approval_gated_checks` pass only after an approval), even if `statusCheckRollup` shows it failing. When such a check
+fails, my approval is what it waits for: read its report, judge the exception it asks to accept as part of the diff, and
+request a change only for what the report says an approval does not clear. Read
 [references/policy.md](references/policy.md) before making a decision and
 [references/artifact-schema.md](references/artifact-schema.md) before writing
 evidence. Read [references/ledger-schema.md](references/ledger-schema.md) only
@@ -152,7 +154,7 @@ An open thread is a question to judge, and its open state alone is never a findi
 - Settled: the code or the author's explanation answers it, it concerns another PR, or the evidence it asks for can exist only after this PR merges and the author stated the condition that keeps the interim safe. When a bot opened the thread, reply on it with the reason in one or two sentences and resolve it (`gh api graphql`, `addPullRequestReviewThreadReply` then `resolveReviewThread`, with `GHTKN_APP=<write_app>`), re-read `updatedAt` and the threads, and record the new count.
 - Blocking: merging this PR causes a concrete harm that the author can remove before the merge. Record it as a finding that names the harm, and request that change. A thread a person opened stays theirs to resolve.
 
-Before a second change request, check that the author can satisfy it now and that their latest reply does not already answer it. `request-changes` hands a second one to the escalate runner unless CI failed.
+Before a second change request, check that the author can satisfy it now and that their latest reply does not already answer it. `request-changes` hands a second one to the escalate runner unless CI failed on a new head.
 
 ## Answer where the review was asked
 
