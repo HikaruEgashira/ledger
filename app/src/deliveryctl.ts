@@ -285,7 +285,7 @@ function githubRun(row: Obj, runId: string, attempt: number): Obj {
   if (!/^[1-9][0-9]*$/.test(runId)) fail("GitHub Actions release_id must be the numeric workflow run ID");
   const payload = ghJson(
     ["run", "view", runId, "--attempt", String(attempt), "--repo", row.repository, "--json",
-      "attempt,conclusion,createdAt,databaseId,headSha,startedAt,status,updatedAt,url,workflowName"],
+      "attempt,conclusion,createdAt,databaseId,event,headSha,startedAt,status,updatedAt,url,workflowName"],
     "GitHub Actions run verification",
     (r) => {
       const detail = r.stderr.trim() || r.stdout.trim();
@@ -399,6 +399,7 @@ function validateRelease(r: Obj, p: Obj, row: Obj, mergeSha: string, offline: bo
     if (run.workflowName !== p.release.identifier)
       fail("GitHub Actions workflow does not match the frozen release identifier");
     if (run.headSha !== r.commit_sha) fail("release commit does not match the GitHub Actions run head SHA");
+    if (pullRequestRun(run)) fail("a pull request run is not a release");
     if (run.url !== releaseUrl && attemptUrl(run) !== releaseUrl) fail("release URL does not match the GitHub Actions run");
     if (status === "succeeded" && (run.status !== "completed" || run.conclusion !== "success"))
       fail("GitHub Actions run is not completed successfully");
@@ -637,12 +638,15 @@ function githubReleaseRuns(repository: string, workflow: string, cache: ReleaseR
 function listGithubReleaseRuns(repository: string, workflow: string): Obj[] {
   const runs = ghJson(
     ["run", "list", "--repo", repository, "--workflow", workflow, "--limit", "50", "--json",
-      "attempt,conclusion,createdAt,databaseId,headSha,startedAt,status,updatedAt,url"],
+      "attempt,conclusion,createdAt,databaseId,event,headSha,startedAt,status,updatedAt,url"],
     "GitHub Actions run listing",
     (r) => "GitHub Actions run listing failed: " + r.stderr.trim(),
   );
-  return Array.isArray(runs) ? runs : [];
+  // Pull request runs test the head branch and never deploy, so they are not releases.
+  return Array.isArray(runs) ? runs.filter(r => !pullRequestRun(r)) : [];
 }
+
+const pullRequestRun = (run: Obj) => typeof run?.event === "string" && run.event.startsWith("pull_request");
 
 const hasCommit = (repo: string, sha: string) => {
   const r = git(["-C", repo, "cat-file", "-e", `${sha}^{commit}`], 30);

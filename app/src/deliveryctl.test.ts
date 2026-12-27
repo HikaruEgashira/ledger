@@ -368,6 +368,17 @@ exit 1
     expect(run("due")).toBe(0);
   });
 
+  it("rejects a pull request run as a release", () => {
+    const merge = git("rev-parse", "HEAD~1");
+    const release = git("rev-parse", "HEAD");
+    seed("github-actions", merge);
+    const runUrl = "https://github.com/example-org/x/actions/runs/7";
+    writeFileSync(join(root, "run.json"), JSON.stringify({ attempt: 1, conclusion: "success", databaseId: 7, event: "pull_request", headSha: release, status: "completed", url: runUrl, workflowName: "deploy" }));
+    const rel = { type: "release", merge_sha: merge, release_id: "7", release_attempt: 1, release_identifier: "deploy", environment: "production", commit_sha: release, release_url: runUrl, evidence: ["run"] };
+    expect(run("record", URL, receipt("s.json", { ...rel, observed_at: ago(120), status: "started" }))).toBe(1);
+    expect(out.at(-1)).toContain("pull request run is not a release");
+  });
+
   describe("direct observation", () => {
     let merge: string;
     const check = { name: "export", method: "http-get", target: "https://app.example.com/export", expected: "200 with tax", actual: "200 with tax", healthy: true };
