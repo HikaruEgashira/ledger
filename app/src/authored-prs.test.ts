@@ -1,6 +1,7 @@
+import { assertOrgReadable } from "./lib/org-readable.ts";
 import { expect, test, setSystemTime } from "bun:test";
 import * as store from "./lib/store.ts";
-import { keepConflict, assertOrgReadable, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, withThreadBlocker, type Reviewers } from "./authored-prs.ts";
+import { keepConflict, ball, adminEligible, classify, isDispatched, mergeCheck, reviewers, stackPlan, toRow, withThreadBlocker, type Reviewers } from "./authored-prs.ts";
 
 const base = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", checks: "SUCCESS" };
 const rv = (pending: string[], responded: [string, string, boolean?][] = []): Reviewers => ({

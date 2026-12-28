@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { assertOrgReadable, ORG_PROBE } from "./lib/org-readable.ts";
 import { approvalGated } from "../../packages/core/src/review-gate.ts";
 import { isHumanActor } from "../../packages/core/src/review-request.ts";
 import { approvalGatedChecks } from "./reviewctl/core.ts";
@@ -310,13 +311,6 @@ export function mergePartial(fresh: AuthoredRow[], prev: AuthoredRow[]): Authore
   return [...fresh, ...prev.filter((r) => !seen.has(r.url))].sort((a, b) => a.url.localeCompare(b.url));
 }
 
-const PROBE = `query($o: String!) { organization(login: $o) { repositories(first: 1) { nodes { nameWithOwner } } } }`;
-/** Search silently returns 0 hits for an org the token lacks SAML access to; trust an empty result only if the org is readable. */
-export function assertOrgReadable(res: any): void {
-  if (res?.errors?.length) throw new Error(`org not readable: ${res.errors.map((e: any) => e.message).join("; ")}`);
-  if (!res?.data?.organization?.repositories?.nodes?.length) throw new Error("org not readable: no repositories visible");
-}
-
 export function readAuthored(path = AUTHORED_LEDGER): AuthoredRow[] {
   return store.rows<AuthoredRow>(path);
 }
@@ -360,7 +354,7 @@ function sync(path: string): AuthoredRow[] {
   if (!rows.length) {
     let res: any;
     try {
-      res = graphql(["-f", `query=${PROBE}`, "-F", `o=${org()}`]);
+      res = graphql(["-f", `query=${ORG_PROBE}`, "-F", `o=${org()}`]);
     } catch (e) {
       res = { errors: [{ message: (e as Error).message }] };
     }

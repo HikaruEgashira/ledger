@@ -5,6 +5,7 @@ import { canRestoreScope } from "./intakectl.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
+import { assertOrgReadable, ORG_PROBE } from "./lib/org-readable.ts";
 import { CONFIG_TOML, escapeRe, localConfig, org } from "./lib/org.ts";
 import {
   exec,
@@ -169,6 +170,8 @@ export function poll(opts: PollOpts = {}): string {
   const config = opts.config ?? localConfig(join(code, "config/config.toml"));
   const scopes = loadScopes(config, code, orgName, join(code, "config/config.toml"));
   const current = fetchOpenPrs(scopes, since, opts.gh, orgName);
+  // Throwing here keeps both cursors, so the first poll after access returns covers the whole outage.
+  if (!current.size) assertOrgReadable(JSON.parse((opts.gh ?? runGh)(["api", "graphql", "-f", `query=${ORG_PROBE}`, "-f", `o=${orgName}`])));
   const heads = (skip = new Set<string>()) =>
     Object.fromEntries([...current].filter(([u]) => !skip.has(u)).map(([u, [h]]) => [u, h]));
   const owned = new Set(scopes.filter((s) => s.owned).map((s) => s.name));

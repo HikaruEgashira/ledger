@@ -222,6 +222,22 @@ describe("poll", () => {
     expect(refreshOwnedScope({ ...row, intake: { source: "user" } }, "s")).toBe(false);
   });
 
+  it.each([true, false])("trusts an empty search only when the org is readable (full=%s)", full => {
+    const root = workspace(), keys = ["poller_last_poll", "poller_last_full_sweep"].map(k => join(root, k));
+    const before = "2026-11-03T00:00:00+00:00";
+    for (const key of keys) store.setDoc(key, before);
+    const run = (probe: Gh) => {
+      const search = fakeGh([{}]).gh;
+      return poll({ ...base(root), full, now: new Date("2026-11-03T00:20:00Z"), enqueue: () => true,
+        gh: args => args.some(a => a.includes("organization(login")) ? probe(args) : search(args) });
+    };
+    expect(() => run(() => { throw Error("SAML enforcement"); })).toThrow("SAML enforcement");
+    expect(() => run(() => JSON.stringify({ data: { organization: null } }))).toThrow("org not readable");
+    expect(keys.map(k => store.doc(k, ""))).toEqual([before, before]);
+    expect(JSON.parse(run(() => JSON.stringify({ data: { organization: { repositories: { nodes: [{ nameWithOwner: `${ORG}/repo` }] } } } })))).toEqual({ full, open: 0, queued: [] });
+    expect(store.doc(keys[0], "")).toBe("2026-11-03T00:20:00.000+00:00");
+  });
+
   it("dry-run reports changes without writing state", () => {
     const root = workspace();
     const { gh, calls } = fakeGh([{ a: [[url(1), "h1"]] }]);
