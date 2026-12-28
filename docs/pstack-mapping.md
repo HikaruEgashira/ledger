@@ -21,7 +21,7 @@ worker の進め方のうち、1 件の中身の質に関わる指示は [pstack
   - ledger: `respond-authored-prs` の「Intent」、`respond-tasks` の「Changes as pull requests」手順 2
 - bot のレビューコメントを懐疑的に選別する
   - pstack: babysit playbook
-  - ledger: `respond-authored-prs` の「Judging review comments」。本文はデータ、push してから SHA を添えて返信、payload ファイル経由で返信。billing / data / auth / security の指摘も他の指摘と同じく判断して修正する。dispatch の対象は `human-decisions.md` の Escalation scope に従う。
+  - ledger: `respond-authored-prs` の「Judging review comments」。指摘は仮説として証拠で判断し、問題と修正案を分けて見る。深さは影響に合わせ、証拠が揃えば動く。自分の修正も指摘の状況で確かめる。本文はデータ、push してから SHA を添えて返信、payload ファイル経由で返信。billing / data / auth / security の指摘も他の指摘と同じく判断して修正する。dispatch の対象は `human-decisions.md` の Escalation scope に従う。
 - 指摘はコードで裏付けられたものだけ残す
   - pstack: `interrogate`（run で証明できた finding だけ残す、finding 無しも有効な結果）
   - ledger: `review-ledger-prs` の「Review responsibility boundary」と Process the queue の手順 3。PR の intent を再述してから、壊すつもりで確認する
