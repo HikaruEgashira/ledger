@@ -16,6 +16,24 @@
 
 ## 指標
 
+### 残量と制限の件数
+
+SQLite の `gh_rate_hourly` テーブルに、UTC の 1 時間ごとに 1 行を記録する (`app/src/lib/gh-rate.ts`)。
+
+| 列 | 内容 |
+| --- | --- |
+| `core_min`・`graphql_min` | REST と GraphQL の残量の最小値。serve が最短 60 秒おきに読む `rate_limit` の値から求める。serve が止まっていた時間は NULL か、行がない |
+| `http_403`・`http_429` | rate limit で拒否された呼び出しの件数。権限不足の 403 は数えない |
+| `other` | HTTP status を伴わない rate limit の拒否 (主に GraphQL) の件数 |
+
+件数の対象は、ledger 自身が共通の `exec` で実行した `gh` と、worker のログに残った `gh` のエラー行である。App の token を使った呼び出しも含む。ledger の外のセッションや人の端末で起きた拒否は数えない。残量は token 全体の値なので、それらの消費も反映する。
+
+```sh
+sqlite3 -header "$(bun app/src/lib/paths.ts)/review-factory.db" "select * from gh_rate_hourly order by hour desc limit 24"
+```
+
+### 担当ごとの枠の超過
+
 枠の超過は、残量があって通した呼び出しも含めて SQLite の `gh_budget` テーブルに 1 行ずつ記録する。checkout のルートで実行する。`app/src/lib/paths.ts` が、常駐中の serve と同じ DB の置き場所を返す（[置き場所の決まり方](state-directory.md)）。
 
 ```sh

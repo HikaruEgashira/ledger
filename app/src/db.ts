@@ -1,10 +1,11 @@
 // Raw process logs are ingested incrementally into the store so history survives rotation and DuckDB can query it.
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { recordLimitHits } from "./lib/gh-rate.ts";
 import { schema, storeDb } from "./lib/store.ts";
 import { join } from "node:path";
 import type { Level, LogEntry } from "../webui/logfilter.ts";
-import { parseLines, parseWorker, SOURCES } from "./logs.ts";
+import { commandOutputs, parseLines, parseWorker, SOURCES } from "./logs.ts";
 
 export { DB_FILE } from "./lib/store.ts";
 const FIRST_INGEST_BYTES = 2_000_000;
@@ -56,6 +57,7 @@ export function ingestLogs(db: Database, root: string, now = new Date().toISOStr
       if (name === "worker") {
         const started = new Map(getSess.all().map((s) => [s.session_id, JSON.parse(s.links) as string[]]));
         entries = parseWorker(lines, ts, started);
+        for (const { text, at } of commandOutputs(lines)) recordLimitHits(text, Date.parse(at ?? now) || Date.parse(now), db);
         for (const [id, links] of started) setSess.run(id, JSON.stringify(links));
       } else entries = parseLines(name, lines, ts);
       for (const e of entries) {

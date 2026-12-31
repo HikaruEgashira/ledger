@@ -84,6 +84,24 @@ export function parseWorker(lines: string[], fallback: (i: number) => string | n
   return out;
 }
 
+/** Output of the commands workers ran, with the line's own time when the runner stamps one. */
+export function commandOutputs(lines: string[]): { text: string; at?: string }[] {
+  return lines.flatMap((line) => {
+    let o: any;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    const at = typeof o?.timestamp === "string" ? o.timestamp : undefined;
+    if (o?.type === "item.completed" && o.item?.type === "command_execution") return [{ text: String(o.item.aggregated_output ?? ""), at }];
+    if (o?.type !== "user" || !Array.isArray(o.message?.content)) return [];
+    return o.message.content.filter((c: any) => c?.type === "tool_result").map((c: any) => ({
+      text: typeof c.content === "string" ? c.content : (Array.isArray(c.content) ? c.content : []).map((x: any) => x?.text ?? "").join("\n"), at,
+    }));
+  });
+}
+
 export function parseLines(source: string, lines: string[], fallback: (i: number) => string | null = () => null): LogEntry[] {
   return lines.map((line, i) => {
     try {
