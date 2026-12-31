@@ -33,7 +33,7 @@ export interface IssueLike {
 
 export function issueStage(issue: IssueLike): IssueStage {
   const f = issue.factory ?? {};
-  if (issue.state === "closed") return issue.state_reason === "not_planned" || f.intake === "duplicate" ? "closed" : "completed";
+  if (issue.state === "closed") return issue.state_reason === "not_planned" || issue.state_reason === "duplicate" || f.intake === "duplicate" ? "closed" : "completed";
   if (f.evidence) return "verifying";
   if (f.paused || f.held || f.blocked || f.needs_info) return "human_required";
   if (f.intake === "backlog") return "backlog";

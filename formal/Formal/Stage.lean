@@ -54,7 +54,8 @@ def FactoryState.onHold (f : FactoryState) : Bool := f.paused || f.held || f.blo
 def issueStage (i : IssueLike) : IssueStage :=
   let f := i.factory
   if i.state == "closed" then
-    (if i.stateReason == some "not_planned" || f.intake == some .duplicate then .closed else .completed)
+    (if i.stateReason == some "not_planned" || i.stateReason == some "duplicate" || f.intake == some .duplicate
+     then .closed else .completed)
   else if f.evidence then .verifying
   else if f.onHold then .human_required
   else if f.intake == some .backlog then .backlog

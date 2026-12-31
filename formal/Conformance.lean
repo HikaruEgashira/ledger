@@ -10,7 +10,7 @@ open Formal
 def FLAGS : List String := ["ready", "tracking", "evidence", "paused", "held", "blocked", "needs_info"]
 def INTAKE_VALUES : List (Option Intake) := [none, some .queued, some .backlog, some .duplicate]
 def STATES : List String := ["open", "closed"]
-def REASONS : List (Option String) := [none, some "not_planned", some "completed"]
+def REASONS : List (Option String) := [none, some "not_planned", some "completed", some "duplicate"]
 
 /-- factory state k: intake = INTAKE_VALUES[k % 4], flags = the bits of k / 4. -/
 def factoryOf (k : Nat) : FactoryState :=
@@ -20,11 +20,11 @@ def factoryOf (k : Nat) : FactoryState :=
 
 def stageIndex (s : IssueStage) : Nat := (ISSUE_STAGES.idxOf s)
 
-/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 3], factory = factoryOf (r / 6). -/
+/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 4], factory = factoryOf (r / 8). -/
 def stageTable : String := Id.run do
   let mut out := ""
-  for r in [0:(4 * 2 ^ FLAGS.length) * 6] do
-    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 3]!, factory := factoryOf (r / 6) }
+  for r in [0:(4 * 2 ^ FLAGS.length) * 8] do
+    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 4]!, factory := factoryOf (r / 8) }
     out := out ++ toString (stageIndex (issueStage i))
   return out
 
@@ -195,7 +195,7 @@ def main : IO Unit := do
     "  \"factory_flags\": " ++ arr FLAGS,
     "  \"factory_intakes\": [null, \"queued\", \"backlog\", \"duplicate\"]",
     "  \"states\": " ++ arr STATES,
-    "  \"reasons\": [null, \"not_planned\", \"completed\"]",
+    "  \"reasons\": [null, \"not_planned\", \"completed\", \"duplicate\"]",
     "  \"issue_stages\": " ++ arr (ISSUE_STAGES.map IssueStage.name),
     "  \"stage_table\": " ++ q stageTable,
     "  \"constants\": {\"REPAIR_ATTEMPTS\": " ++ toString Issue.REPAIR_ATTEMPTS ++
