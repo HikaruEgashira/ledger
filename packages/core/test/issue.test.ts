@@ -41,3 +41,15 @@ test("an Issue closed as a duplicate on GitHub is closed, not completed work", (
   for (const reason of ["completed", null])
     assert.deepEqual([close(reason).status, close(reason).completed_at], ["completed", "2026-01-02T00:00:00Z"]);
 });
+
+test("a completed row corrected to a duplicate loses completed_at on the row, history and card", () => {
+  const closed_at = "2026-01-02T00:00:00Z";
+  const event = (state_reason, updated_at) => ({conclusion: "closed", repository: {full_name: "org/repo"},
+    issue: {number: 1, state: "closed", state_reason, labels: ["done:pr-1"], closed_at, updated_at}});
+  const completed = applyIssue(null, event("completed", "t1"), closed_at, () => null);
+  assert.equal(completed.completed_at, closed_at);
+  const corrected = applyIssue(completed, event("duplicate", "t2"), closed_at, () => null);
+  assert.deepEqual([corrected.status, corrected.completed_at], ["closed", null]);
+  assert.equal(corrected.history.at(-1).status, "closed");
+  assert.deepEqual([toIssueCard(corrected).status, toIssueCard(corrected).completed_at], ["closed", null]);
+});

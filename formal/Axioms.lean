@@ -2,6 +2,7 @@ import Formal
 #print axioms Formal.Review.user_intake_exact
 -- CI fails if any theorem below depends on an axiom other than Lean's propext, Classical.choice, Quot.sound.
 #print axioms Formal.issueStage_terminal_iff
+#print axioms Formal.duplicate_closed
 #print axioms Formal.evidence_verifying
 #print axioms Formal.hold_human_required
 #print axioms Formal.held_reads_as_paused

@@ -99,4 +99,9 @@ theorem held_reads_as_paused (i : IssueLike) :
       issueStage { i with factory := { i.factory with paused := true } } := by
   simp [issueStage, FactoryState.onHold]
 
+/-- Spec C6: a native GitHub duplicate closure is not completed work, whatever the factory state. -/
+theorem duplicate_closed (i : IssueLike) (hclosed : i.state = "closed")
+    (hduplicate : i.stateReason = some "duplicate") : issueStage i = .closed := by
+  simp [issueStage, hclosed, hduplicate]
+
 end Formal
