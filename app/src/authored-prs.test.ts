@@ -141,6 +141,7 @@ test("decide releases the head and rejects stale answers", () => {
   store.setRows(ledger, [row]);
   decide(ledger, "u", "h", "A");
   expect(readDispatched(ledger).u).toBeUndefined();
+  expect(store.rows<any>(pj(dir, "authored_decisions"))).toMatchObject([{ url: "u", asked_at: "2026-01-01T00:00:00Z" }]);
   expect(authoredTargets([row], readDispatched(ledger), readDecisions(ledger))[0].updated).toContain(readDecisions(ledger).u.at);
 });
 

@@ -35,7 +35,7 @@ bun app/src/escalation.ts resolved <id> <ref> --by <plan url>   # a plan already
 
 Supply a valid `--kind`, a `--plan-search <id>` at most 2 hours old and, for `cost`, a monthly estimate. If the kind is missing or invalid, retry with the applicable kind. If none applies and the decision is reversible, take the recommended option and leave a one-line reason in the note. For a missing or invalid estimate or a missing, invalid or stale plan search, correct the input or repeat the search and retry dispatch. Do not act until the required decision arrives. Follow stop instructions on rate limits and hand-offs. A refusal for verified cost at or under 100 USD/month settles only the cost question. Irreversible actions still require human approval.
 
-landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/escalation.ts stats` prints the weekly count and the share settled by plans.
+landing-zone PRs may be merged bypassing the code owner approval. `bun app/src/escalation.ts stats` prints the weekly count and the share settled by plans. `bun app/src/human-waits.ts` prints how long questions stayed on the human: the median and longest wait of the questions answered each week, and the age of each open one. A Hold counts as an answer; auto-decided and withdrawn questions, and questions asked before the time was recorded, are left out.
 
 ## Dispatch
 
