@@ -25,3 +25,9 @@ test("label names do not decide the stage", () => {
   const labelled = { state: "open", labels: ["factory:paused", "factory:queued", "done:pr-1", "priority:high"] };
   assert.equal(issueStage(labelled), "triage");
 });
+
+test("a native duplicate closure outranks the factory state, and only on a closed Issue", () => {
+  for (const factory of [{}, { evidence: true }, { intake: "queued" }, { intake: "duplicate" }] as const)
+    assert.equal(issueStage({ state: "closed", state_reason: "duplicate", factory }), "closed");
+  assert.equal(stage({ evidence: true }, { state_reason: "duplicate" }), "verifying");
+});
