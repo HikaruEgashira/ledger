@@ -62,6 +62,8 @@ export interface TaskRow {
   follow_ups?: number;
   question?: string;
   question_id?: string;
+  /** When the open question went to the human; rechecks do not move it. */
+  asked_at?: string;
   options?: string[];
   answer?: { choice: string; at: string; by: "human" | "auto" };
   /** When the open question was last asked or rechecked against the source; RECHECK_MS later a worker reads it again. */
@@ -121,7 +123,7 @@ export function blockedSource(text: string | undefined, own: Source, sources: st
 // protects this generation from an incoming "done" until a worker records the outcome.
 function resumeState(r: TaskRow): Partial<TaskRow> {
   return r.ball === "human" && r.answer ? {} :
-    { ball: "mine", question: undefined, question_id: undefined, options: undefined, answer: undefined };
+    { ball: "mine", question: undefined, question_id: undefined, asked_at: undefined, options: undefined, answer: undefined };
 }
 
 /** Tasks blocked on `source` (recorded, or legacy notes that say so) go back to the worker once that source answered a sync. */
@@ -383,7 +385,7 @@ export const restartRecheck = (r: TaskRow, at: string): TaskRow => ({
 export function dispatchQuestion(r: TaskRow, question: string, options: string[], at: string): TaskRow {
   if (r.ball === "human" && !r.answer && r.question === question &&
       JSON.stringify(r.options ?? []) === JSON.stringify(options)) return r;
-  return { ...r, ball: "human", question, question_id: crypto.randomUUID(), options, answer: undefined, follow_up_at: undefined,
+  return { ...r, ball: "human", question, question_id: crypto.randomUUID(), asked_at: at, options, answer: undefined, follow_up_at: undefined,
     rechecked_at: at, recheck_activity: r.activity, recheck_streak: 0, rechecks: 0, evaluated_activity: undefined };
 }
 
@@ -444,6 +446,8 @@ export interface PendingTask {
   title: string;
   question: string;
   options: string[];
+  /** Unset for a question asked before the time was recorded. */
+  asked_at?: string;
   held: boolean;
 }
 export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
@@ -459,6 +463,7 @@ export function pendingTasks(all: TaskRow[], now = Date.now()): PendingTask[] {
       question: r.question!,
       question_id: taskQuestionId(r),
       options: [...new Set([...(r.options ?? []), RETRY, HOLD])],
+      asked_at: r.asked_at,
       held: r.answer?.choice === HOLD,
     }));
 }
@@ -505,7 +510,7 @@ export function decideTask(path: string, id: string, choice: string, custom = fa
     const c = choice.trim();
     if (custom ? !c || c.length > 2000 : !allowed.includes(c)) throw new Error(`invalid choice: ${c.slice(0, 80)}`);
     const answer = { choice: c, at: new Date().toISOString(), by };
-    store.append(historyPath(path), { id, question: r.question, options: allowed, ...answer });
+    store.append(historyPath(path), { id, question: r.question, options: allowed, ...(r.asked_at ? { asked_at: r.asked_at } : {}), ...answer });
     if (r.for && c === LEAVE) return { ...r, ball: "theirs" as Ball, follow_up_at: new Date(Date.parse(answer.at) + FOLLOW_UP_MS).toISOString(), question: undefined, options: undefined, answer: undefined, note: `${r.for} 宛: 相手ボールのまま` };
     return { ...r, answer };
   });
@@ -990,7 +995,7 @@ export function closeEnded(rows: TaskRow[], ended: (r: TaskRow) => boolean, note
   const blocker = (r: TaskRow) => (answeredQuestion(r) ? r.id + " has an answer to act on" : closeBlocker(next, r.id));
   // Closing a linked member can release its primary, so repeat until nothing moves.
   for (let r: TaskRow | undefined; (r = candidates().find((x) => !blocker(x))); ) {
-    next[next.indexOf(r)] = { ...r, ball: "done", blocked_on: undefined, follow_up_at: undefined, question: undefined, question_id: undefined, options: undefined, answer: undefined, note: `${note}: ${r.url}`, synced_at: now };
+    next[next.indexOf(r)] = { ...r, ball: "done", blocked_on: undefined, follow_up_at: undefined, question: undefined, question_id: undefined, asked_at: undefined, options: undefined, answer: undefined, note: `${note}: ${r.url}`, synced_at: now };
     done.push(r.id);
   }
   return { rows: next, done, held: candidates().map((r) => ({ id: r.id, why: blocker(r)! })) };
@@ -1183,7 +1188,7 @@ if (import.meta.main) {
       if (r.wait_for && r.wait_for !== wait && !v.note?.trim()) throw new Error("--note must document " + r.wait_for + " evidence");
       return { ...r, ...(axis ? { axis } : {}), ...(v.title ? { title: v.title.slice(0, 200) } : {}), ...withLinks(r, v.link), ball,
       wait_for: wait, ...(ball === "theirs" && !wait ? backoffFollowUp(r, fu!) : { follow_up_at: fu, followed_activity: undefined, follow_ups: undefined }),
-      note: v.note ?? r.note, question: undefined, question_id: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() };
+      note: v.note ?? r.note, question: undefined, question_id: undefined, asked_at: undefined, options: undefined, answer: undefined, recorded_at: new Date().toISOString() };
     }, { seen: v.seen, cover: true, closing: ball === "done" });
     console.log(`recorded\t${id}\t${ball}`);
     process.exit(0);

@@ -508,6 +508,7 @@ export const historyPath = (ledger: string) => join(dirname(ledger), "authored_d
 export interface HistoryEntry extends Decision {
   url: string;
   options: string[];
+  asked_at?: string;
 }
 export function readHistory(path = AUTHORED_LEDGER): HistoryEntry[] {
   try {
@@ -695,7 +696,7 @@ export function decide(path: string, url: string, head: string, choice: string, 
   const a: Decision = { head, question: q.reason, choice, at: new Date().toISOString(), by };
   dec[url] = intent ? { ...a, closing: { ...intent, options: q.options } } : a;
   writeMap(decisionPath(path), dec);
-  store.append(historyPath(path), { ...a, url, options: allowed });
+  store.append(historyPath(path), { ...a, url, options: allowed, asked_at: q.at });
   delete d[url];
   writeMap(dispatchPath(path), d);
   // Hold means "wait on others at this head": park it so it leaves the decide tab and comes back on a push or review.

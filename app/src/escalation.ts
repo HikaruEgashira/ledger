@@ -109,7 +109,7 @@ function search(query: string): Event & { event: "search" } {
   return e;
 }
 
-const week = (iso: string) => {
+export const week = (iso: string) => {
   const d = new Date(iso);
   d.setUTCHours(0, 0, 0, 0);
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));

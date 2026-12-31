@@ -41,6 +41,7 @@ export function schema(db: Database): Database {
     CREATE TABLE IF NOT EXISTS worker_sessions (session_id TEXT PRIMARY KEY, links TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS threads (url TEXT PRIMARY KEY, id TEXT NOT NULL, source TEXT NOT NULL, scope TEXT, messages TEXT NOT NULL, activity TEXT NOT NULL, fetched_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_load (time INTEGER PRIMARY KEY, load1 REAL NOT NULL, cores INTEGER NOT NULL, cpu REAL NOT NULL, speed_limit INTEGER);
+    CREATE TABLE IF NOT EXISTS gh_rate_hourly (hour TEXT PRIMARY KEY, core_min INTEGER, graphql_min INTEGER, http_403 INTEGER NOT NULL DEFAULT 0, http_429 INTEGER NOT NULL DEFAULT 0, other INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS host_load_top (time INTEGER NOT NULL, rank INTEGER NOT NULL, name TEXT NOT NULL, pct REAL NOT NULL, PRIMARY KEY (time, rank));
   `);
   migrate(db, ensureTable);

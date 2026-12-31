@@ -1,6 +1,8 @@
 // Ledger serialization, time, and lock helpers (stable serialization for digests and output).
 import { isDeepStrictEqual } from "node:util";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { recordLimitHits } from "./gh-rate.ts";
 
 export class ReviewCtlError extends Error {}
 
@@ -42,7 +44,9 @@ export function exec(
     env: opts.env,
     maxBuffer: 256 * 1024 * 1024,
   });
-  return { code: r.exitCode ?? 1, stdout: r.stdout.toString(), stderr: r.stderr.toString(), timedOut: !!r.exitedDueToTimeout };
+  const out = { code: r.exitCode ?? 1, stdout: r.stdout.toString(), stderr: r.stderr.toString(), timedOut: !!r.exitedDueToTimeout };
+  if (out.code !== 0 && basename(cmd[0] ?? "") === "gh") recordLimitHits(out.stderr);
+  return out;
 }
 
 /** Microseconds since the epoch (ledger timestamps keep 6 fractional digits). */

@@ -1,5 +1,6 @@
 // GitHub API budget: the user's 5000/h REST and GraphQL limits are shared with every other session and tool on the
 // same token, so workers start only while they fit in what is left. Reading /rate_limit costs nothing against it.
+import { recordRemaining } from "./gh-rate.ts";
 import { localConfig } from "./org.ts";
 import { exec } from "./util.ts";
 
@@ -41,6 +42,12 @@ function parse(code: number, stdout: string): Limits | null {
     ? { core: data.core, graphql: data.graphql } : null;
 }
 
+/** Keeps a reading for the TTL and in the hourly record; an unreadable limit is cached but not recorded. */
+function remember(gh: string, at: number, limits: Limits | null): void {
+  cached = { gh, at, limits };
+  if (limits) recordRemaining(limits.core.remaining, limits.graphql.remaining, at);
+}
+
 export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path ?? "gh"): Limits | null {
   if (fresh(gh, now)) return cached!.limits;
   let limits: Limits | null = null;
@@ -48,7 +55,7 @@ export function fetchLimits(now = Date.now(), gh: string = localConfig().gh_path
     const r = exec(command(gh), { timeoutMs: TIMEOUT_MS });
     limits = parse(r.code, r.stdout);
   } catch {}
-  cached = { gh, at: now, limits };
+  remember(gh, now, limits);
   return limits;
 }
 
@@ -67,7 +74,7 @@ export async function refreshLimits(gh: string = localConfig().gh_path ?? "gh"):
     limits = parse(code, out);
   } catch {}
   probe = null;
-  cached = { gh, at: Date.now(), limits };
+  remember(gh, Date.now(), limits);
 }
 
 export const LIMITS_UNKNOWN = "GitHub rate limit unavailable";
