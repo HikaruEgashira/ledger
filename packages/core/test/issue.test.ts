@@ -32,3 +32,25 @@ test("an event without the factory state keeps the stored one, and labels change
   assert.equal(next.status, "in_progress");
   assert.deepEqual(next.live.labels, ["factory:paused", "done:pr-1"]);
 });
+
+
+test("native duplicate never gets a completed_at on its Issue row or card", () => {
+  const closed_at = "2026-01-02T00:00:00Z";
+  for (const [reason, expected] of [["duplicate", "closed"], ["not_planned", "closed"], ["completed", "completed"]]) {
+    const event = {issue:{number:1, state:"closed", state_reason:reason, labels:[], closed_at},
+      repository:{full_name:"org/repo"}, conclusion:"closed"};
+    const row = applyIssue(null, event, closed_at, () => null);
+    assert.equal(row.status, expected);
+    assert.equal(row.completed_at, expected === "completed" ? closed_at : null);
+    assert.equal(row.history.at(-1).status, expected);
+    assert.equal(toIssueCard(row).status, expected);
+    assert.equal(toIssueCard(row).completed_at, row.completed_at);
+  }
+  const event = {issue:{number:1,state:"closed",state_reason:"duplicate",labels:["done:pr-1"],closed_at,
+    updated_at:"t2"}, repository:{full_name:"org/repo"},conclusion:"closed"};
+  const previous = applyIssue(null,{...event,issue:{...event.issue,state_reason:"completed",updated_at:"t1"}},closed_at,()=>null);
+  assert.equal(previous.completed_at,closed_at);
+  const corrected = applyIssue(previous,event,closed_at,()=>null);
+  assert.equal(corrected.status,"closed");
+  assert.equal(corrected.completed_at,null);
+});

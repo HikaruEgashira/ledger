@@ -54,7 +54,7 @@ def FactoryState.onHold (f : FactoryState) : Bool := f.paused || f.held || f.blo
 def issueStage (i : IssueLike) : IssueStage :=
   let f := i.factory
   if i.state == "closed" then
-    (if i.stateReason == some "not_planned" || f.intake == some .duplicate then .closed else .completed)
+    (if i.stateReason == some "not_planned" || i.stateReason == some "duplicate" || f.intake == some .duplicate then .closed else .completed)
   else if f.evidence then .verifying
   else if f.onHold then .human_required
   else if f.intake == some .backlog then .backlog
@@ -97,5 +97,10 @@ theorem held_reads_as_paused (i : IssueLike) :
     issueStage { i with factory := { i.factory with held := true } } =
       issueStage { i with factory := { i.factory with paused := true } } := by
   simp [issueStage, FactoryState.onHold]
+
+/-- Spec C5: a native GitHub duplicate closure is not completed work. -/
+theorem duplicate_closed (i : IssueLike) (hclosed : i.state = "closed")
+    (hduplicate : i.stateReason = some "duplicate") : issueStage i = .closed := by
+  simp [issueStage, hclosed, hduplicate]
 
 end Formal
