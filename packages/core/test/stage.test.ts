@@ -16,6 +16,7 @@ test("the stage follows the stored factory state and the close reason", () => {
   assert.equal(stage({ evidence: true, held: true }), "verifying");
   assert.equal(stage({ evidence: true }, { state: "closed", state_reason: "completed" }), "completed");
   assert.equal(stage({}, { state: "closed", state_reason: "not_planned" }), "closed");
+  assert.equal(stage({}, { state: "closed", state_reason: "duplicate" }), "closed");
   assert.equal(stage({ intake: "duplicate" }, { state: "closed", state_reason: "completed" }), "closed");
   assert.equal(ISSUE_STAGES.length, 8);
 });

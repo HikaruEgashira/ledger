@@ -32,3 +32,12 @@ test("an event without the factory state keeps the stored one, and labels change
   assert.equal(next.status, "in_progress");
   assert.deepEqual(next.live.labels, ["factory:paused", "done:pr-1"]);
 });
+
+test("an Issue closed as a duplicate on GitHub is closed, not completed work", () => {
+  const close = (state_reason, factory = {}) => applyIssue(null, {conclusion: "closed", repository: {full_name: "org/repo"},
+    issue: {number: 1, state: "closed", state_reason, factory, closed_at: "2026-01-02T00:00:00Z"}}, "now", () => null);
+  for (const row of [close("duplicate"), close("not_planned"), close("completed", {intake: "duplicate"})])
+    assert.deepEqual([row.status, row.completed_at], ["closed", null]);
+  for (const reason of ["completed", null])
+    assert.deepEqual([close(reason).status, close(reason).completed_at], ["completed", "2026-01-02T00:00:00Z"]);
+});
