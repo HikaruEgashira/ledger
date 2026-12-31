@@ -13,6 +13,7 @@ test("the stage follows the factory labels and the close reason", () => {
   assert.equal(stage(["done:pr-12"]), "verifying");
   assert.equal(stage([], { state: "closed", state_reason: "completed" }), "completed");
   assert.equal(stage([], { state: "closed", state_reason: "not_planned" }), "closed");
+  assert.equal(stage([], { state: "closed", state_reason: "duplicate" }), "closed");
   assert.equal(issueStage({ state: "open", labels: ["Factory:Queued"] }), "queued");
   assert.equal(ISSUE_STAGES.length, 8);
 });

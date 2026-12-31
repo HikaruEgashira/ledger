@@ -12,19 +12,19 @@ def VOCAB : List String :=
    "factory:tracking", "factory:in-progress", "factory:queued", "ready-for-doing", "factory:duplicate",
    "factory:held", "Factory:Paused"]
 def STATES : List String := ["open", "closed"]
-def REASONS : List (Option String) := [none, some "not_planned", some "completed"]
+def REASONS : List (Option String) := [none, some "not_planned", some "completed", some "duplicate"]
 
 def labelsOfMask (mask : Nat) : List String :=
   (VOCAB.zipIdx.filter fun (_, i) => (mask >>> i) % 2 == 1).map (·.1)
 
 def stageIndex (s : IssueStage) : Nat := (ISSUE_STAGES.idxOf s)
 
-/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 3], labels = labelsOfMask (r / 6). -/
+/-- Row r: state = STATES[r % 2], reason = REASONS[(r / 2) % 4], labels = labelsOfMask (r / 8). -/
 def stageTable : String := Id.run do
   let mut out := ""
-  for r in [0:(2 ^ VOCAB.length) * 6] do
-    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 3]!,
-                           labels := labelsOfMask (r / 6) }
+  for r in [0:(2 ^ VOCAB.length) * 8] do
+    let i : IssueLike := { state := STATES[r % 2]!, stateReason := REASONS[(r / 2) % 4]!,
+                           labels := labelsOfMask (r / 8) }
     out := out ++ toString (stageIndex (issueStage i))
   return out
 
@@ -192,7 +192,7 @@ def main : IO Unit := do
   IO.println <| "{\n" ++ ",\n".intercalate [
     "  \"vocab\": " ++ arr VOCAB,
     "  \"states\": " ++ arr STATES,
-    "  \"reasons\": [null, \"not_planned\", \"completed\"]",
+    "  \"reasons\": [null, \"not_planned\", \"completed\", \"duplicate\"]",
     "  \"issue_stages\": " ++ arr (ISSUE_STAGES.map IssueStage.name),
     "  \"stage_table\": " ++ q stageTable,
     "  \"stored_stage_table\": " ++ q storedTable,

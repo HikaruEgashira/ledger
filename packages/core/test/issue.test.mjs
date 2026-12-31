@@ -16,3 +16,12 @@ test("issue snapshots reject stale events and project stored labels on open rows
   assert.equal(withStoredLabels(done, ["factory:held"], blocker), done);
   assert.equal(done.history.length, 2);
 });
+
+test("an Issue closed as a duplicate on GitHub is closed, not completed work", () => {
+  const close = (state_reason, labels = []) => applyIssue(null, {conclusion: "closed", repository: {full_name: "org/repo"},
+    issue: {number: 1, state: "closed", state_reason, labels, closed_at: "2026-01-02T00:00:00Z"}}, "now", () => null);
+  for (const row of [close("duplicate"), close("not_planned"), close("completed", ["factory:duplicate"])])
+    assert.deepEqual([row.status, row.completed_at], ["closed", null]);
+  for (const reason of ["completed", null])
+    assert.deepEqual([close(reason).status, close(reason).completed_at], ["completed", "2026-01-02T00:00:00Z"]);
+});

@@ -39,7 +39,8 @@ def issueStage (i : IssueLike) : IssueStage :=
   let ls := i.labels.map lower
   let has := fun (l : String) => ls.contains l
   if i.state == "closed" then
-    (if i.stateReason == some "not_planned" || has "factory:duplicate" then .closed else .completed)
+    (if i.stateReason == some "not_planned" || i.stateReason == some "duplicate" || has "factory:duplicate"
+     then .closed else .completed)
   else if ls.any isDoneLabel then .verifying
   else if has "factory:paused" || has "factory:blocked" || has "needs-info" then .human_required
   else if has "factory:backlog" || has "improvement:observation" then .backlog

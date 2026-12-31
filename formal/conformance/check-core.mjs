@@ -15,14 +15,14 @@ const labelsOf = (mask) => model.vocab.filter((_, i) => (mask >> i) & 1);
 
 assert.deepEqual([...ISSUE_STAGES], model.issue_stages, "ISSUE_STAGES order");
 let table = "";
-for (let r = 0; r < (1 << model.vocab.length) * 6; r++) {
-  const stage = issueStage({ state: model.states[r % 2], state_reason: model.reasons[Math.floor(r / 2) % 3],
-    labels: labelsOf(Math.floor(r / 6)) });
+for (let r = 0; r < (1 << model.vocab.length) * 2 * model.reasons.length; r++) {
+  const stage = issueStage({ state: model.states[r % 2], state_reason: model.reasons[Math.floor(r / 2) % model.reasons.length],
+    labels: labelsOf(Math.floor(r / (2 * model.reasons.length))) });
   table += ISSUE_STAGES.indexOf(stage);
 }
 const diff = [...table].findIndex((c, i) => c !== model.stage_table[i]);
 assert.equal(diff, -1, `issueStage differs from the Lean model at row ${diff}: ` + JSON.stringify({
-  state: model.states[diff % 2], state_reason: model.reasons[Math.floor(diff / 2) % 3], labels: labelsOf(Math.floor(diff / 6)),
+  state: model.states[diff % 2], state_reason: model.reasons[Math.floor(diff / 2) % model.reasons.length], labels: labelsOf(Math.floor(diff / (2 * model.reasons.length))),
   core: ISSUE_STAGES[table[diff]], lean: ISSUE_STAGES[model.stage_table[diff]] }));
 assert.equal(table.length, model.stage_table.length);
 assert.deepEqual([...ACTIVE_STATUSES], model.active_statuses, "ACTIVE_STATUSES");

@@ -12,7 +12,7 @@ export interface IssueLike {
 
 export function issueStage(issue: IssueLike): IssueStage {
   const labels = new Set((issue.labels ?? []).map((l) => String((typeof l === "object" && l !== null ? l.name : l) ?? l).toLowerCase()));
-  if (issue.state === "closed") return issue.state_reason === "not_planned" || labels.has("factory:duplicate") ? "closed" : "completed";
+  if (issue.state === "closed") return issue.state_reason === "not_planned" || issue.state_reason === "duplicate" || labels.has("factory:duplicate") ? "closed" : "completed";
   if ([...labels].some((l) => l.startsWith("done:"))) return "verifying";
   if (labels.has("factory:paused") || labels.has("factory:blocked") || labels.has("needs-info")) return "human_required";
   if (labels.has("factory:backlog") || labels.has("improvement:observation")) return "backlog";
