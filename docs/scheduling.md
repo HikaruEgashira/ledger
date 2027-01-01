@@ -7,7 +7,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 - `app/src/lib/cadence.ts` は、同期したスレッドにある人のメッセージを、設定した `timezone`（既定は UTC）の時刻ごとに数える。平日と週末は分けて数え、`task_self_authors` の発言は除く。
 - 間隔は「base × ピーク時の頻度 ÷ 現在の時刻の頻度」で決まり、base（`--interval`、既定 60 秒）以上、5 分（`app/src/server.ts` の `MAX_LOOP_MS`）以下に収める。base 自体も上限を超えない。
 - 各時刻の頻度は前後の時刻と疑似イベント 1 件でならす。プロファイルは 1 時間ごとに作り直す。
-- この間隔に従うのは、authored PR の同期ループ、delivery の照合ループ、security・monitor・merge・deployment・nudge・ログ取り込みを回すループである。monitor は台帳の merge commit と GitHub の MERGED 記録が一致した配信追跡中の PR を再取得しない。リリース結果は delivery が引き続き照合する。間隔は次の巡回までの待ち時間で、処理時間や取得障害、起動枠の待ち時間は含まない。
+- この間隔に従うのは、authored PR の同期ループ、delivery の照合ループ、security・monitor・merge・deployment・ログ取り込みを回すループである。monitor は台帳の merge commit と GitHub の MERGED 記録が一致した配信追跡中の PR を再取得しない。リリース結果は delivery が引き続き照合する。間隔は次の巡回までの待ち時間で、処理時間や取得障害、起動枠の待ち時間は含まない。
 - monitor は CI が pending の PR、同期が古い PR の順に 25 件ずつ取得し、そのつど台帳とキャッシュへ保存する。障害や再起動で途切れても取得済みの結果は残り、次の巡回は同期が古い PR から続ける。
 
 ## 定期ジョブ

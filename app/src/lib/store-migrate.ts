@@ -27,7 +27,6 @@ export const LEGACY: Record<string, [string, Shape]> = {
   "logs/authored-decisions.json": ["authored_decision_state", "map"],
   "logs/authored-dispatched.json": ["authored_dispatched", "map"],
   "logs/authored-parked.json": ["authored_parked", "map"],
-  "nudges.json": ["nudges", "map"],
   "logs/task-sync-keywords.json": ["task_sync_keywords", "doc"],
   "logs/task-sync-watermark.json": ["task_sync_watermark", "doc"],
   "logs/security-escalations-seen.json": ["security_escalations_seen", "doc"],

@@ -81,10 +81,6 @@ launchd_label_prefix = "com.example"
 # task_stale_days = 7
 # Time zone for at_hour jobs and the poll cadence; default UTC.
 # timezone = "Asia/Tokyo"
-# Optional: tell enrolled authors what to do on PRs waiting on them (conflicts, red CI, change requests, open threads).
-# nudge_authors = ["teammate-login"]
-# nudge_interval_hours = 24
-# nudge_app = "example-org/write"  # defaults to authored_auto_merge_app
 # Optional: coexist with another reviewer of the same login (e.g. a remote ledger).
 # direct_requests = false skips intake of direct review requests; exclude_reviewers keeps the
 # scope poller off PRs that request or already have a review from these logins;

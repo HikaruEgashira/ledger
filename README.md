@@ -22,7 +22,7 @@ PR の完了条件は承認やマージではありません。レビュー時�
 
 ![全体フロー](docs/images/overview.svg)
 
-レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認・nudge に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
+レビュー依頼の PR は次の status を進みます（`packages/core/src/pr.ts`）。merge 前の行は head の更新・draft 化・CI の完了・オーナーの回答で `queued` に戻り、以前の判断は無効になります。機械的な取り込みは `candidate` に止まり、agent が担当かを判断した記録（`relevance`）のある行だけがレビュー・承認・merge・デプロイ承認に進みます（`formal/Formal/Review.lean` `review_needs_relevance`）。
 
 すべての status と遷移は [レビュー行の状態遷移](docs/review-state-machine.md) にまとめています。
 
