@@ -1,10 +1,11 @@
+import { STATE_ROOT } from "./lib/paths.ts";
 import { afterAll, describe, expect, it, test } from "bun:test";
 import { createServer } from "node:net";
 import * as store from "./lib/store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authDiagnostic, accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
+import { argv, authDiagnostic, accessEnv, CONFIG_PAUSE_MS, GH_RATE_PAUSE_MS, conflicting, undecided, exitPath, pausedUntil, providerPausePath, providerPausedUntil, queuePath, rateLimitPath, readQueue, recordExit, reviewPrompt, tick } from "./queue.ts";
 import { BACKOFF_MS, ciKey, launchFailed, concurrency, MAX_ATTEMPTS, MAX_REVIVALS, plan, RATE_LIMIT_FALLBACK_MS, rateLimitUntil, resumeArgs, settleExits, scopeExcluder, takenByOther, targets, type Queue, type Target } from "./queue.ts";
 import { probeRunners } from "./lib/worker.ts";
 import { readWorkerReadiness, writeWorkerReadiness } from "./lib/token-sso.ts";
@@ -810,6 +811,11 @@ describe("launch failures", () => {
 test("review prompt reads the skill from the repo instead of a slash command", () => {
   expect(reviewPrompt("/review-ledger-prs Process once.")).toBe(`Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and follow it. Process once.`);
   expect(reviewPrompt("Process once.")).toBe(`Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and follow it. Process once.`);
+});
+
+test("a review is told the absolute path its evidence goes to, which is where record reads it", () => {
+  const job = { url: "https://github.com/acme/app/pull/7", scope: "direct", head: "h", updated: "u", priority: 50, state: "running", attempts: 1, enqueued_at: "2026-01-01T00:00:00Z", requested: true } as never;
+  expect(argv("/tmp", job, { worker_command: ["codex", "exec", "Process once."] }).at(-1)).toContain(join(STATE_ROOT, "review-artifacts/acme--app--7.json"));
 });
 
 describe("cancelled checks", () => {

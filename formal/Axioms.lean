@@ -129,3 +129,18 @@ import Formal
 #print axioms Formal.Task.stuck_only_done
 
 #print axioms Formal.Group.close_requires_clear_group
+#print axioms Formal.Action.unstable_blocks_iff
+#print axioms Formal.Action.gated_red_approves
+#print axioms Formal.Start.start_iff
+#print axioms Formal.Start.host_iff
+#print axioms Formal.Start.start_bounded
+#print axioms Formal.Start.trigger_lifts
+#print axioms Formal.Start.limit_never_blocks
+#print axioms Formal.Start.handoff_escalates
+#print axioms Formal.Start.gap_handoff_waits
+#print axioms Formal.Start.unchanged_bounded
+#print axioms Formal.Start.owed_review_starts
+#print axioms Formal.Start.first_review_starts
+#print axioms Formal.Start.slots_bound
+#print axioms Formal.Start.owed_review_revives
+#print axioms Formal.Start.gap_spent_review_stays

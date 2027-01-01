@@ -5,6 +5,30 @@
   },
   "ledger": [
     {
+      "code": "packages/core/src/start.ts",
+      "symbols": ["START_HOLDS", "HOST_HOLDS", "startHold", "hostHold", "unchangedHold", "runsEscalated", "revivable", "MAX_REVIVALS", "pickStarts"],
+      "lean": "Formal/Start.lean",
+      "theorems": ["startHold", "hostHold", "unchangedHold", "runsEscalated", "revivable", "pickStarts", "owed_review_starts", "limit_never_blocks"]
+    },
+    {
+      "code": "app/src/queue.ts",
+      "symbols": ["startHold", "hostHold", "runsEscalated", "providerHolds", "pickStarts", "revivable"],
+      "lean": "Formal/Start.lean",
+      "theorems": ["start_iff", "host_iff", "limit_never_blocks", "first_review_starts"]
+    },
+    {
+      "code": "app/src/lib/run-budget.ts",
+      "symbols": ["runBrakes", "unchangedHold"],
+      "lean": "Formal/Start.lean",
+      "theorems": ["start_bounded", "trigger_lifts", "unchanged_bounded"]
+    },
+    {
+      "code": "packages/core/src/review-action.ts",
+      "symbols": ["mergeBlocks"],
+      "lean": "Formal/Action.lean",
+      "theorems": ["stateBlock", "unstable_blocks_iff", "gated_red_approves"]
+    },
+    {
       "code": "app/src/authored-prs.ts",
       "symbols": ["checkSummary", "suppressCi"],
       "lean": "Formal/Authored.lean",

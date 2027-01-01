@@ -13,7 +13,7 @@ import { doc, updateMap } from "../../app/src/lib/store.ts";
 import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
 import { backlogHeld } from "../../app/src/delivery-work.ts";
 import { readRuns, runGate, runPolicy } from "../../app/src/lib/run-budget.ts";
-import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHold, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
+import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHolds, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { activityMs, groups, issuePath, readTasks, taskTargets, unsourcedTasks, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
 
@@ -104,6 +104,10 @@ function scan(hours: number) {
   const queue = readQueue(root);
   const byMember = queueByMember(queue), reported = new Set<Job>();
   const cfg = localConfig(), checks = readWorkerReadiness(root).runners;
+  const providerPaused = (job: Job) => {
+    const { until, label } = providerHolds(root, job, now, cfg, checks);
+    return label.provider_pause === "provider_rate_limit" && !until.deny_list && !until.preflight && now < until.provider_pause;
+  };
   const runs = readRuns(root, now), gate = runGate(runs, runPolicy(cfg), now);
   const backlog = backlogHeld(runs, now, Object.values(queue).filter(j => j.kind === "delivery"));
   const running = Object.values(queue).filter(j => j.state === "running" && j.pid && pidAlive(j.pid));
@@ -131,7 +135,7 @@ function scan(hours: number) {
     }
     const job = byMember.get(key);
     if (Object.hasOwn(held,key) || !stalled(job,item.since,now,hours*3600000)) continue;
-    if (job?.state === "waiting" && (paused || gate(job) || providerHold(root, job, now, cfg, checks) === "provider_rate_limit" ||
+    if (job?.state === "waiting" && (paused || gate(job) || providerPaused(job) ||
         (backlog && job.scope === "delivery-backlog") || running.length >= CONCURRENCY ||
         (job.kind && running.filter(j => j.kind === job.kind).length >= (job.kind === "delivery" ? 1 : AUTHORED_CONCURRENCY)))) continue;
     if (job && reported.has(job)) continue;

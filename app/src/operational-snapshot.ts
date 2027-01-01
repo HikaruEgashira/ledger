@@ -5,7 +5,8 @@ import { verifyLocalRecovery } from "./deliveryctl.ts";
 import { parseTime, stableStringify, type Obj as Row } from "./lib/util.ts";
 import type { RunRecord } from "./lib/run-budget.ts";
 import { signedEvidence, type Evidence } from "./operational-receipts.ts";
-import { loadArtifact, unstableExplained } from "./reviewctl/core.ts";
+import { mergeBlocks } from "../../packages/core/src/review-action.ts";
+import { loadArtifact } from "./reviewctl/core.ts";
 import { FAIL_STREAK, results } from "./worker-health.ts";
 
 function lines(text: string | null, transitions = false): Row[] | null {
@@ -83,7 +84,8 @@ export function summarize(prs: Row[], runs: RunRecord[] | null, transitions: Row
     const approved = recordedTime(approval.approved_at);
     const evaluated = recordedTime(gate.evaluated_at);
     const blockers = [gate.failed, gate.pending, gate.unresolved_threads, gate.blocking_findings];
-    const unstableOk = unstableExplained(gate.merge_state, Array.isArray(gate.observed_checks) ? gate.observed_checks : [], gate.failed, gate.pending);
+    const unstableOk = gate.merge_state === "UNSTABLE" && !mergeBlocks({ state: gate.merge_state, failed: gate.failed !== 0, pending: gate.pending !== 0,
+      notGreen: Array.isArray(gate.observed_checks) && gate.observed_checks.some((c: Row) => c.state !== "success") }).state;
     if (approval.write_outcome === "rejected" || gate.change_requested === true ||
         blockers.some((count) => Number.isSafeInteger(count) && count > 0) ||
         gate.mergeable === "CONFLICTING" || (["DIRTY", "BEHIND", "DRAFT", "UNSTABLE"].includes(gate.merge_state) && !unstableOk) ||

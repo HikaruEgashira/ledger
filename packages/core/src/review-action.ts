@@ -55,3 +55,12 @@ export function reviewAction(f: ActionFacts): { action: ReviewAction; path: Acti
   if (nonCi || f.mergeLazy || f.pending) return { action: nonCi ? "review" : "wait_ci", path: "blockers" };
   return { action: "approve", path: "approve" };
 }
+
+export type MergeBlock = "hard" | "lazy" | null;
+/** What GitHub's mergeability and merge state say against a verdict. UNKNOWN is lazy: a later sync resolves it.
+ * UNSTABLE only says some check is not green: once no check blocks the verdict, a remaining gated or advisory one explains it. */
+export function mergeBlocks(f: { mergeable?: string | null; state?: string | null; failed: boolean; pending: boolean; notGreen: boolean }): { mergeable: MergeBlock; state: MergeBlock } {
+  const ready = ["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(f.state ?? "") || (f.state === "UNSTABLE" && !f.failed && !f.pending && f.notGreen);
+  const block = (v?: string | null): MergeBlock => (v === "UNKNOWN" ? "lazy" : "hard");
+  return { mergeable: f.mergeable === "MERGEABLE" ? null : block(f.mergeable), state: ready ? null : block(f.state) };
+}

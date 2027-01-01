@@ -186,6 +186,37 @@ def actionTable : String := String.join <| (List.range (3 * 4096)).map fun k =>
   achar (Action.reviewAction (Action.Facts.mk (bits m 0) (bits m 1) VERDICTS[k % 3]! (bits m 2) (bits m 3) (bits m 4)
     (bits m 5) (bits m 6) (bits m 7) (bits m 8) (bits m 9) (bits m 10) (bits m 11)))
 
+/-! Start decision; mirrored in check-core.ts. Times are 0 (clear), 1 (= now, just ended), 2 (holds), none (endless). -/
+def holdOut : Option Start.Hold → String
+  | none => "-" | some h => toString (Start.HOLDS.idxOf h)
+/-- Row k: bit i of k makes HOLDS[i] hold (endless when i is odd, else until 2); bits 9, 10 = nudge, trigger. -/
+def startTable : String := String.join <| (List.range 2048).map fun k =>
+  holdOut (Start.startHold ⟨fun h => let i := Start.HOLDS.idxOf h
+    if bits k i then (if i % 2 == 1 then none else some 2) else some 1, bits k 9, bits k 10⟩ 1)
+def hostTable : String := String.join <| (List.range 8).map fun k =>
+  match Start.hostHold (fun h => if bits k (Start.HOST_HOLDS.idxOf h) then some 2 else some 1) 1 with
+  | none => "-" | some h => toString (Start.HOST_HOLDS.idxOf h)
+def routeTable : String := String.join <| (List.range 32).map fun k =>
+  if Start.runsEscalated ⟨bits k 0, bits k 1, bits k 2, bits k 3, bits k 4⟩ then "1" else "0"
+def unchangedTable : List String := (List.range 8).map fun s => toString (Start.unchangedHold 60 s)
+def reviveTable : String := String.join <| (List.range 320).map fun k =>
+  let m := k / 5
+  if Start.revivable ⟨bits m 0, bits m 1, bits m 2, bits m 3, bits m 4, bits m 5, k % 5⟩ then "1" else "0"
+/-- Ready lists up to 4 jobs over review / kind 0 / kind 1, kind 0 already running 1, caps 2 and 1, slots 0..4. -/
+def RKINDS : List (Option Nat) := [none, some 0, some 1]
+def readyLists : List (List (Option Nat)) :=
+  let step := fun (xs : List (List (Option Nat))) => xs.flatMap fun l => RKINDS.map fun k => l ++ [k]
+  [[]] ++ step [[]] ++ step (step [[]]) ++ step (step (step [[]])) ++ step (step (step (step [[]])))
+def pickTable : List String := readyLists.flatMap fun l => (List.range 5).map fun s =>
+  String.join ((Start.pickStarts l (fun k => if k = 0 then 1 else 0) (fun k => if k = 0 then 2 else 1) s).map fun
+    | none => "r" | some k => toString k)
+def bchar : Action.Block → String
+  | .no => "-" | .lazy => "l" | .hard => "h"
+/-- mergeable × state × failed, pending, notGreen. -/
+def mergeTable : String := String.join <| [Action.Mergeable.mergeable, .unknown, .other].flatMap fun m =>
+  [Action.MergeState.ready, .unstable, .unknown, .other].flatMap fun s => (List.range 8).map fun k =>
+    bchar (Action.mergeableBlock m) ++ bchar (Action.stateBlock s (bits k 0) (bits k 1) (bits k 2))
+
 def q (s : String) : String := "\"" ++ s ++ "\""
 def arr (xs : List String) : String := "[" ++ ", ".intercalate (xs.map q) ++ "]"
 
@@ -237,6 +268,16 @@ def main : IO Unit := do
     "  \"classify_table\": " ++ q classifyTable,
     "  \"stackof_table\": " ++ arr stackOfTable,
     "  \"action_table\": " ++ q actionTable,
+    "  \"merge_table\": " ++ q mergeTable,
+    "  \"start_holds\": " ++ arr (Start.HOLDS.map Start.Hold.name),
+    "  \"host_holds\": " ++ arr (Start.HOST_HOLDS.map Start.HostHold.name),
+    "  \"start_table\": " ++ q startTable,
+    "  \"host_table\": " ++ q hostTable,
+    "  \"route_table\": " ++ q routeTable,
+    "  \"unchanged_table\": " ++ arr unchangedTable,
+    "  \"max_revivals\": " ++ toString Start.MAX_REVIVALS,
+    "  \"revive_table\": " ++ q reviveTable,
+    "  \"pick_table\": " ++ arr pickTable,
     "  \"release_waiting\": " ++ arr Pr.RELEASE_WAITING,
     "  \"recurrence_ladder\": [" ++ ", ".intercalate (Ladder.RECURRENCE_LADDER.map fun r =>
       "{\"model\": " ++ q r.model ++ ", \"effort\": " ++ q r.effort ++ "}") ++ "]"

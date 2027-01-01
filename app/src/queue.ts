@@ -4,7 +4,7 @@ import { START_AUTHORED } from "./authored-prs.ts";
 import { JUDGE_SKILL, SETTLED } from "./judge-context.ts";
 import { REVIEW_SKILL } from "./review-context.ts";
 import { todoEnv } from "./todos.ts";
-import { stateEnv } from "./lib/paths.ts";
+import { STATE_ROOT, stateEnv } from "./lib/paths.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
 import { setPriority } from "node:os";
@@ -14,7 +14,7 @@ import { escapeRe, localConfig, org, writeApp } from "./lib/org.ts";
 import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
 import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
-import { appendRun, readRuns, runGate, runPolicy, runUsage, type Gate } from "./lib/run-budget.ts";
+import { appendRun, readRuns, NO_HOLD, runBrakes, runPolicy, runUsage } from "./lib/run-budget.ts";
 import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig, type ScopeExcluder } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
@@ -42,15 +42,12 @@ export const AUTHORED_CONCURRENCY = Number.isInteger(localConfig().kind_concurre
 export { BACKOFF_MS, MAX_ATTEMPTS } from "../../packages/core/src/reconcile.ts";
 import { BACKOFF_MS, MAX_ATTEMPTS, freshJob, reconcileJob } from "../../packages/core/src/reconcile.ts";
 import { skillRef } from "./lib/extensions.ts";
-/** Times an exhausted non-task job gets a fresh budget after another worker succeeds (outage recovered). */
-export const MAX_REVIVALS = 3;
+export { MAX_REVIVALS, revivable } from "../../packages/core/src/start.ts";
+import { hostHold, pickStarts, revivable, runsEscalated, startHold, type HoldUntil, type HostHold, type StartHold } from "../../packages/core/src/start.ts";
 export { POLLER_SOURCE } from "../../packages/core/src/review-request.ts";
 
 export type JobState = "waiting" | "running" | "done" | "exhausted";
 
-/** RQ22: a requested review still on the queue owes a verdict even after a clean exit. */
-export const revivable = (j: { state: string; peer_ok?: boolean; exit_code?: number | null; requested?: boolean; kind?: string; revivals?: number }): boolean =>
-  j.kind !== "task" && j.state === "exhausted" && !j.peer_ok && (j.exit_code !== 0 || (!j.kind && !!j.requested)) && (j.revivals ?? 0) < MAX_REVIVALS;
 export interface Job {
   url: string;
   kind?: "authored" | "task" | "triage" | "security" | "judge" | "delivery";
@@ -241,7 +238,8 @@ export function plan(
   limit = CONCURRENCY,
   authoredLimit = AUTHORED_CONCURRENCY,
   startBudget?: (running: number) => number,
-  gate?: Gate,
+  /** Why a job past its backoff must not start now, or null. */
+  gate?: (job: Job) => unknown,
 ): { queue: Queue; start: Job[] } {
   const iso = new Date(now).toISOString();
   const want = new Map(wanted.map((t) => [t.url, t]));
@@ -286,15 +284,13 @@ export function plan(
   }
   const running = Object.values(next).filter((j) => j.state === "running").length;
   const ready = Object.values(next)
-    .filter((j) => j.state === "waiting" && (!j.next_at || Date.parse(j.next_at) <= now) && !gate?.(j))
+    .filter((j) => j.state === "waiting" && !startHold({ until: { ...NO_HOLD, backoff: j.next_at ? Date.parse(j.next_at) : 0 }, nudge: false, trigger: false }, now) && !gate?.(j))
     // Someone waits on a requested job, so it starts before any backlog (e.g. a mass re-judge).
     .sort((a, b) => Number(!!b.requested) - Number(!!a.requested) || a.priority - b.priority || a.enqueued_at.localeCompare(b.enqueued_at));
   // Own-PR responders and work-tool task workers each get their own cap.
   const busy: Record<string, number> = {};
   for (const j of Object.values(next)) if (j.state === "running" && j.kind) busy[j.kind] = (busy[j.kind] ?? 0) + 1;
-  const candidates = ready
-    .filter((j) => !j.kind || (busy[j.kind] = (busy[j.kind] ?? 0) + 1) <= (j.kind === "delivery" ? Math.min(1, authoredLimit) : authoredLimit))
-    .slice(0, Math.max(0, limit - running));
+  const candidates = pickStarts(ready, busy, (kind) => (kind === "delivery" ? Math.min(1, authoredLimit) : authoredLimit), limit - running);
   const start = candidates.length && startBudget ? candidates.slice(0, startBudget(running)) : candidates;
   for (const j of start) {
     j.state = "running";
@@ -371,7 +367,8 @@ const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
 /** The escalate runner takes a job a worker handed off, and every job's last attempt unless it is at its usage limit. */
-export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || (job.attempts >= MAX_ATTEMPTS && !job.own_runner));
+export const escalated = (job: Job, cfg: Record<string, any>): boolean => 
+  runsEscalated({ configured: !!cfg.worker_commands?.escalate, handedOff: !!job.escalate, last: job.attempts >= MAX_ATTEMPTS, sameRunner: false, limited: !!job.own_runner });
 const jobCommand = (job: Job, cfg: Record<string, any>) => commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
 export function argv(root: string, job: Job, config = localConfig(join(root, "config/config.toml"))): string[] {
   const esc = escalated(job, config);
@@ -409,9 +406,12 @@ export function argv(root: string, job: Job, config = localConfig(join(root, "co
     : "";
   // The escalate runner is the last stop for a review: it decides, never passes the PR on.
   const last = esc ? " You are the escalation runner: settle every escalation reason yourself and end with approve or request-changes." : "";
+  // Absolute: a worker reading the PR's own clone otherwise resolves review-artifacts/ there.
+  const [owner, repo, , number] = new URL(job.url).pathname.slice(1).split("/");
+  const evidence = ` Write this review's evidence to ${join(STATE_ROOT, "review-artifacts", `${owner}--${repo}--${number}.json`)} and give \`reviewctl record\` that path.`;
   return [
     ...command.slice(0, -1),
-    reviewPrompt(command.at(-1)!) + mode + edit + last + " The skill, the ledger row, the live PR, its open threads and the diff follow when they could be collected. Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + mode + edit + last + evidence + " The skill, the ledger row, the live PR, its open threads and the diff follow when they could be collected. Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 
@@ -673,12 +673,12 @@ const SECURITY_SCRIPT = '"$QUEUE_BUN" "$QUEUE_SECURITY" authorize "$QUEUE_URL" "
 const WORKER_NICE = 10;
 let lastGithubBlock: string | null = null;
 function startBudget(root: string, running: number, now: number, cfg: Record<string, any>): number {
-  if (!readWorkerReadiness(root).ready) return 0;
   // Shared GitHub failures and failures with no known provider hold all starts.
-  if (now < pausedUntil(root)) return 0;
+  const until: HoldUntil<HostHold> = { not_ready: readWorkerReadiness(root).ready ? 0 : Infinity, host_paused: pausedUntil(root), github_budget: 0 };
+  if (hostHold(until, now)) return 0;
   // GitHub's per-user limit is shared with other sessions: start only the workers that fit in what is left.
   const gh = githubBudget(running, now, cfg);
-  if (gh.starts === 0) {
+  if (hostHold({ ...until, github_budget: gh.starts === 0 ? Infinity : 0 }, now)) {
     const until = gh.until ? new Date(gh.until).toISOString() : "";
     if (lastGithubBlock !== until) console.log(JSON.stringify({ event: "GITHUB_BUDGET_BLOCKED", reason: gh.reason, until }));
     lastGithubBlock = until;
@@ -688,24 +688,27 @@ function startBudget(root: string, running: number, now: number, cfg: Record<str
 
 /** A usage limit can last days; a last attempt no worker handed off runs on its own runner meanwhile. A hand-off waits for the stronger one. */
 function ownRunner(root: string, job: Job, now: number, cfg: Record<string, any>): boolean {
-  if (job.escalate || !escalated({ ...job, own_runner: false }, cfg)) return false;
+  if (!escalated({ ...job, own_runner: false }, cfg)) return false;
   const esc = runnerFor(commandFor(cfg, "escalate")).name;
-  if (runnerFor(commandFor(cfg, job.kind ?? "review")).name === esc) return false;
   const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, esc), {});
-  return pause.reason === "provider_rate_limit" && now < Date.parse(pause.until ?? "");
+  return !runsEscalated({ configured: true, handedOff: !!job.escalate, last: job.attempts >= MAX_ATTEMPTS,
+    sameRunner: runnerFor(commandFor(cfg, job.kind ?? "review")).name === esc,
+    limited: pause.reason === "provider_rate_limit" && now < Date.parse(pause.until ?? "") });
 }
 
-/** plan increments attempts after the gate. Check the command that will actually start, including escalation. */
-export function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
+type ProviderHold = "deny_list" | "preflight" | "provider_pause";
+/** Holds of the runner this start would use. plan increments attempts after the gate, so the next attempt is what is checked. */
+export function providerHolds(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): { until: HoldUntil<ProviderHold>; label: Record<ProviderHold, string> } {
   const next = { ...job, attempts: job.attempts + 1 };
   const command = jobCommand({ ...next, own_runner: ownRunner(root, next, now, cfg) }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
   // The last attempt can use a different runner. Keep the launch-time guard in argv too.
-  if (job.kind === "delivery" && !deliveryArgs(command, job.url, job.members)) return runner.name + "_delivery_deny_list";
-  if (job.kind === "security" && !securityArgs(oneShot(command, ""))) return `${runner.name}_security_deny_list`;
-  if (check && !checks[JSON.stringify(check.cmd)]?.ready) return `${runner.name}_preflight`;
+  const denied = (job.kind === "delivery" && !deliveryArgs(command, job.url, job.members)) || (job.kind === "security" && !securityArgs(oneShot(command, "")));
   const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, runner.name), {});
-  return now < Date.parse(pause.until ?? "") ? pause.reason ?? "provider_rate_limit" : null;
+  return {
+    until: { deny_list: denied ? Infinity : 0, preflight: check && !checks[JSON.stringify(check.cmd)]?.ready ? Infinity : 0, provider_pause: Date.parse(pause.until ?? "") || 0 },
+    label: { deny_list: `${runner.name}_${job.kind}_deny_list`, preflight: `${runner.name}_preflight`, provider_pause: pause.reason ?? "provider_rate_limit" },
+  };
 }
 
 const lastHold = new Map<string, string>();
@@ -746,11 +749,16 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const cfg = localConfig(join(codeRoot, "config/config.toml"));
   const runs = readRuns(root, now);
   const holdBacklog = backlogHeld(runs, now, delivery);
-  const gate = runGate(runs, runPolicy(cfg), now);
+  const brakes = runBrakes(runs, runPolicy(cfg), now);
   const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now, cfg), (j) => logHold(j.url, holdBacklog && (j as Job).scope === "delivery-backlog" ? "delivery_backlog" : providerHold(root, j as Job, now, cfg, checks) ?? gate({ ...j, trigger: triggers.get(j.url) })));
+    (running) => startBudget(root, running, now, cfg), (j) => {
+      const provider = providerHolds(root, j, now, cfg, checks), run = brakes({ ...j, trigger: triggers.get(j.url) });
+      const until: HoldUntil<StartHold> = { backoff: 0, delivery_backlog: holdBacklog && j.scope === "delivery-backlog" ? Infinity : 0, ...provider.until, ...run.until };
+      const hold = startHold({ ...run, until }, now);
+      return logHold(j.url, hold && hold in provider.label ? provider.label[hold as ProviderHold] : hold);
+    });
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;
