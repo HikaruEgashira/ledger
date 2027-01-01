@@ -292,7 +292,8 @@ export function commandRecord(args: Args): void {
     writeLedger(args.ledger, rows);
     return row.decision;
   });
-  printJson(decision);
+  // Name what was read: an older file left at this path looks the same as a fresh one.
+  printJson({ ...decision, artifact: workPath, reviewed_at: (artifact as Obj).reviewed_at });
 }
 
 export function commandGate(args: Args): void {

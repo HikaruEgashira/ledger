@@ -2,7 +2,7 @@ import { handOff } from "../escalation.ts";
 import { ACTIVE_STATUSES as ACTIVE, ALL_STATUSES as ALL } from "../../../packages/core/src/pr.ts";
 import { configuredOrg, localConfig, org, writeApp } from "../lib/org.ts";
 import { blockingChecks, DEFAULT_REVIEW_AGENTS } from "../../../packages/core/src/review-gate.ts";
-import { reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
+import { mergeBlocks, reviewAction, type ActionPath } from "../../../packages/core/src/review-action.ts";
 import * as store from "../lib/store.ts";
 import {
   existsSync,
@@ -1138,10 +1138,6 @@ export function unreadReply(row: Obj, root = ROOT): boolean {
   return !isBlank(readAt) && !isBlank(row.live?.authorRepliedAt) && parseTime(row.live.authorRepliedAt) > parseTime(readAt);
 }
 
-/** UNSTABLE only says some check is not green. Once no check blocks the verdict, a remaining gated or advisory one explains it. */
-export const unstableExplained = (state: unknown, checks: { state?: string }[], failed: number, pending: number): boolean =>
-  state === "UNSTABLE" && failed === 0 && pending === 0 && checks.some((c) => c.state !== "success");
-
 export function evaluate(
   row: Obj,
   opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj; gated?: string[] } = {},
@@ -1155,8 +1151,6 @@ export function evaluate(
   if (state !== "OPEN") return ["terminal", [`pull request state is ${state || "unknown"}`]];
   const reasons: string[] = [];
   if (!isBlank(live.isDraft)) reasons.push("pull request is draft");
-  if (live.mergeable !== "MERGEABLE")
-    reasons.push(`pull request mergeability is ${live.mergeable || "unknown"}`);
   const checks: Check[] = live.checks || [];
   const confirmedApproval = hasConfirmedApproval(row, live);
   // Confirmed evidence stays valid while refs, CI and review state are unchanged; it never expires by age.
@@ -1168,9 +1162,10 @@ export function evaluate(
     undefined,
     opts.gated ?? approvalGatedChecks(),
   );
-  if (!["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(live.mergeStateStatus) &&
-      !unstableExplained(live.mergeStateStatus, checks, failed.length, pending.length))
-    reasons.push(`pull request merge state is ${live.mergeStateStatus || "unknown"}`);
+  const merge = mergeBlocks({ mergeable: live.mergeable, state: live.mergeStateStatus, failed: failed.length > 0, pending: pending.length > 0,
+    notGreen: checks.some((c) => c.state !== "success") });
+  if (merge.mergeable) reasons.push(`pull request mergeability is ${live.mergeable || "unknown"}`);
+  if (merge.state) reasons.push(`pull request merge state is ${live.mergeStateStatus || "unknown"}`);
   let failedReason: string | null = null;
   const pendingReason = pending.length ? "pending checks: " + pending.join(", ") : null;
   if (failed.length) {
@@ -1211,15 +1206,13 @@ export function evaluate(
     if (artifact.verdict === "escalation" && !["unavailable-evidence", "ambiguous-intent"].includes(artifact.escalation.reason_code))
       incomplete = ["diff", "security", "tests"].filter((f) => artifact.coverage[f] === "incomplete");
   }
-  const lazy = LAZY_MERGE_REASONS;
-  const mergeReasons = reasons.filter((r) => r.startsWith("pull request merge"));
   const { action, path } = reviewAction({
     artifact: artifact !== null,
     integrity: integrity.length > 0,
     verdict: artifact?.verdict ?? "approve",
     draft: !isBlank(live.isDraft),
-    mergeHard: mergeReasons.some((r) => !lazy.has(r)),
-    mergeLazy: mergeReasons.some((r) => lazy.has(r)),
+    mergeHard: merge.mergeable === "hard" || merge.state === "hard",
+    mergeLazy: merge.mergeable === "lazy" || merge.state === "lazy",
     failed: failed.length > 0,
     pending: pending.length > 0,
     changeActive,

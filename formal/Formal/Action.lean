@@ -81,4 +81,39 @@ theorem incident_escalates (f : Facts) (ha : f.artifact = true) (hi : f.integrit
     (hv : f.verdict = .escalation) (hn : f.incident = true) : reviewAction f = .escalation := by
   simp [reviewAction, ha, hi, hv, hn]
 
+/-! What GitHub's mergeability says against a verdict: review-action.ts `mergeBlocks`. -/
+
+inductive Mergeable | mergeable | unknown | other
+  deriving DecidableEq, Repr, Inhabited
+/-- ready = CLEAN / BLOCKED / HAS_HOOKS; other = DIRTY, BEHIND, DRAFT, or not reported. -/
+inductive MergeState | ready | unstable | unknown | other
+  deriving DecidableEq, Repr, Inhabited
+inductive Block | no | lazy | hard
+  deriving DecidableEq, Repr, Inhabited
+def mergeableBlock : Mergeable → Block
+  | .mergeable => .no | .unknown => .lazy | .other => .hard
+def stateBlock (s : MergeState) (failed pending notGreen : Bool) : Block :=
+  match s with
+  | .ready => .no
+  | .unstable => if !failed && !pending && notGreen then .no else .hard
+  | .unknown => .lazy
+  | .other => .hard
+
+/-- Spec E7: UNSTABLE blocks a verdict exactly when a blocking check failed or is pending, or nothing explains it:
+a red check that only my approval turns green never stands in the way of that approval. -/
+theorem unstable_blocks_iff (f p g : Bool) :
+    stateBlock .unstable f p g ≠ .no ↔ f = true ∨ p = true ∨ g = false := by
+  cases f <;> cases p <;> cases g <;> decide
+
+/-- Spec E8: fresh evidence that approves a ready, mergeable PR whose only red checks are non-blocking is an approval. -/
+theorem gated_red_approves (f : Facts) (ha : f.artifact = true) (hi : f.integrity = false) (hv : f.verdict = .approve)
+    (hd : f.draft = false) (hc : f.changeActive = false) (ht : f.threads = false) (hb : f.blocking = false)
+    (hf : f.failed = false) (hp : f.pending = false)
+    (hh : f.mergeHard = (mergeableBlock .mergeable == .hard || stateBlock .unstable f.failed f.pending true == .hard))
+    (hl : f.mergeLazy = (mergeableBlock .mergeable == .lazy || stateBlock .unstable f.failed f.pending true == .lazy)) :
+    reviewAction f = .approve := by
+  rw [hf, hp] at hh hl
+  rw [approve_iff]
+  exact ⟨ha, hi, hv, hd, hh.trans (by decide), hl.trans (by decide), hf, hp, hc, ht, hb⟩
+
 end Formal.Action

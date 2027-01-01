@@ -7,7 +7,8 @@ import { issueStage, ISSUE_STAGES, ACTIVE_STATUSES, ALL_STATUSES, PRE_MERGE, HUM
   isRequested, scopeOf, takenByOther, DIRECT, reviewRequests, peers, holdSettles,
   ADVISORY_TIMEOUT_MIN, decideGates, composeDecisions, stackDecision, whoOf, isBotLogin, repoExcluder, scopeExcluder, scopeExcluded,
   targetKind, targetFacts, blockingChecks,
-  reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf, reviewAction }
+  reconcileJob, freshJob, MAX_ATTEMPTS, classify, stackOf, reviewAction, mergeBlocks,
+  START_HOLDS, HOST_HOLDS, startHold, hostHold, runsEscalated, unchangedHold, revivable, MAX_REVIVALS, pickStarts }
   from "../../packages/core/src/index.ts";
 
 const model = JSON.parse(readFileSync(new URL("./model.json", import.meta.url), "utf8"));
@@ -192,4 +193,34 @@ for (let k = 0; k < 3 * 4096; k++) {
   acts += AC[reviewAction({ ...f, verdict: VERD[k % 3] }).action];
 }
 assert.equal(acts, model.action_table, "reviewAction vs Action.reviewAction");
+// Mergeability: every value GitHub reports, grouped as the model groups them.
+const BC = (b) => (b === null ? "-" : b[0]);
+for (const [mi, ms] of [["MERGEABLE"], ["UNKNOWN"], ["CONFLICTING", "", null, undefined]].entries())
+  for (const [si, ss] of [["CLEAN", "BLOCKED", "HAS_HOOKS"], ["UNSTABLE"], ["UNKNOWN"], ["DIRTY", "BEHIND", "DRAFT", "", null, undefined]].entries())
+    for (let b = 0; b < 8; b++) for (const mergeable of ms) for (const state of ss) {
+      const r = mergeBlocks({ mergeable, state, failed: !!(b & 1), pending: !!(b & 2), notGreen: !!(b & 4) });
+      const at = 2 * (8 * (4 * mi + si) + b);
+      assert.equal(BC(r.mergeable) + BC(r.state), model.merge_table.slice(at, at + 2), `mergeBlocks ${mergeable} ${state} ${b}`);
+    }
+// Start decision. A hold added in code alone fails here: the lists must be the model's.
+assert.deepEqual([...START_HOLDS], model.start_holds, "START_HOLDS vs Start.HOLDS");
+assert.deepEqual([...HOST_HOLDS], model.host_holds, "HOST_HOLDS vs Start.HOST_HOLDS");
+const idx = (list, h) => (h === null ? "-" : String(list.indexOf(h)));
+const on = (k, i) => !!((k >> i) & 1);
+const str = (n, f) => Array.from({ length: n }, (_, k) => f(k)).join("");
+assert.equal(str(2048, (k) => idx(START_HOLDS, startHold({ until: Object.fromEntries(START_HOLDS.map((h, i) => [h, on(k, i) ? (i % 2 ? Infinity : 2) : 1])),
+  nudge: on(k, 9), trigger: on(k, 10) }, 1))), model.start_table, "startHold vs Start.startHold");
+assert.equal(str(8, (k) => idx(HOST_HOLDS, hostHold(Object.fromEntries(HOST_HOLDS.map((h, i) => [h, on(k, i) ? 2 : 1])), 1))), model.host_table, "hostHold");
+assert.equal(str(32, (k) => +runsEscalated({ configured: on(k, 0), handedOff: on(k, 1), last: on(k, 2), sameRunner: on(k, 3), limited: on(k, 4) })), model.route_table, "runsEscalated");
+assert.deepEqual(Array.from({ length: 8 }, (_, s) => String(unchangedHold(60, s))), model.unchanged_table, "unchangedHold");
+assert.equal(MAX_REVIVALS, model.max_revivals, "MAX_REVIVALS");
+// task and review are both kinds: a row that is both has no job in code, and the task rule decides it in the model.
+assert.equal(str(320, (k) => { const m = Math.floor(k / 5);
+  return +revivable({ kind: on(m, 0) ? "task" : on(m, 1) ? undefined : "authored", requested: on(m, 2), state: on(m, 3) ? "exhausted" : "waiting",
+    peer_ok: on(m, 4), exit_code: on(m, 5) ? 0 : 1, revivals: k % 5 }); }), model.revive_table, "revivable");
+const RK = [undefined, "0", "1"];
+const grow = (xs) => xs.flatMap((l) => RK.map((kind) => [...l, { kind }]));
+const lists = [[[]]]; for (let i = 0; i < 4; i++) lists.push(grow(lists[i]));
+assert.deepEqual(lists.flat().flatMap((l) => [0, 1, 2, 3, 4].map((s) => pickStarts(l, { 0: 1 }, (x) => (x === "0" ? 2 : 1), s).map((j) => j.kind ?? "r").join(""))),
+  model.pick_table, "pickStarts");
 console.log(`core conforms to the Lean model (${table.length} stage rows)`);
