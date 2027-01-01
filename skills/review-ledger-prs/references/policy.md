@@ -10,7 +10,8 @@ Approve only when all conditions are true immediately before the write:
 4. The exact diff, affected callers, and security impact were reviewed.
 5. The evidence names a concrete fact confirmed in the code that supports the
    approval.
-6. Required CI has no pending or failed result.
+6. Required CI has no pending or failed result. An `UNSTABLE` merge state passes
+   when only approval-gated or advisory checks explain it.
 7. Unresolved review threads are verified as zero using the gh cli, after each
    one was judged as in the skill's "Unresolved threads".
 8. No active `CHANGES_REQUESTED` review remains. The agent's own confirmed

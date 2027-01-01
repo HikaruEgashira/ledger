@@ -155,6 +155,15 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/** The lock's owner; NaN while the pid file is missing or still empty (its owner is between create and write). */
+function lockOwner(dir: string): number {
+  try {
+    return Number(readFileSync(dir + "/pid", "utf8") || NaN);
+  } catch {
+    return NaN;
+  }
+}
+
 /** Exclusive ledger lock (`<ledger>.lock.d` + owner pid). */
 export function withLedgerLock<T>(ledger: string, fn: () => T): T {
   const dir = ledger + ".lock.d";
@@ -167,13 +176,9 @@ export function withLedgerLock<T>(ledger: string, fn: () => T): T {
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      let owner = NaN;
-      try {
-        owner = Number(readFileSync(dir + "/pid", "utf8"));
-      } catch {
-        // owner died between mkdir and writing its pid
-        if (Date.now() - statMtime(dir) > LOCK_ORPHAN_MS) owner = 0;
-      }
+      let owner = lockOwner(dir);
+      // owner died between mkdir and writing its pid
+      if (Number.isNaN(owner) && Date.now() - statMtime(dir) > LOCK_ORPHAN_MS) owner = 0;
       if (owner === 0 || (Number.isInteger(owner) && owner > 0 && !pidAlive(owner)))
         rmSync(dir, { recursive: true, force: true });
       else {
@@ -186,7 +191,7 @@ export function withLedgerLock<T>(ledger: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    if (lockOwner(dir) === process.pid) rmSync(dir, { recursive: true, force: true });
     const waited = acquired - asked;
     const held = Date.now() - acquired;
     if (waited >= LOCK_SLOW_MS || held >= LOCK_SLOW_MS)

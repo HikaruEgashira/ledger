@@ -5,7 +5,7 @@ import { verifyLocalRecovery } from "./deliveryctl.ts";
 import { parseTime, stableStringify, type Obj as Row } from "./lib/util.ts";
 import type { RunRecord } from "./lib/run-budget.ts";
 import { signedEvidence, type Evidence } from "./operational-receipts.ts";
-import { loadArtifact } from "./reviewctl/core.ts";
+import { loadArtifact, unstableExplained } from "./reviewctl/core.ts";
 import { FAIL_STREAK, results } from "./worker-health.ts";
 
 function lines(text: string | null, transitions = false): Row[] | null {
@@ -83,9 +83,10 @@ export function summarize(prs: Row[], runs: RunRecord[] | null, transitions: Row
     const approved = recordedTime(approval.approved_at);
     const evaluated = recordedTime(gate.evaluated_at);
     const blockers = [gate.failed, gate.pending, gate.unresolved_threads, gate.blocking_findings];
+    const unstableOk = unstableExplained(gate.merge_state, Array.isArray(gate.observed_checks) ? gate.observed_checks : [], gate.failed, gate.pending);
     if (approval.write_outcome === "rejected" || gate.change_requested === true ||
         blockers.some((count) => Number.isSafeInteger(count) && count > 0) ||
-        gate.mergeable === "CONFLICTING" || ["DIRTY", "BEHIND", "DRAFT", "UNSTABLE"].includes(gate.merge_state) ||
+        gate.mergeable === "CONFLICTING" || (["DIRTY", "BEHIND", "DRAFT", "UNSTABLE"].includes(gate.merge_state) && !unstableOk) ||
         (approved !== null && approved > cutoff) || (evaluated !== null && evaluated > (approved ?? cutoff)) ||
         (Array.isArray(gate.observed_checks) && gate.checks_observed != null && gate.observed_checks.length !== gate.checks_observed)) return false;
     if (!root || !row.url || !gate.evidence_sha256) return null;
@@ -102,7 +103,7 @@ export function summarize(prs: Row[], runs: RunRecord[] | null, transitions: Row
         [reviewed, verified].some((time) => time !== null && time > (evaluated ?? approved ?? cutoff))) return false;
     if (!approval.head_sha || !approval.base_sha || approval.write_outcome !== "confirmed" ||
         [approved, evaluated, reviewed, verified].includes(null) || gate.mergeable !== "MERGEABLE" ||
-        !["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(gate.merge_state) ||
+        (!["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(gate.merge_state) && !unstableOk) ||
         !Number.isSafeInteger(gate.checks_observed) || gate.checks_observed <= 0 ||
         gate.change_requested !== false || !blockers.every((count) => count === 0)) return null;
     return true;

@@ -1138,9 +1138,13 @@ export function unreadReply(row: Obj, root = ROOT): boolean {
   return !isBlank(readAt) && !isBlank(row.live?.authorRepliedAt) && parseTime(row.live.authorRepliedAt) > parseTime(readAt);
 }
 
+/** UNSTABLE only says some check is not green. Once no check blocks the verdict, a remaining gated or advisory one explains it. */
+export const unstableExplained = (state: unknown, checks: { state?: string }[], failed: number, pending: number): boolean =>
+  state === "UNSTABLE" && failed === 0 && pending === 0 && checks.some((c) => c.state !== "success");
+
 export function evaluate(
   row: Obj,
-  opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj } = {},
+  opts: { root?: string; now?: Micros; maxAgeMinutes?: number; approvalGate?: Obj; gated?: string[] } = {},
 ): [Action, string[]] {
   const root = opts.root ?? ROOT;
   const current = opts.now ?? nowMicros();
@@ -1153,8 +1157,6 @@ export function evaluate(
   if (!isBlank(live.isDraft)) reasons.push("pull request is draft");
   if (live.mergeable !== "MERGEABLE")
     reasons.push(`pull request mergeability is ${live.mergeable || "unknown"}`);
-  if (!["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(live.mergeStateStatus))
-    reasons.push(`pull request merge state is ${live.mergeStateStatus || "unknown"}`);
   const checks: Check[] = live.checks || [];
   const confirmedApproval = hasConfirmedApproval(row, live);
   // Confirmed evidence stays valid while refs, CI and review state are unchanged; it never expires by age.
@@ -1164,8 +1166,11 @@ export function evaluate(
     current / 1000,
     reviewAgents(),
     undefined,
-    approvalGatedChecks(),
+    opts.gated ?? approvalGatedChecks(),
   );
+  if (!["CLEAN", "BLOCKED", "HAS_HOOKS"].includes(live.mergeStateStatus) &&
+      !unstableExplained(live.mergeStateStatus, checks, failed.length, pending.length))
+    reasons.push(`pull request merge state is ${live.mergeStateStatus || "unknown"}`);
   let failedReason: string | null = null;
   const pendingReason = pending.length ? "pending checks: " + pending.join(", ") : null;
   if (failed.length) {

@@ -52,6 +52,31 @@ describe("evaluate with lazily computed mergeability", () => {
   });
 });
 
+describe("evaluate with an UNSTABLE merge state", () => {
+  const gatedRed = { name: "example-approval-check", state: "failure", since: T };
+  const run = (checks: object[], mergeStateStatus = "UNSTABLE") => {
+    const { row, root } = setup({ mergeStateStatus, checks });
+    const gate: Record<string, unknown> = {};
+    const [action, reasons] = evaluate(row, { root, now: Date.parse(T) * 1000, gated: ["example-approval-check"], approvalGate: gate });
+    const approval = { gate, approved_at: T, base_sha: A, head_sha: B, write_outcome: "confirmed" };
+    return { action, reasons, audit: () => summarize([{ ...row, approval }], null, null, { root })["APPROVAL-EVIDENCE"].gates_revalidated };
+  };
+  it("approves when only an approval-gated check is red, and the audit agrees", () => {
+    const r = run([gatedRed, { name: "build", state: "success", since: T }]);
+    expect(r.action).toBe("approve");
+    expect(r.audit()).toBe(true);
+  });
+  it("holds when another check is red or pending", () => {
+    expect(run([gatedRed, { name: "build", state: "failure", since: T }]).reasons).toContain("pull request merge state is UNSTABLE");
+    expect(run([gatedRed, { name: "build", state: "pending", since: T }]).action).not.toBe("approve");
+  });
+  it("holds when no observed check explains it, or the state is another one", () => {
+    expect(run([{ name: "build", state: "success", since: T }]).action).toBe("review");
+    expect(run([]).action).toBe("review");
+    expect(run([gatedRed], "DIRTY").action).toBe("review");
+  });
+});
+
 it("binds gate to artifact bytes, refs, observed checks and approval chronology", () => {
   const checks = [{ name: "build", state: "success", since: T }];
   const { row, root } = setup({ checks });
