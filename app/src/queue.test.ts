@@ -104,6 +104,38 @@ escalate = ${JSON.stringify(command)}`;
     expect(readFileSync(codex + ".called", "utf8")).toBe("launched\nlaunched\n");
   });
 
+  it("runs a last attempt on its own runner while the escalate runner is at its usage limit, and keeps a hand-off waiting", async () => {
+    const root = mkdtempSync(join(tmpdir(), "queue-escalate-limit-"));
+    mkdirSync(join(root, "config"));
+    mkdirSync(join(root, "app/src"), { recursive: true });
+    writeFileSync(join(root, "app/src/review-context.ts"), "");
+    const gh = join(root, "gh"), codex = join(root, "codex");
+    writeFileSync(gh, `#!/bin/sh\necho '{"core":{"remaining":5000,"limit":5000,"reset":9999999999},"graphql":{"remaining":5000,"limit":5000,"reset":9999999999}}'\n`, { mode: 0o755 });
+    writeFileSync(codex, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const config = `gh_path = ${JSON.stringify(gh)}
+worker_command = ${JSON.stringify([codex, "exec", "prompt"])}
+[worker_commands]
+escalate = ["/usr/bin/true", "-p", "prompt"]`;
+    writeFileSync(join(root, "config/config.toml"), config);
+    writeWorkerReadiness(root, [], Date.now(), await probeRunners(Bun.TOML.parse(config), async () => ({ code: 0, out: "Logged in using ChatGPT" })));
+    const rows = [T(1), T(2)].map(({ url }) => ({ url, status: "queued", relevance: { verdict: "relevant" }, intake: { scope: "s", head_sha: "h" } }));
+    const run = () => tick(root, rows, Date.now());
+    const pause = (reason: string) => store.setDoc(providerPausePath(root, "claude"), { until: new Date(Date.now() + 3600_000).toISOString(), reason });
+    writeWorkerReadiness(root, ["GitHub unavailable"], Date.now(), {});
+    run();
+    const q = readQueue(root);
+    for (const j of Object.values(q)) j.attempts = MAX_ATTEMPTS - 1;
+    q[T(2).url]!.escalate = true;
+    store.setMap(queuePath(root), q);
+    writeWorkerReadiness(root, [], Date.now(), await probeRunners(Bun.TOML.parse(config), async () => ({ code: 0, out: "Logged in using ChatGPT" })));
+    pause("worker_config_failed");
+    expect(run()).toEqual([]);
+    pause("provider_rate_limit");
+    expect(run().map((j) => j.url)).toEqual([T(1).url]);
+    expect(readQueue(root)[T(1).url]).toMatchObject({ attempts: MAX_ATTEMPTS, provider: "codex", model: "default" });
+    expect(readQueue(root)[T(2).url]).toMatchObject({ state: "waiting", attempts: MAX_ATTEMPTS - 1 });
+  });
+
   it("holds an incompatible security escalation without failing ticks or blocking a review", async () => {
     const root = mkdtempSync(join(tmpdir(), "queue-security-"));
     mkdirSync(join(root, "config"));

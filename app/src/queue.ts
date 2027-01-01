@@ -77,6 +77,8 @@ export interface Job {
   provider?: string;
   /** A worker handed this job to the escalate runner (worker_commands.escalate). */
   escalate?: boolean;
+  /** This last attempt runs on the kind's own runner: the escalate runner is at its usage limit. */
+  own_runner?: boolean;
   /** Runner session for this attempt, resumed afterwards for nudges and summaries. */
   session_id?: string;
   /** worker.log size when this attempt started, so its exit can read only its own output. */
@@ -368,8 +370,8 @@ const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
 export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_SKILL)} and follow it. ` + prompt.replace(/^\/review-ledger-prs\b\s*/, "");
-/** The escalate runner takes a job a worker handed off, and every job's last attempt. */
-export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || job.attempts >= MAX_ATTEMPTS);
+/** The escalate runner takes a job a worker handed off, and every job's last attempt unless it is at its usage limit. */
+export const escalated = (job: Job, cfg: Record<string, any>): boolean => !!cfg.worker_commands?.escalate && (!!job.escalate || (job.attempts >= MAX_ATTEMPTS && !job.own_runner));
 const jobCommand = (job: Job, cfg: Record<string, any>) => commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
 export function argv(root: string, job: Job, config = localConfig(join(root, "config/config.toml"))): string[] {
   const esc = escalated(job, config);
@@ -400,7 +402,7 @@ export function argv(root: string, job: Job, config = localConfig(join(root, "co
   }
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
-    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed."
+    ? " I am a requested reviewer on this PR: end with approve or request-changes (see \"Requested vs unrequested\" in the skill); failing CI is a change request asking to fix it, and a silent hold is a failed run. Its ledger row exists (find it with `reviewctl list`); scope config never excludes a requested review. Cite only CI failures `reviewctl gate` reports; approval-gated checks are never asked to be fixed. Posting that verdict to this PR with `reviewctl approve` or `reviewctl request-changes`, and replying to and resolving a settled bot thread as the skill describes, are the writes I ask for here."
     : " I am not a requested reviewer on this PR: approve when every gate passes, otherwise write nothing to the PR.";
   const edit = job.editable
     ? " A dependency bot opened this PR, so nobody else will act on it: fix its blockers yourself (see \"Dependency bot PRs\" in the skill) by pushing to its head branch, then review the new head."
@@ -684,9 +686,19 @@ function startBudget(root: string, running: number, now: number, cfg: Record<str
   return gh.starts;
 }
 
+/** A usage limit can last days; a last attempt no worker handed off runs on its own runner meanwhile. A hand-off waits for the stronger one. */
+function ownRunner(root: string, job: Job, now: number, cfg: Record<string, any>): boolean {
+  if (job.escalate || !escalated({ ...job, own_runner: false }, cfg)) return false;
+  const esc = runnerFor(commandFor(cfg, "escalate")).name;
+  if (runnerFor(commandFor(cfg, job.kind ?? "review")).name === esc) return false;
+  const pause = store.doc<{ until?: string; reason?: string }>(providerPausePath(root, esc), {});
+  return pause.reason === "provider_rate_limit" && now < Date.parse(pause.until ?? "");
+}
+
 /** plan increments attempts after the gate. Check the command that will actually start, including escalation. */
 export function providerHold(root: string, job: Job, now: number, cfg: Record<string, any>, checks: RunnerChecks = {}): string | null {
-  const command = jobCommand({ ...job, attempts: job.attempts + 1 }, cfg);
+  const next = { ...job, attempts: job.attempts + 1 };
+  const command = jobCommand({ ...next, own_runner: ownRunner(root, next, now, cfg) }, cfg);
   const runner = runnerFor(command), check = runner.preflight(command);
   // The last attempt can use a different runner. Keep the launch-time guard in argv too.
   if (job.kind === "delivery" && !deliveryArgs(command, job.url, job.members)) return runner.name + "_delivery_deny_list";
@@ -753,6 +765,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
     for (const job of start) {
       try {
         const exit = exitPath(root, job.url);
+        job.own_runner = ownRunner(root, job, now, cfg) || undefined;
         job.log_offset = fstatSync(log).size;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });

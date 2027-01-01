@@ -1655,7 +1655,7 @@ export function prefetchSync(rows: Obj[], viewer: Viewer = (u) => ghView(u), rea
 export function resolveArtifactPath(raw: string, root = ROOT): [string, string] {
   const resolved = resolveReal(isAbsolute(raw) ? raw : join(root, raw));
   const rel = within(root, resolved);
-  if (rel === null) throw new ReviewCtlError("evidence artifact must be inside the workspace");
+  if (rel === null) throw new ReviewCtlError(`evidence artifact must be inside the workspace: write it under ${join(root, "review-artifacts")}`);
   return [resolved, rel];
 }
 
