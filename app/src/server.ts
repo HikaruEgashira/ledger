@@ -26,7 +26,6 @@ import { tick as tickJobs } from "./scheduler.ts";
 import { headOf, restartGate } from "./lib/code-version.ts";
 import { healthTick, readHealth, type WorkerHealth } from "./worker-health.ts";
 import { configDir, readTodos } from "./todos.ts";
-import { nudgeTick } from "./nudge.ts";
 import { config as securityConfig, fold as foldSecurity, readEvents as readSecurity, securityTargets, stats as securityStats } from "./security-escalations.ts";
 import { decideTask, foldTaskCards, pendingTasks, readTasks, TASK_LEDGER, taskCard, taskCards, taskTargets } from "./tasks.ts";
 
@@ -297,11 +296,6 @@ async function loop() {
     await monitorTick();
     await mergeTick();
     await deploymentTick();
-    try {
-      for (const u of nudgeTick(readLedger(args.ledger))) console.log(`nudged\t${u}`);
-    } catch (e) {
-      console.error(`error: nudge: ${(e as Error).message}`);
-    }
     await Bun.sleep(loopMs());
   }
 }
