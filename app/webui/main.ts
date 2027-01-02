@@ -1,46 +1,10 @@
 import { dashboardPanels } from "./plugins.ts";
 import {productionSummary, type Card} from "./dashboard.ts";
-import {mountDashboardNavigation, graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
-import { plan, reports } from "./timeline.ts";
+import {mountLedger, createLedgerBoard, decisionControls, ledgerRequest, progressPanel, graphLayout, renderDashboard} from "@hikae/ledger-core/dashboard";
+import { reports } from "./timeline.ts";
 import { linkKey, linkLabel, normalizeEntry, setSources, type LogEntry } from "./logfilter.ts";
 
-mountDashboardNavigation(document.getElementById('view')!);
-// Decide lives inside the ledger: pending decisions sit in human_required and answer from the side panel.
-{
-  const nav = document.getElementById("view")!;
-  const decide = nav.querySelector<HTMLElement>('[data-v="decide"]');
-  const badge = decide?.querySelector("#decidecount");
-  if (badge) nav.querySelector('[data-v="ledger"]')!.append(badge);
-  decide?.remove();
-}
-const COLUMNS = [
-  ["human_required", "--red"],
-  ["queued", "--gray"],
-  ["in_queue", "--gray"],
-  ["in_progress", "--blue"],
-  ["reviewing", "--yellow"],
-  ["waiting_ci", "--yellow"],
-  ["changes_requested", "--red"],
-  ["ready_to_approve", "--blue"],
-  ["approval_pending_verification", "--blue"],
-  ["approved", "--green"],
-  ["error", "--red"],
-  ["merged_waiting_release", "--accent"],
-  ["release_in_progress", "--accent"],
-  ["post_release_monitoring", "--accent"],
-  ["recovering", "--red"],
-  ["recovered_monitoring", "--accent"],
-  ["completed", "--green"],
-  ["closed", "--gray"],
-  ["delivery_abandoned", "--gray"],
-  ["mine_review_requested", "--yellow"],
-  ["mine_changes_requested", "--red"],
-  ["mine_ready_to_merge", "--green"],
-];
-const PAGE = 50;
-// Cards each column draws; a column without an entry draws one page.
-const shown = new Map<string, number>();
-const collapsed = new Set(["completed", "closed", "delivery_abandoned"]);
+mountLedger(document.getElementById("view")!);
 function route() {
   const hash = location.hash.slice(1);
   const view = !hash || hash === "dash" ? "dash" : "ledger";
@@ -65,20 +29,6 @@ const avatar = (login: string) => {
   i.loading = "lazy";
   return i;
 };
-const column = (r: Card, asks: Map<string, Pending>) =>
-  r.production_action || asks.has(r.url) ? "human_required" : r.queue?.state === "running" ? "in_progress"
-  // A queued row with a waiting job is what the worker picks up next; plain queued may be a draft or unjudged row with no job.
-  : r.status === "queued" && r.queue?.state === "waiting" ? "in_queue" : r.status;
-const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))}m` : "");
-function queueTag(r: Card): HTMLElement | null {
-  const q = r.queue;
-  if (!q) return null;
-  if (q.state === "running") return el("span", "tag run", `running ${ago(q.started_at)} · ${q.attempts}/3`);
-  if (q.state === "done") return el("span", "tag", "reviewed · waiting for PR change");
-  if (q.state === "exhausted") return el("span", "tag err", `retry exhausted ${q.attempts}/3`);
-  if (q.attempts > 0 && q.next_at) return el("span", "tag warn", `retry ${q.attempts}/3 @ ${fmtJst(q.next_at).slice(11, 16)}`);
-  return el("span", "tag", "waiting");
-}
 const ticketLink = () => location.hash.startsWith("#host-health-") ? "/" + location.hash : null;
 let side: string | null = ticketLink();
 function openSide(url: string | null) {
@@ -90,7 +40,7 @@ function openSide(url: string | null) {
 const summaries = new Map<string, { at: string; text: string } | null>();
 async function loadSummary(url: string) {
   try {
-    const res = await fetch(`/api/summary?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    const res = await ledgerRequest(`/api/summary?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     if (!res.ok) return;
     summaries.set(url, await res.json());
     if (side === url) render();
@@ -100,7 +50,7 @@ async function loadSummary(url: string) {
 const threads = new Map<string, { source: string; messages: { author: string; at: string; text: string }[]; fetched_at: string } | null>();
 async function loadThread(url: string) {
   try {
-    const res = await fetch(`/api/thread?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    const res = await ledgerRequest(`/api/thread?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     if (!res.ok) return;
     threads.set(url, await res.json());
     if (side === url) render();
@@ -110,7 +60,7 @@ async function loadThread(url: string) {
 const todos = new Map<string, { subject: string; status: string; activeForm?: string }[]>();
 async function loadTodos(url: string) {
   try {
-    const res = await fetch(`/api/todos?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    const res = await ledgerRequest(`/api/todos?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     if (!res.ok) return;
     todos.set(url, await res.json());
     if (side === url) render();
@@ -133,7 +83,6 @@ function renderSide() {
   const r = side ? sideCard(side) : undefined;
   document.body.classList.toggle("side", !!r);
   if (!r) return root.replaceChildren();
-  const p = plan(r);
   const head = el("div", "side-head");
   const title = el("a", "side-title", r.title || linkLabel(r.url)) as HTMLAnchorElement;
   title.href = r.url;
@@ -143,14 +92,7 @@ function renderSide() {
   close.onclick = () => openSide(null);
   head.append(title, close);
   const sub = el("div", "side-sub", `${r.pr_number ? `${r.repository}#${r.pr_number}` : r.repository} · ${r.status}`);
-  const prog = el("div", "side-prog");
-  prog.append(el("span", null, "進捗"), el("b", null, `${p.progress}%`));
-  const bar = el("div", "side-bar");
-  const fill = el("span");
-  fill.style.width = `${p.progress}%`;
-  bar.append(fill);
-  const steps = el("ol", "side-steps");
-  for (const s of p.steps) steps.append(el("li", s.state, s.label));
+  const [prog, bar, steps] = progressPanel(r);
   const rep = reports(r, logs, linkKey);
   const feed = el("ol", "side-feed");
   for (const x of rep) {
@@ -187,88 +129,9 @@ document.addEventListener("keydown", (e) => {
 
 // Pending decisions whose item is not on the board still get a human_required card.
 const boardRows = () => [...last, ...pending.filter((p) => !last.some((r) => r.url === p.url)).map((p) => sideCard(p.url)!)];
-function renderBoard(rows: Card[]) {
-  const known = new Set(COLUMNS.map((c) => c[0]));
-  const asks = new Map(pending.filter((p) => !p.held).map((p) => [p.url, p]));
-  const byColumn = Map.groupBy(rows, (r) => column(r, asks));
-  const extra = [...byColumn.keys()].filter((s) => !known.has(s)).map((s) => [
-    s,
-    "--gray",
-  ]);
-  const board = document.getElementById("board")!;
-  const scrolled = new Map([...board.querySelectorAll<HTMLElement>(".cards")].map((n) => [n.dataset.status, n.scrollTop]));
-  board.replaceChildren(
-    ...[...COLUMNS, ...extra].map(([status, color]) => {
-      const items = (byColumn.get(status) ?? [])
-        .sort(
-          (a, b) =>
-            (b.priority ?? 0) - (a.priority ?? 0) ||
-            (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
-        );
-      const col = el(
-        "section",
-        "col" + (items.length ? "" : " empty") + (collapsed.has(status) ? " collapsed" : ""),
-      );
-      const head = el("header");
-      const dot = el("span", "dot");
-      dot.style.color = `var(${color})`;
-      head.onclick = () => {
-        if (!collapsed.delete(status)) collapsed.add(status);
-        render();
-      };
-      head.append(dot, el("span", "name", status), el("span", "count", items.length));
-      const list = el("div", "cards");
-      list.dataset.status = status;
-      const limit = shown.get(status) ?? PAGE;
-      if (!collapsed.has(status))
-        for (const r of items.slice(0, limit)) {
-          const card = el("div", "card" + (r.queue?.state === "running" ? " running" : "") + (r.kind === "authored" ? " mine" : ""));
-          card.onclick = () => openSide(r.url);
-          if (r.url === side) card.classList.add("selected");
-          const meta = el("div", "meta");
-          const ref = el("span", "ref");
-          const link = el("a", null, r.pr_number ? `${r.repository.split("/")[1]}#${r.pr_number}` : r.repository) as HTMLAnchorElement;
-          link.href = r.url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.onclick = (e) => e.stopPropagation();
-          ref.append(link);
-          meta.append(ref);
-          if (r.author) meta.append(avatar(r.author));
-          card.append(meta, el("div", "title", r.title ?? ""));
-          const tags = el("div", "tags");
-          const qt = queueTag(r);
-          if (r.production_action) tags.append(el("span", "tag err", r.production_action.reason + " · " + r.production_action.members.length + " PR"));
-          else if (qt) tags.append(qt);
-          if (r.action) tags.append(el("span", "tag", r.action));
-          if (r.close_failure) tags.append(el("span", "tag err",
-            `Close PR 失敗 ${r.close_failure.attempts}回${r.close_failure.retrying ? " · 再試行中" : ""}`));
-          else if (r.last_error) {
-            const t = el("span", "tag err", "!");
-            t.title = r.last_error;
-            tags.append(t);
-          }
-          if (tags.childElementCount) card.append(tags);
-          const ask = asks.get(r.url);
-          if (ask) card.append(decideCard(ask));
-          list.append(card);
-        }
-      if (!collapsed.has(status) && items.length > limit) {
-        const more = el("button", "more", `もっと見る（残り ${items.length - limit} 件）`);
-        more.onclick = () => {
-          shown.set(status, limit + PAGE);
-          render();
-        };
-        list.append(more);
-      }
-      col.append(head, list);
-      return col;
-    }),
-  );
-  // Redrawing replaces the lists, so each column returns to where it was read.
-  for (const n of board.querySelectorAll<HTMLElement>(".cards")) n.scrollTop = scrolled.get(n.dataset.status) ?? 0;
-}
-
+const board = createLedgerBoard<Card, Pending>(document.getElementById("board")!, {
+  avatar, openSide: row => openSide(row.url), selected: row => row.url === side, decisionForm: decideCard,
+});
 const taskUnit = document.querySelector<HTMLSelectElement>("#task-unit")!;
 const taskDate = document.querySelector<HTMLSelectElement>("#task-date")!;
 const retry = document.getElementById("task-retry")!;
@@ -291,7 +154,7 @@ async function refreshSnapshot() {
   checked = Date.now();
   fetching = true;
   try {
-    const response = await fetch("/api/task-metrics");
+    const response = await ledgerRequest("/api/task-metrics");
     if (!response.ok) throw new Error();
     snapshot = await response.json();
     failed = false;
@@ -330,7 +193,6 @@ interface Pending {
 let pending: Pending[] = [];
 // null until the first successful load: an unloaded or failing API must not read as "nothing pending".
 let decisionsError: string | null = "loading…";
-const FIXED: Record<string, string> = { "Close PR": "danger", "Hold": "mute", "Retry": "mute" };
 // Re-render rebuilds cards, so drafts and in-flight state live outside the DOM keyed by question generation.
 const drafts = new Map<string, string>();
 const sending = new Set<string>();
@@ -342,7 +204,7 @@ async function answer(p: Pending, choice: string, custom = false) {
   sending.add(key);
   render();
   try {
-    const res = await fetch("/api/decide", {
+    const res = await ledgerRequest("/api/decide", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: p.url, head: p.head, question_id: p.question_id, choice, custom }),
@@ -382,30 +244,13 @@ function decideCard(p: Pending) {
   const meta = el("div", "meta");
   meta.append(`decide · ${p.reason} · ${fmtJst(p.asked_at)}${p.held ? " · held" : ""}`);
   if (busy) meta.append(el("span", "tag run", "sending…"));
-  const opts = el("div", "opts");
-  for (const o of p.options) {
-    const b = el("button", FIXED[o] ?? null, o) as HTMLButtonElement;
-    b.disabled = busy;
-    b.onclick = () => void answer(p, o);
-    opts.append(b);
-  }
-  const free = el("input", "free") as HTMLInputElement;
-  free.placeholder = "Other (Enter to send)";
-  free.maxLength = 2000;
-  free.dataset.key = key;
-  free.value = drafts.get(key) ?? "";
-  free.disabled = busy;
-  free.oninput = () => drafts.set(key, free.value);
-  free.onkeydown = (e) => {
-    if (e.key === "Enter" && !e.isComposing && free.value.trim()) void answer(p, free.value, true);
-  };
-  opts.append(free);
+  const opts = decisionControls(p, {key, busy, drafts, submit:(choice, custom) => answer(p,choice,custom)});
   card.append(meta, el("div", "ask", p.question), opts);
   return card;
 }
 async function refreshDecisions() {
   try {
-    const res = await fetch("/api/decisions", { cache: "no-store" });
+    const res = await ledgerRequest("/api/decisions", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     pending = await res.json();
     decisionsError = null;
@@ -416,7 +261,7 @@ async function refreshDecisions() {
 }
 let enabled = new Set<string>();
 let stopPanels: (() => void) | undefined;
-void fetch("/api/dashboard-plugins").then(r => r.json()).then(ids => {
+void ledgerRequest("/api/dashboard-plugins").then(r => r.json()).then(ids => {
   enabled = new Set(ids);
   render();
 }).catch(() => {});
@@ -436,7 +281,10 @@ function render() {
     for (const b of document.getElementById(id)!.children as HTMLCollectionOf<HTMLElement>)
       b.classList.toggle("on", b.dataset.v === state[id]);
   if (state.view === "dash") { renderDash(last); void refreshSnapshot(); }
-  else renderBoard(boardRows().filter(row => [row.repository + "#" + row.pr_number, row.title, row.url, "#" + row.pr_number, row.author, row.status, row.action].join(" ").toLowerCase().includes(state.q.trim().toLowerCase())));
+  else {
+    const asks = new Map(pending.filter(p => !p.held).map(p => [p.url, p]));
+    board.render(boardRows().map(row => ({...row, decisionCard:asks.get(row.url)})), state.q);
+  }
   renderSide();
   restoreFocus();
 }
@@ -452,7 +300,7 @@ for (const id of ["view"] as const)
   };
 document.getElementById("q")!.oninput = (e) => {
   state.q = (e.target as HTMLInputElement).value;
-  shown.clear();
+  board.resetPages();
   render();
 };
 window.addEventListener("hashchange", () => {
@@ -462,7 +310,7 @@ window.addEventListener("hashchange", () => {
 });
 async function refresh() {
   try {
-    const res = await fetch("/api/rows", { cache: "no-store" });
+    const res = await ledgerRequest("/api/rows", { cache: "no-store" });
     if (res.ok) {
       last = await res.json();
       rowsLoaded = true;
@@ -473,7 +321,7 @@ async function refresh() {
 }
 async function refreshLogs() {
   try {
-    const res = await fetch("/api/logs", { cache: "no-store" });
+    const res = await ledgerRequest("/api/logs", { cache: "no-store" });
     if (res.ok) {
       logs = ((await res.json()) as Parameters<typeof normalizeEntry>[0][]).map(normalizeEntry);
 
@@ -483,7 +331,7 @@ async function refreshLogs() {
 }
 let sync: { running: boolean; next_at: number | null } = { running: false, next_at: null };
 // Connector URL rules key and label source links (skills/sources).
-void fetch("/api/sources", { cache: "no-store" })
+void ledgerRequest("/api/sources", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : []))
   .then((rules) => {
     setSources(rules);
@@ -515,7 +363,7 @@ const syncButton = document.getElementById("sync") as HTMLButtonElement;
 syncButton.onclick = () => {
   sync = { running: true, next_at: null };
   tickSync();
-  void fetch("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  void ledgerRequest("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 };
 function tickSync() {
   const node = syncButton;
