@@ -12,40 +12,7 @@ export interface Report {
   level: Level;
 }
 
-const REVIEW = ["レビュー", "承認", "マージ", "リリース", "監視"];
-// Status → index of the step in progress; past the end means everything is done.
-const REVIEW_AT: Record<string, number> = {
-  ready_to_approve: 1,
-  approval_pending_verification: 1,
-  approved: 2,
-  merged_waiting_release: 3,
-  release_in_progress: 3,
-  delivery_abandoned: 3,
-  post_release_monitoring: 4,
-  recovering: 4,
-  recovered_monitoring: 4,
-  completed: 5,
-  closed: 5,
-};
-const AUTHORED = ["作成", "レビュー待ち", "対応", "マージ"];
-const AUTHORED_AT: Record<string, number> = { mine_review_requested: 1, mine_changes_requested: 2, mine_ready_to_merge: 3, closed: 4 };
-const TASK = ["受付", "作業", "完了"];
-const BLOCKED = new Set(["changes_requested", "escalation", "error", "recovering", "delivery_abandoned"]);
-
-function current(r: Card): { labels: string[]; at: number } {
-  if (r.kind === "authored") return { labels: AUTHORED, at: r.merged_at ? 4 : (AUTHORED_AT[r.status] ?? 1) };
-  if (r.kind === "review" || r.status in REVIEW_AT || r.pr_number) return { labels: REVIEW, at: REVIEW_AT[r.status] ?? 0 };
-  return { labels: TASK, at: r.completed_at || r.status === "closed" ? 3 : 1 };
-}
-
-export function plan(r: Card): Plan {
-  const { labels, at } = current(r);
-  const steps = labels.map((label, i) => ({
-    label,
-    state: (i < at ? "done" : i > at ? "pending" : BLOCKED.has(r.status) ? "blocked" : "current") as StepState,
-  }));
-  return { steps, progress: Math.round((Math.min(at, labels.length) / labels.length) * 100) };
-}
+export { ledgerPlan as plan } from "@hikae/ledger-core/dashboard";
 
 const MILESTONES: [keyof Card, string][] = [
   ["added_at", "台帳に追加"],

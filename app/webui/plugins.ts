@@ -1,4 +1,4 @@
-import {inspectChart} from "@hikae/ledger-core/dashboard";
+import {inspectChart, seriesChart, ledgerRequest} from "@hikae/ledger-core/dashboard";
 type Row = {time: number} & Record<string, number | string | null>;
 type Series = {key: string; label: string; color: string};
 const DAY = 86400000;
@@ -26,55 +26,24 @@ function chart(title: string, rows: Row[], series: Series[], start: number, end:
     return mode === "pressure" && pressure.includes(String(v)) ? pressure.indexOf(String(v)) : typeof v === "number" && Number.isFinite(v) ? v : null;
   };
   rows = rows.filter(row=>row.time >= start && row.time <= end).sort((a,b)=>a.time-b.time);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-  const height = mode === "cores" ? 260 : 170;
-  if (mode === "cores") section.style.gridColumn = "1 / -1";
-  svg.setAttribute("viewBox","0 0 760 "+height);
-  svg.setAttribute("role","img");
-  svg.setAttribute("aria-label",title + "。左右キーで観測値を選択");
-  function draw(tag: string, attrs: Record<string,string|number>, label?: string) {
-    const n = document.createElementNS(svg.namespaceURI, tag);
-    for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,String(v));
-    if (label) n.textContent = label;
-    svg.append(n);
-    return n;
-  }
-  const peak = mode === "pressure" ? 2 : mode === "percent" ? 100 : Math.max(2,...rows.flatMap(r => series.map(s => (val(r,s.key) ?? 0)/(mode === "cores" ? 100 : 1))));
-  const max = mode === "cores" ? Math.ceil(peak/2)*200 : peak;
-  const x = (t: number) => 63 + 680 * (t-start)/(end-start);
-  const y = (v: number) => height-35 - (height-53) * v/max;
-  for (const v of mode === "cores" ? [0,max/4,max/2,max*3/4,max] : [0,max/2,max]) {
-    draw("line",{x1:63,x2:743,y1:y(v),y2:y(v),stroke:"var(--border)"});
-    draw("text",{x:58,y:y(v)+4,"text-anchor":"end"},mode === "pressure" ? pressure[v] : String(v) + unit);
-  }
+  const peak = mode === "pressure" ? 2 : mode === "percent" ? 100 : Math.max(2,...rows.flatMap(r =>
+    series.map(s => (val(r,s.key) ?? 0)/(mode === "cores" ? 100 : 1))));
+  const maximum = mode === "cores" ? Math.ceil(peak/2)*200 : peak;
   const ticks = end-start === DAY ? 4 : 2;
-  for (let i=0; i<=ticks; i++) {
-    const time = start + (end-start)*i/ticks;
-    const label = end-start === DAY ? new Date(time).toLocaleTimeString("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit"}) : stamp(time).split(" ")[0];
-    draw("text",{x:x(time),y:height-10,"text-anchor":i===0?"start":i===ticks?"end":"middle"},label + (i===ticks?" JST":""));
-  }
-  for (const s of series) {
-    let prev: {t:number; v:number} | undefined, missed = false;
-    let d = "", bridge = "";
-    for (const r of rows) {
-      const v = val(r,s.key);
-      if (v === null) { if (mode !== "cores") prev = undefined; else if (prev) missed = true; continue; }
-      if (prev && !missed && r.time-prev.t <= gap) d += mode === "pressure" ? " H"+x(r.time)+" V"+y(v) : " L"+x(r.time)+" "+y(v);
-      else {
-        if (prev && mode === "cores") bridge += " M"+x(prev.t)+" "+y(prev.v)+" L"+x(r.time)+" "+y(v);
-        d += " M"+x(r.time)+" "+y(v);
-      }
-      if (mode !== "cores") draw("circle",{cx:x(r.time),cy:y(v),r:2,fill:s.color});
-      prev = {t:r.time,v};
-      missed = false;
-    }
-    if (bridge) draw("path",{d:bridge,stroke:s.color,fill:"none","stroke-width":.75,"stroke-dasharray":"3 3",opacity:.5});
-    if (d) draw("path",{d,"stroke-linejoin":"round",stroke:s.color,fill:"none","stroke-width":mode === "cores" ? 1.25 : 2});
-  }
-  section.append(svg);
+  if (mode === "cores") section.style.gridColumn = "1 / -1";
+  const times = rows.map(r => r.time);
+  section.append(seriesChart({
+    title, times, start, end, maximum, gap, stepped:mode === "pressure", height:mode === "cores" ? 300 : 200,
+    series:series.map(s => ({color:s.color,values:rows.map(row => val(row,s.key))})),
+    xTicks:Array.from({length:ticks+1},(_,i) => start + (end-start)*i/ticks),
+    xLabel:time => (ticks === 4 ? new Date(time).toLocaleTimeString("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit"}) :
+      stamp(time).split(" ")[0]) + (time === end ? " JST" : ""),
+    yTicks:mode === "pressure" ? [0,1,2] : undefined,
+    yLabel:value => mode === "pressure" ? pressure[value] : value + unit,
+  }));
   if (rows.some(row=>series.some(s=>val(row,s.key)!==null))) {
     inspectChart(section,rows.map(row=>stamp(row.time)+" JST"),series.map(s=>[s.label,s.color,rows.map(row=>val(row,s.key)===null?null:row[s.key])]),
-      unit,63/760,743/760,rows.map(row=>x(row.time)/760));
+      unit,0.14,0.96,times.map(time => 0.14 + 0.82*(time-start)/(end-start)));
   } else section.append(element("p","観測なし"));
   return section;
 }
@@ -92,7 +61,7 @@ export function dashboardPanels(enabled: Set<string>) {
     async function refresh() {
       const n = ++sequence;
       try {
-        const res = await fetch(path(),{signal:controller.signal, cache:"no-store"});
+        const res = await ledgerRequest(path(),{signal:controller.signal, cache:"no-store"});
         if (!res.ok) throw new Error();
         const rows = await res.json();
         if (n === sequence && !controller.signal.aborted) content.replaceChildren(...draw(rows,Date.now()));
