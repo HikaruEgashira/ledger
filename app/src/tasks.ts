@@ -5,9 +5,9 @@ import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CODE_ROOT, STATE_ROOT } from "./lib/paths.ts";
+import { CODE_ROOT, STATE_ROOT, stateEnv } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
-import { BATCH, oneShot, workerCommand } from "./lib/worker.ts";
+import { BATCH, commandFor, oneShot } from "./lib/worker.ts";
 import { localConfig } from "./lib/org.ts";
 import { cardRef, loadSources, sourceKey, sourceOf, type SourceDef } from "./lib/sources.ts";
 import { askReviews, prUrls, reviewVerdict } from "./task-reviews.ts";
@@ -15,6 +15,9 @@ import { DEFAULT_LEDGER, readLedger } from "./reviewctl/core.ts";
 import { exec, stableStringify, withLedgerLock } from "./lib/util.ts";
 import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
+import { mcpServersUsed, runnerFor } from "./lib/runner.ts";
+import { nextPace, readPace, writePace } from "./lib/sync-pace.ts";
+import { pauseProvider, providerPausedUntil, rateLimitUntil } from "./queue.ts";
 
 export const TASK_LEDGER = join(STATE_ROOT, "tasks");
 export const SYNC_SKILL = "skills/sync-tasks/SKILL.md";
@@ -755,7 +758,7 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     ? plan.map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, recent_from: p.recent_from }))
     : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
   if (!run.length) return null;
-  return `Read ${skillRef(SYNC_SKILL)} and follow it exactly once, then exit. Sources this run: ${JSON.stringify(run)}`;
+  return `Read ${skillRef(SYNC_SKILL)} and follow it exactly once, then exit. The task sync started you as its collector: call the MCP tools yourself, wait for a server that is still starting, and finish with the upsert the skill describes. ${SOURCES}${JSON.stringify(run)}`;
 }
 
 /** Tasks whose PRs the review ledger has settled go back to the worker to report the verdict where they were asked. */
@@ -845,16 +848,63 @@ function settleFromLedger(path: string): void {
   });
 }
 
+/** What a sync can add to the inbox: a new item, or new activity on a known one. */
+const inboxKey = (rows: TaskRow[]) => JSON.stringify(rows.map((r) => [r.id, r.activity]).sort());
+/** Upsert flags that say how far a source was read. Inside a sync they wait here, per phase, for the run's log to back them. */
+const CURSOR_FLAGS = ["collected", "keywords-searched", "ended", "recent-covered-until", "covered-until"] as const;
+type Claims = Partial<Record<(typeof CURSOR_FLAGS)[number], string[]>>;
+const claimsPath = (path: string) => join(dirname(path), "task_sync_claims");
+/** Splits the run's sources by proof of reading: reported as collected, and its MCP server answered a call in the log. */
+export function backedClaims(claims: Claims, sources: { source: string; mcp: string }[], output: string): { args: string[]; missed: string[] } {
+  const used = mcpServersUsed(output);
+  const read = new Set(sources.filter((s) => claims.collected?.includes(s.source) && (s.mcp === "gh" || used.some((u) => u.includes(s.mcp.toLowerCase())))).map((s) => s.source));
+  return {
+    args: CURSOR_FLAGS.flatMap((f) => (claims[f] ?? []).filter((x) => read.has(x.split("=")[0]!)).flatMap((x) => [`--${f}`, x])),
+    missed: sources.map((s) => s.source).filter((s) => !read.has(s)),
+  };
+}
+const SOURCES = "Sources this run: ";
+/** Why this phase must not start its model now, or null. */
+export function syncHold(root: string, provider: string, phase: SyncPhase, now: number): { reason: string; until: string } | null {
+  const limit = providerPausedUntil(root, provider), pace = readPace(root)[phase]?.next_at ?? 0;
+  const until = Math.max(limit, pace);
+  return until > now ? { reason: limit > now ? "provider_pause" : "quiet", until: new Date(until).toISOString() } : null;
+}
+
 function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
   // Work tools are reachable only through the worker's MCP connectors; the skill pipes results into `upsert`.
   // Main first, so a thread that involves me is recorded without `via` before a keyword hit could see it.
   let code = 0;
+  const cfg = localConfig(), command = commandFor(cfg, cfg.worker_commands?.sync ? "sync" : "batch"), provider = runnerFor(command).name;
   for (const phase of phases) {
+    const hold = syncHold(dirname(path), provider, phase, Date.now());
+    if (hold) {
+      console.log(JSON.stringify({ event: "TASK_SYNC_HELD", phase, ...hold }));
+      continue;
+    }
     const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
     if (!prompt) continue;
-    const env = { ...process.env, TASK_LEDGER: path, TASK_SYNC_PHASE: phase };
-    const r = Bun.spawnSync(oneShot(workerCommand(), prompt, BATCH), { cwd: CODE_ROOT, stdio: ["ignore", "inherit", "inherit"], env });
+    const before = inboxKey(readTasks(path));
+    store.updateMap<Claims>(claimsPath(path), (m) => ({ ...m, [phase]: {} }));
+    const marks = { TASK_LEDGER: path, TASK_SYNC_PHASE: phase, ...stateEnv(STATE_ROOT) }, env = { ...process.env, ...marks };
+    const r = Bun.spawnSync(runnerFor(command).shellEnv(oneShot(command, prompt, BATCH), marks), { cwd: CODE_ROOT, stdio: ["ignore", "pipe", "inherit"], env });
+    const output = r.stdout.toString();
+    writeFileSync(1, output);
     code ||= r.exitCode ?? 1;
+    const limited = rateLimitUntil(output, Date.now(), provider);
+    if (limited) pauseProvider(dirname(path), provider, limited, "provider_rate_limit");
+    else if (r.exitCode === 0) {
+      const { args, missed } = backedClaims(store.map<Claims>(claimsPath(path))[phase] ?? {}, JSON.parse(prompt.slice(prompt.indexOf(SOURCES) + SOURCES.length)), output);
+      if (args.length) {
+        const { TASK_SYNC_PHASE: _, ...rest } = env;
+        code ||= Bun.spawnSync([process.execPath, import.meta.path, "upsert", ...args], { env: rest, stdio: ["ignore", "inherit", "inherit"] }).exitCode ?? 1;
+      }
+      if (missed.length) {
+        console.error(`error: ${phase} sync did not collect ${missed.join(", ")}`);
+        code ||= 1;
+      }
+      writePace(dirname(path), phase, nextPace(readPace(dirname(path))[phase], inboxKey(readTasks(path)) !== before, Date.now(), phase));
+    }
   }
   settleFromLedger(path);
   closeStale(path);
@@ -1053,6 +1103,7 @@ if (import.meta.main) {
       option: { type: "string", multiple: true },
       choice: { type: "string" },
       custom: { type: "boolean", default: false },
+      collected: { type: "string", multiple: true },
       "covered-until": { type: "string", multiple: true },
       "recent-covered-until": { type: "string", multiple: true },
       "keywords-searched": { type: "string", multiple: true },
@@ -1077,10 +1128,11 @@ if (import.meta.main) {
   const [cmd = "list", id] = p;
   const need = ["record", "dispatch", "check", "decide", "show", "link", "reply", "review"];
   if (!["sync", "sync-issues", "upsert", "list", ...need].includes(cmd) || (need.includes(cmd) && !id)) {
-    console.error("usage: tasks.ts {sync|sync-issues|upsert [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... [--ended SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
+    console.error("usage: tasks.ts {sync|sync-issues|upsert [--collected SOURCE]... [--covered-until SOURCE=ISO]... [--recent-covered-until SOURCE=ISO]... [--keywords-searched SOURCE=JSON]... [--ended SOURCE=JSON]... <ITEMS|list|show ID|record ID --ball B [--follow-up ISO] [--wait-for ci|apply|merge] [--blocked-on SOURCE] [--axis A] [--title T] [--link URL]...|link ID URL... [--note T]|dispatch ID --reason T [--option T]... [--no-recommend WHY] --kind cost|irreversible|policy|auth|others --plan-search ID [--monthly-usd N]|decide ID --choice T|check ID [--verify-only|--seen VERSION]|reply ID --url PERMALINK (--pr URL... | --note EVIDENCE)|review ID --pr URL...}");
     process.exit(2);
   }
   if (v["verify-only"] && cmd !== "check") throw new Error("--verify-only requires check");
+  if (cmd === "sync" && process.env.TASK_SYNC_PHASE) throw new Error("this is the sync run: collect with the MCP tools and pipe the items into `tasks.ts upsert`");
   if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
   if (cmd === "sync-issues") process.exit(syncIssues(path));
   if (cmd === "upsert") {
@@ -1107,6 +1159,12 @@ if (import.meta.main) {
     });
     for (const c of changed) console.log(`changed\t${c}`);
     const names = new Set(loadSources().map((s) => s.name));
+    const phase = process.env.TASK_SYNC_PHASE;
+    if (phase) {
+      for (const f of CURSOR_FLAGS) for (const x of v[f] ?? []) if (!names.has(x.split("=")[0]!)) throw new Error(`--${f} needs a known source: ${x}`);
+      store.updateMap<Claims>(claimsPath(path), (m) => ({ ...m, [phase]: Object.fromEntries(CURSOR_FLAGS.map((f) => [f, [...new Set([...(m[phase]?.[f] ?? []), ...(v[f] ?? [])])]])) }));
+      process.exit(0);
+    }
     const pair = (flag: string, x: string): [string, string] => {
       const i = x.indexOf("=");
       if (i < 1 || !names.has(x.slice(0, i))) throw new Error(`--${flag} must be SOURCE=VALUE with a known source: ${x}`);

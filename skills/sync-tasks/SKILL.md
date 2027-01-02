@@ -1,6 +1,6 @@
 ---
 name: sync-tasks
-description: Collect items from work tools (Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into the `tasks` table. Use when `bun app/src/tasks.ts sync` starts a run. Read-only toward every tool.
+description: Collect items from work tools (Jira and any connector under skills/sources) that are open requests between the authenticated user and others, and upsert them into the `tasks` table. Followed by the run that `bun app/src/tasks.ts sync` starts; that run never calls `sync` itself. Read-only toward every tool.
 ---
 
 # Sync work-tool tasks (event inbox)
@@ -17,7 +17,7 @@ The prompt lists this run's sources: for each, its connector file (`skills/sourc
 4. "Me" is per tool: the connector's "Collect" defines it for me. For each of the source's `people` (`{name, id}`), collect again with `id` as "me" in that connector's terms, `review` axis only, and add `"for": "<name>"`. An item that also involves me goes in once without `for`.
 5. Skip what `logs/decision-memory.md` says the human never wants as a task (kinds of bot reminders and notices, for example); judge from the sender and text only. Follow the connector's Collect instructions for thread reads. For Slack, pass the verbatim `thread` to local `tasks.ts upsert` so it can check involvement. If the read fails, follow the connector's omission rules. Never send collected bodies to external tools or services. Leave conversations in `triage` for the worker to classify and respond to.
 
-If a source fails, keep going with the others, upsert what they returned, and exit non-zero.
+If a source fails or its tools are missing, keep going with the others and upsert what they returned. Always run the upsert, with empty input when nothing was found, and pass `--collected <name>` for each source you read to the end: a source left out is reported as failed. `gh` is the local CLI, not an MCP server; a source with nothing to collect this run counts as collected.
 
 ## Output
 
@@ -28,7 +28,7 @@ Write one JSON object per line to stdin of `bun app/src/tasks.ts upsert`, all so
 ```
 
 ```sh
-bun app/src/tasks.ts upsert --covered-until <name>=<ISO> --recent-covered-until <name>=<ISO> --keywords-searched <name>='<JSON array>' <<'EOF'
+bun app/src/tasks.ts upsert --collected <name> --covered-until <name>=<ISO> --recent-covered-until <name>=<ISO> --keywords-searched <name>='<JSON array>' <<'EOF'
 <one item per line>
 EOF
 ```

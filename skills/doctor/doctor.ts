@@ -12,7 +12,7 @@ import { STATE_ROOT } from "../../app/src/lib/paths.ts";
 import { doc, updateMap } from "../../app/src/lib/store.ts";
 import { readWorkerReadiness } from "../../app/src/lib/token-sso.ts";
 import { backlogHeld } from "../../app/src/delivery-work.ts";
-import { readRuns, runGate, runPolicy } from "../../app/src/lib/run-budget.ts";
+import { policyFor, readLearnedPolicy, readRuns, runGate } from "../../app/src/lib/run-budget.ts";
 import { AUTHORED_CONCURRENCY, CONCURRENCY, pausedUntil, providerHolds, pidAlive, queueByMember, readQueue, type Job, type Queue } from "../../app/src/queue.ts";
 import { activityMs, groups, issuePath, readTasks, taskTargets, unsourcedTasks, type TaskRow } from "../../app/src/tasks.ts";
 import { stalled as stalledJobs } from "../../app/src/scheduler.ts";
@@ -108,7 +108,7 @@ function scan(hours: number) {
     const { until, label } = providerHolds(root, job, now, cfg, checks);
     return label.provider_pause === "provider_rate_limit" && !until.deny_list && !until.preflight && now < until.provider_pause;
   };
-  const runs = readRuns(root, now), gate = runGate(runs, runPolicy(cfg), now);
+  const runs = readRuns(root, now), gate = runGate(runs, policyFor(cfg, readLearnedPolicy(root)), now);
   const backlog = backlogHeld(runs, now, Object.values(queue).filter(j => j.kind === "delivery"));
   const running = Object.values(queue).filter(j => j.state === "running" && j.pid && pidAlive(j.pid));
   const paused = pausedUntil(root) > now;

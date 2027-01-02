@@ -109,11 +109,20 @@ launchd_label_prefix = "com.example"
 # Syncs and pollers run inside serve (app/src/scheduler.ts). Override or turn one off, or add your own:
 # [jobs.task-sync]
 # every_seconds = 300
-# [jobs.tiers]
+# [jobs.code-sync]
 # enabled = false
 # [jobs.my-sync]            # a name with no built-in adds a job; "bun:" runs a repo script with serve's bun
 # cmd = ["bun:app/src/my-sync.ts"]
 # every_seconds = 600
+# Dreaming (app/src/dream.ts, skills/dream): once a night, from dream_hour (default 2, in timezone), worker_commands.dream
+# (else escalate) replays start policies over the recorded runs and deploys the best, clears what is stuck, and fixes one
+# cause in code. dream_repo is where that tested change is opened as a pull request with auto-merge; unset = off.
+# dream_app is the GHTKN app that may write there.
+# internal_terms are words a published change must never contain, besides the org and the names the ledger knows.
+# dream_repo = "your-login/ledger"
+# dream_app = "your-login/write"
+# dream_path = ["/path/to/tool-manager/bin"]   # appended to PATH for the checks and the push
+# internal_terms = ["example corp", "internal-tool"]
 # gh binary for launchd jobs; set it when `gh` on PATH is a wrapper that swaps identity (it decides who @me is).
 # gh_path = "/path/to/gh"
 exclude_authors = ["your-github-login"]
@@ -130,8 +139,9 @@ worker_command = [
   "-p",
   "/review-ledger-prs Process the ledger targets exactly once, then exit.",
 ]
-# Per-kind runner overrides (review, authored, task, triage, security, batch); unlisted kinds use worker_command.
+# Per-kind runner overrides (review, authored, task, triage, security, delivery, batch, sync, dream); unlisted kinds use worker_command.
 # escalate: the stronger runner (e.g. --model opus) that takes every last attempt and every escalation; a review escalation ends there in approve or request-changes.
+# sync: the task sync, which only reads MCP tools and fills the inbox: a light model is enough. Unset = batch.
 # [worker_commands]
 # batch = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
 
