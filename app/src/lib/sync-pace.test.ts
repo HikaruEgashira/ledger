@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_GAP_MS, nextPace, writePace } from "./sync-pace.ts";
-import { syncHold, backedClaims } from "../tasks.ts";
+import { syncHold, backedClaims, syncCommand } from "../tasks.ts";
 import { pauseProvider } from "../queue.ts";
 
 it("widens the gap while nothing arrives and returns to the job's cadence on a new item", () => {
@@ -40,6 +40,19 @@ it("moves a source's cursor only when the log shows its server answered", () => 
   expect(backedClaims(claims, sources, `${codex}\n${failed}`)).toEqual({ args: ["--collected", "github", "--collected", "slack", "--recent-covered-until", "slack=2026-01-02T00:00:00Z"], missed: ["jira"] });
   const claude = [{ message: { content: [{ type: "tool_use", id: "1", name: "mcp__plugin_Atlassian__search" }] } }, { message: { content: [{ type: "tool_result", tool_use_id: "1" }] } }].map((l) => JSON.stringify(l)).join("\n");
   expect(backedClaims(claims, sources, claude).missed).toEqual(["slack"]);
+});
+
+it("prefers a phase's own runner, then sync, then batch", () => {
+  const cfg = { worker_commands: { batch: ["b"], sync: ["s"], sync_mention: ["m"] } };
+  expect([syncCommand(cfg, "mention"), syncCommand(cfg, "main"), syncCommand({ worker_commands: { batch: ["b"] } }, "main")]).toEqual([["m"], ["s"], ["b"]]);
+});
+
+it("lets a mention run move only the recent cursor", () => {
+  const log = JSON.stringify({ type: "item.completed", item: { type: "mcp_tool_call", server: "slack", status: "completed" } });
+  const claims = { collected: ["slack"], ended: ["jira=[]"], "recent-covered-until": ["slack=2026-01-02T00:00:00Z"], "covered-until": ["slack=2026-01-02T00:00:00Z"] };
+  const args = (phase: "main" | "mention") => backedClaims(claims, [{ source: "slack", mcp: "slack" }], log, phase).args;
+  expect(args("mention")).toEqual(["--collected", "slack", "--recent-covered-until", "slack=2026-01-02T00:00:00Z"]);
+  expect(args("main")).toContain("--covered-until");
 });
 
 it("keeps what a sync run claims from moving the watermark by itself", () => {

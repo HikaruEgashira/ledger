@@ -17,11 +17,11 @@ The prompt lists this run's sources: for each, its connector file (`skills/sourc
 4. "Me" is per tool: the connector's "Collect" defines it for me. For each of the source's `people` (`{name, id}`), collect again with `id` as "me" in that connector's terms, `review` axis only, and add `"for": "<name>"`. An item that also involves me goes in once without `for`.
 5. Skip what `logs/decision-memory.md` says the human never wants as a task (kinds of bot reminders and notices, for example); judge from the sender and text only. Follow the connector's Collect instructions for thread reads. For Slack, pass the verbatim `thread` to local `tasks.ts upsert` so it can check involvement. If the read fails, follow the connector's omission rules. Never send collected bodies to external tools or services. Leave conversations in `triage` for the worker to classify and respond to.
 
-If a source fails or its tools are missing, keep going with the others and upsert what they returned. Always run the upsert, with empty input when nothing was found, and pass `--collected <name>` for each source you read to the end: a source left out is reported as failed. `gh` is the local CLI, not an MCP server; a source with nothing to collect this run counts as collected.
+If a source fails or its tools are missing, keep going with the others and upsert what they returned. Upsert as you read: after each search page and the threads it needs, upsert that page's items before the next search. What is not upserted when the run ends is lost. Always run its upsert, with empty input when nothing was found. Pass `--collected <name>` and its cursor flags only once every search page and thread read of that source is done; for a source you could not finish, upsert the items you have without these flags, and the next run reads the same range again. `gh` is the local CLI, not an MCP server; a source with nothing to collect this run counts as collected.
 
 ## Output
 
-Write one JSON object per line to stdin of `bun app/src/tasks.ts upsert`, all sources in one call, with each source's cursor and keyword flags as its connector says:
+Write one JSON object per line to stdin of `bun app/src/tasks.ts upsert`, as many calls as there are pages, the last one of a source with its cursor and keyword flags as its connector says:
 
 ```json
 {"source":"<name>","axis":"review","url":"<item URL: thread root permalink / issue URL>","title":"<one-line request, Japanese>","counterpart":"<display name>","activity":"<ISO time of the latest activity>","ball":"triage","for":"<People name; omit for mine>","summary":"<2-3 lines of what is asked>","prs":["<GitHub PR URL I am asked to review or approve>"]}

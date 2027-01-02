@@ -141,7 +141,8 @@ worker_command = [
 ]
 # Per-kind runner overrides (review, authored, task, triage, security, delivery, batch, sync, dream); unlisted kinds use worker_command.
 # escalate: the stronger runner (e.g. --model opus) that takes every last attempt and every escalation; a review escalation ends there in approve or request-changes.
-# sync: the task sync, which only reads MCP tools and fills the inbox: a light model is enough. Unset = batch.
+# sync: the task sync, which only reads MCP tools and fills the inbox: sync_mention, sync_main and sync_keyword
+# override it per phase: a light model is enough for the short mention run, not for the long main run. Unset = batch.
 # [worker_commands]
 # batch = ["/path/to/claude-wrapper.sh", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "-p", "<prompt>"]
 
