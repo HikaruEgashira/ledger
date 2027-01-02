@@ -813,6 +813,14 @@ test("review prompt reads the skill from the repo instead of a slash command", (
   expect(reviewPrompt("Process once.")).toBe(`Read ${skillRef("skills/review-ledger-prs/SKILL.md")} and follow it. Process once.`);
 });
 
+test("review and authored workers keep follow-ups out of GitHub Issues", () => {
+  for (const kind of [undefined, "authored", "task"]) {
+    const job = { kind, url: "https://github.com/acme/app/pull/7", scope: "direct", attempts: 1 } as never;
+    const prompt = argv("/tmp", job, { worker_command: ["codex", "exec", "Process once."] }).at(-1)!;
+    expect(prompt.includes("Do not create GitHub Issues")).toBe(kind !== "task");
+  }
+});
+
 test("a review is told the absolute path its evidence goes to, which is where record reads it", () => {
   const job = { url: "https://github.com/acme/app/pull/7", scope: "direct", head: "h", updated: "u", priority: 50, state: "running", attempts: 1, enqueued_at: "2026-01-01T00:00:00Z", requested: true } as never;
   expect(argv("/tmp", job, { worker_command: ["codex", "exec", "Process once."] }).at(-1)).toContain(join(STATE_ROOT, "review-artifacts/acme--app--7.json"));

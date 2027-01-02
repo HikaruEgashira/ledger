@@ -362,6 +362,8 @@ let onJudged: () => void = () => {};
 /** Called when a judge run ends, so its review starts without waiting out the tick interval. */
 export const whenJudged = (f: () => void) => { onJudged = f; };
 
+// See the PR response and review skills. Resumed sessions may still have the previous instructions.
+const NO_ISSUES = " Do not create GitHub Issues during PR response or review, even for out-of-scope findings.";
 const RESPOND_SKILL = "skills/respond-authored-prs/SKILL.md";
 const TASK_SKILL = "skills/respond-tasks/SKILL.md";
 /** A slash command resolves only where the skill is installed; the repo path always does. */
@@ -403,7 +405,7 @@ export function argv(root: string, job: Job, config = localConfig(join(root, "co
     const diagnose = job.attempts >= MAX_ATTEMPTS
       ? " Diagnose the previous failures and recover the PR. The attempt count alone is not a human decision. Use dispatch only for a decision in the escalation scope."
       : "";
-    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}${verify}${diagnose}`, tierFor(job.scope));
+    return oneShot(command, `Read ${skillRef(RESPOND_SKILL)} and follow it for exactly this pull request you authored: ${job.url}${verify}${diagnose}${NO_ISSUES}`, tierFor(job.scope));
   }
   // A requested review must leave the author a verdict; an unrequested one stays silent unless it approves.
   const mode = job.requested
@@ -419,7 +421,7 @@ export function argv(root: string, job: Job, config = localConfig(join(root, "co
   const evidence = ` Write this review's evidence to ${join(STATE_ROOT, "review-artifacts", `${owner}--${repo}--${number}.json`)} and give \`reviewctl record\` that path.`;
   return [
     ...command.slice(0, -1),
-    reviewPrompt(command.at(-1)!) + mode + edit + last + evidence + " The skill, the ledger row, the live PR, its open threads and the diff follow when they could be collected. Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
+    reviewPrompt(command.at(-1)!) + NO_ISSUES + mode + edit + last + evidence + " The skill, the ledger row, the live PR, its open threads and the diff follow when they could be collected. Process only this PR this run; skip full-ledger sync and delivery checks: " + job.url,
   ];
 }
 
@@ -801,7 +803,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const nudge = !job.kind ? VERDICT_NUDGE : job.nudge_unfinished ? UNFINISHED_NUDGE : NUDGE;
         job.nudge_session = job.nudge_unfinished = undefined;
         job.session_id = resume ?? crypto.randomUUID();
-        const command = resume ? resumeArgs(argv(root, job, cfg), resume, nudge) : withSessionId(argv(root, job, cfg), job.session_id);
+        const command = resume ? resumeArgs(argv(root, job, cfg), resume, !job.kind || job.kind === "authored" ? nudge + NO_ISSUES : nudge) : withSessionId(argv(root, job, cfg), job.session_id);
         // What the guards (escalation.ts handOff) read inside the worker's shell.
         const marks = { LEDGER_JOB: "1", QUEUE_URL: job.url, ...stateEnv(root, codeRoot),
           ...(job.kind === "judge" ? { QUEUE_JUDGE_SCOPE: job.scope,
