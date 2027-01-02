@@ -1,3 +1,6 @@
+import { investigate } from "./delivery-investigate.ts";
+import { recordInvestigation } from "./deliveryctl.ts";
+import { argv, providerHolds, type Job } from "./queue.ts";
 import { productionActions } from "./deliveryctl.ts";
 import { productionSummary } from "../webui/dashboard.ts";
 import { owedLedger } from "../../skills/doctor/doctor.ts";
@@ -1328,4 +1331,41 @@ it("waits for the real start of a queued run, then reconciles its overlapping su
   expect(recovered.status).toBe("post_release_monitoring");
   expect(recovered.delivery.receipts.map((r: any) => r.status)).toEqual(["started", "failed", "started", "succeeded"]);
   expect(recovered.delivery.recovery_candidate.release_id).toBe("8");
+});
+
+describe("isolated Luna delivery", () => {
+  const command = ["/usr/bin/env", "LANG=en_US.UTF-8", "/opt/bin/codex", "exec", "--json",
+    "--skip-git-repo-check", "--model", "gpt-6-luna", "-c", 'model_reasoning_effort="high"', "<prompt>"];
+
+  it("admits only the fixed profile and keeps security denied", () => {
+    const job = { url: URL, kind: "delivery", scope: "delivery", attempts: 0 } as Job;
+    const cfg = { worker_command: command };
+    expect(providerHolds(root, job, 0, cfg).until.deny_list).toBe(0);
+    expect(providerHolds(root, { ...job, kind: "security" }, 0, cfg).until.deny_list).toBe(Infinity);
+    const args = argv(root, job, cfg);
+    expect(args.slice(0, 8)).toEqual(["/opt/bin/codex", "exec", "--json", "--skip-git-repo-check", "--model", "gpt-6-luna", "--effort", "high"]);
+    expect(args).toEqual(expect.arrayContaining(["--ignore-user-config", "--strict-config", "read-only", 'approval_policy="never"', "mcp_servers={}", "--no-subagents"]));
+    for (const feature of ["shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent_v2"])
+      expect(args[args.indexOf(feature) - 1]).toBe("--disable");
+    for (const bad of [["codex", "exec", "prompt"], ["sh", ...command], [...command, "--dangerously-bypass-approvals-and-sandbox"],
+      [...command.slice(0, -1), "-c", "features.shell_tool=true", "prompt"]]) {
+      expect(deliveryArgs(bad, URL)).toBeNull();
+      expect(() => argv(root, job, { worker_command: bad })).toThrow();
+    }
+  });
+
+  it("records verified gaps only, ignores agent claims, and rejects stale evidence", async () => {
+    seed("github-actions", A);
+    const [row] = readLedger(ledger);
+    row.delivery.investigation = "missing workflow";
+    writeLedger(ledger, [row]);
+    await investigate([URL], [process.execPath, "-e", 'const s = await Bun.stdin.text(); if (!s.includes("missing workflow") || s.includes("human_boundaries")) process.exit(1); console.log("completed")'], ledger);
+    const [checked] = readLedger(ledger);
+    expect(checked.status).toBe(row.status);
+    expect(checked.delivery.investigation_check.missing).toEqual(["successful release"]);
+    expect(checked.delivery.receipts).toBeUndefined();
+    expect(recordInvestigation(row, ledger)).toBe(false);
+    await expect(investigate([URL], [process.execPath, "-e", "process.exit(1)"], ledger)).rejects.toThrow();
+    expect(readLedger(ledger)).toEqual([checked]);
+  });
 });

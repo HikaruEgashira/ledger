@@ -9,7 +9,9 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 - adapter は `worker_command` から選ばれる (`runnerFor`)。現在は Claude Code (`... -p <prompt>`, 既定) と Codex CLI (`codex exec --json ... <prompt>`)。
 - adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
 - セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
-- security と delivery の worker は、禁止ツールを強制できる runner だけで動く。割り当てた runner が強制できなければ `escalate` の runner を使い、それも強制できなければ起動しない。
+- security と通常の delivery は禁止ツールを強制できる runner で動く。強制できなければ `escalate` に切り替え、そこでも強制できなければ起動しない。
+- delivery では `codex exec --json --skip-git-repo-check --model gpt-6-luna -c 'model_reasoning_effort="high"' <prompt>` を証拠の分析専用に使える。起動引数は固定し、空の一時ディレクトリで読み取り専用、承認なし、シェル・アプリ・プラグイン・フック・サブエージェント・Web 検索を無効にして実行する。ユーザー設定の MCP サーバーを読み込まず、再開と要約も行わない。
+- `delivery-investigate.ts` が対象 PR の計画と証跡の整合性を検証し、要約を標準入力で渡す。回答は実行ログにだけ残る。正常終了後に台帳と証跡を再確認し、変更のない行に検査日時、証拠のハッシュ、不足項目を `delivery.investigation_check` として記録する。リリースの証明、完了判定、運用依頼、修正 PR の作成はこの分析では行わない。
 - Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
 - Codex は `shell_environment_policy` でコマンドに渡す環境変数を絞ることがある。引き継ぎの判定が worker を見分けられるように、`shellEnv` が `LEDGER_JOB`・`QUEUE_URL`・`QUEUE_ESCALATED` を `-c shell_environment_policy.set.*` で渡す。
 - push する job (authored・task・依存更新 bot の PR) には、`accessEnv` が常駐プロセスの `SSH_AUTH_SOCK` を実パスで渡す。macOS では socket のパスがログインごとに変わるため、Codex では `default_permissions` の profile にもその socket の許可を起動引数で足す。authored の job には `GHTKN_APP` として書き込み用のアプリ (`ghtkn_write_app`、未設定なら `<org>/write`) も渡す。
