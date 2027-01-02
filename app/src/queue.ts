@@ -14,7 +14,7 @@ import { escapeRe, localConfig, org, writeApp } from "./lib/org.ts";
 import { commandFor, oneShot, type RunnerChecks } from "./lib/worker.ts";
 import { events, runnerFor, RUNNERS } from "./lib/runner.ts";
 import { githubBudget } from "./lib/github-budget.ts";
-import { appendRun, readRuns, NO_HOLD, runBrakes, runPolicy, runUsage } from "./lib/run-budget.ts";
+import { appendRun, readRuns, NO_HOLD, policyFor, readLearnedPolicy, runBrakes, runUsage, type RunRecord } from "./lib/run-budget.ts";
 import { GATED_KINDS, record, tierFor as tierOf } from "./lib/tiers.ts";
 import { scopeExcluder as coreScopeExcluder, targetFacts, targetKind, type ScopeConfig, type ScopeExcluder } from "../../packages/core/src/review-target.ts";
 import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts";
@@ -369,7 +369,15 @@ export const reviewPrompt = (prompt: string): string => `Read ${skillRef(REVIEW_
 /** The escalate runner takes a job a worker handed off, and every job's last attempt unless it is at its usage limit. */
 export const escalated = (job: Job, cfg: Record<string, any>): boolean => 
   runsEscalated({ configured: !!cfg.worker_commands?.escalate, handedOff: !!job.escalate, last: job.attempts >= MAX_ATTEMPTS, sameRunner: false, limited: !!job.own_runner });
-const jobCommand = (job: Job, cfg: Record<string, any>) => commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
+/** Kinds that start only on a runner that enforces a deny list. */
+const DENY_KINDS = new Set<string | undefined>(["delivery", "security"]);
+const enforcesDeny = (command: string[] | undefined) => !!command?.length && runnerFor(command).deny(command, []) !== null;
+export const jobCommand = (job: Job, cfg: Record<string, any>): string[] => {
+  const command = commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
+  const fallback: string[] | undefined = cfg.worker_commands?.escalate;
+  // Without this, the kind waits on deny_list forever while a runner that could take it is configured.
+  return DENY_KINDS.has(job.kind) && !enforcesDeny(command) && enforcesDeny(fallback) ? fallback! : command;
+};
 export function argv(root: string, job: Job, config = localConfig(join(root, "config/config.toml"))): string[] {
   const esc = escalated(job, config);
   const command = jobCommand(job, config);
@@ -491,6 +499,13 @@ const untilOf = (path: string, skip?: string): number => {
 export const pausedUntil = (root: string): number => untilOf(rateLimitPath(root), "provider_rate_limit");
 /** Epoch ms until which no job on this runner may start, or 0. */
 export const providerPausedUntil = (root: string, provider: string): number => untilOf(providerPausePath(root, provider));
+
+/** Hold a runner's jobs until `until`; an earlier pause never shortens a later one. Returns whether the pause moved. */
+export function pauseProvider(root: string, provider: string, until: number, reason: string): boolean {
+  if (until <= providerPausedUntil(root, provider)) return false;
+  store.setDoc(providerPausePath(root, provider), { until: new Date(until).toISOString(), at: new Date().toISOString(), reason });
+  return true;
+}
 
 // 126/127: the runner itself could not be executed (config or PATH broken), so no session ran.
 export const launchFailed = (code: number | null) => code === 126 || code === 127;
@@ -734,6 +749,17 @@ export function accessEnv(job: Pick<Job, "kind" | "editable">, cfg: Record<strin
   return out;
 }
 
+/** Why a waiting job must not start now, or null. */
+export function startReason(root: string, cfg: Record<string, any>, now: number, runs: RunRecord[], backlog: boolean): (job: Job, trigger?: string) => string | null {
+  const brakes = runBrakes(runs, policyFor(cfg, readLearnedPolicy(root)), now), checks = readWorkerReadiness(root).runners;
+  return (j, trigger) => {
+    const provider = providerHolds(root, j, now, cfg, checks), run = brakes({ ...j, trigger });
+    const until: HoldUntil<StartHold> = { backoff: 0, delivery_backlog: backlog && j.scope === "delivery-backlog" ? Infinity : 0, ...provider.until, ...run.until };
+    const hold = startHold({ ...run, until }, now);
+    return hold && hold in provider.label ? provider.label[hold as ProviderHold] : hold;
+  };
+}
+
 /** `root` holds the store, logs/ and review artifacts; `codeRoot` holds the scripts, skills and config, and is where workers start. */
 export function tick(root: string, rows: Row[], now = Date.now(), authored: Target[] = [], tasks: Target[] = [], security: Target[] = [], codeRoot = root): Job[] {
   recordFinished(root);
@@ -749,16 +775,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
   const cfg = localConfig(join(codeRoot, "config/config.toml"));
   const runs = readRuns(root, now);
   const holdBacklog = backlogHeld(runs, now, delivery);
-  const brakes = runBrakes(runs, runPolicy(cfg), now);
-  const checks = readWorkerReadiness(root).runners;
   const triggers = new Map(wanted.map((t) => [t.url, "trigger" in t ? t.trigger : undefined]));
+  const reason = startReason(root, cfg, now, runs, holdBacklog);
   const { queue, start } = plan(q, wanted, now, (pid) => workerAlive(pid, q), CONCURRENCY, AUTHORED_CONCURRENCY,
-    (running) => startBudget(root, running, now, cfg), (j) => {
-      const provider = providerHolds(root, j, now, cfg, checks), run = brakes({ ...j, trigger: triggers.get(j.url) });
-      const until: HoldUntil<StartHold> = { backoff: 0, delivery_backlog: holdBacklog && j.scope === "delivery-backlog" ? Infinity : 0, ...provider.until, ...run.until };
-      const hold = startHold({ ...run, until }, now);
-      return logHold(j.url, hold && hold in provider.label ? provider.label[hold as ProviderHold] : hold);
-    });
+    (running) => startBudget(root, running, now, cfg), (j) => logHold(j.url, reason(j, triggers.get(j.url))));
   if (!start.length) {
     if (Object.keys(q).length || Object.keys(queue).length) writeQueue(root, queue);
     return start;

@@ -7,10 +7,10 @@ const cfg = { timezone: "Asia/Tokyo" };
 
 describe("jobs", () => {
   it("lists the built-in syncs and applies overrides, disables and additions", () => {
-    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "issue-sync", "team-poller", "decide-gh", "code-sync", "tiers"]);
-    const js = jobs({ disabled_jobs: ["review-decide-gh"], jobs: { "task-sync": { every_seconds: 300 }, tiers: { enabled: false }, mine: { cmd: ["bun:app/src/x.ts"], every_seconds: 120 } } });
+    expect(jobs({}).map((j) => j.name)).toEqual(["request-sync", "direct-sync", "mention-sync", "task-sync", "issue-sync", "team-poller", "decide-gh", "code-sync", "dream"]);
+    const js = jobs({ disabled_jobs: ["review-decide-gh"], jobs: { "task-sync": { every_seconds: 300 }, "team-poller": { enabled: false }, mine: { cmd: ["bun:app/src/x.ts"], every_seconds: 120 } } });
     expect(js.find((j) => j.name === "task-sync")!.everyMs).toBe(300_000);
-    expect(js.some((j) => j.name === "tiers" || j.name === "decide-gh")).toBe(false);
+    expect(js.some((j) => j.name === "team-poller" || j.name === "decide-gh")).toBe(false);
     expect(js.find((j) => j.name === "mine")).toMatchObject({ everyMs: 120_000, log: "job-mine" });
   });
   it("fits ordinary conversation detection and quiet time within five minutes", () => {
@@ -28,21 +28,22 @@ describe("jobs", () => {
 
 describe("due", () => {
   const [poller] = jobs(cfg).filter((j) => j.name === "team-poller");
-  const tiers = jobs(cfg).find((j) => j.name === "tiers")!;
+  const own = { cmd: ["x"], every_runs: 100 };
+  const batch = jobs({ ...cfg, jobs: { batch: own } }).find((j) => j.name === "batch")!;
   it("runs interval jobs on their cadence at any hour", () => {
     const noon = at("2026-12-15T03:00:00Z"); // 12:00 JST
     expect(due(poller!, noon - 30_000, noon, cfg)).toBe(false);
     expect(due(poller!, noon - 60_000, noon, cfg)).toBe(true);
     expect(due(poller!, 0, at("2026-12-15T13:00:00Z"), cfg)).toBe(true); // 22:00 JST
   });
-  it("runs the tier update after every 100 worker runs, any hour", () => {
+  it("runs a run-count job after that many worker runs, any hour", () => {
     const t = at("2026-12-15T15:00:00Z"); // 00:00 JST
-    expect(due(tiers, 0, t, cfg, 99)).toBe(false);
-    expect(due(tiers, 0, t, cfg, 100)).toBe(true);
-    expect(jobs({ jobs: { tiers: { every_runs: 20 } } }).find((j) => j.name === "tiers")!.everyRuns).toBe(20);
+    expect(due(batch, 0, t, cfg, 99)).toBe(false);
+    expect(due(batch, 0, t, cfg, 100)).toBe(true);
+    expect(jobs({ jobs: { dream: { every_runs: 20 } } }).find((j) => j.name === "dream")!.everyRuns).toBe(20);
   });
   it("runs a daily job once in its hour", () => {
-    const daily = jobs({ ...cfg, jobs: { tiers: { at_hour: 21 } } }).find((j) => j.name === "tiers")!;
+    const daily = jobs({ ...cfg, jobs: { dream: { at_hour: 21 } } }).find((j) => j.name === "dream")!;
     const t = at("2026-12-15T12:05:00Z"); // 21:05 JST
     expect(due(daily, 0, t, cfg)).toBe(true);
     expect(due(daily, at("2026-12-15T12:00:30Z"), t, cfg)).toBe(false);

@@ -21,7 +21,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 | `issue-sync`（GitHub Issue を指す task を、Issue の close に合わせて agent なしで `done` にする。connector のない source の未完了 task も `logs/review-issue-sync.error.log` に出す） | 10 分 |
 | `request-sync`（レビュー依頼の全件検索。台帳の同期は monitor と同じ処理とキャッシュを使う） | 10 分 |
 | `code-sync`（checkout が main なら origin/main へ fast-forward する。コードが進むと serve は再起動する。依存が変わったときは先に `bun install` し、失敗した間は元のコードで動き続ける。git の checkout ではない配置では何もしないため、launchd で常駐する serve には働かない） | 10 分 |
-| `tiers`（成績に応じて作業ごとのモデルを切り替える） | worker が 100 回起動するごと |
+| `dream`（夜に 1 回、実行履歴を振り返って起動ポリシーを更新し、詰まりを復旧して原因を直す） | 1 時間ごとに実行可否を確認 |
 
 `scripts/install-launchd.sh` で常駐させた serve は、root 所有の copy から動く。copy には `.git` がなく serve からも書き換えられないため、`code-sync` による自動更新は働かず、ログに `not_a_checkout` と残る。コードと `config/config.toml` の変更は、checkout を更新して `scripts/install-launchd.sh` を再実行すると反映される（[手順](state-directory.md#launchd-での常駐)）。
 
@@ -30,6 +30,27 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 `issue-sync` は `task-sync` を無効にしても動く。返信義務、レビュー待ち、`wait_for`、未処理の回答が残る task は閉じず、理由をログに出す。Issue の状態を読めないときも閉じない。connector のない source の未完了 task は Dashboard のカードにエラーとして表示し、doctor の `scan` は `task_source_missing` として報告する。
 
 チケット（Jira など `record: true` の source）の完了は `task-sync` が拾う。収集の検索は未完了のチケットだけを返すため、台帳で未完了の全チケットのキーを毎回照会し、完了していた task を `upsert --ended` で `done` にする。閉じない条件は `issue-sync` と同じで、理由は `logs/review-task-sync.error.log` に出る。
+
+### 同期の間引き
+
+`mention-sync` と `task-sync` はモデルを起動する。runner が利用上限の間は起動を見送り、同期中に上限へ達したときはその runner の job も止める。受信箱が変わらない回が続くと間隔を倍に延ばし（`mention` は最大 15 分、`task-sync` は最大 30 分）、変化があれば元の間隔に戻す。収集は MCP の読み取りだけなので、`worker_commands.sync` に軽いモデルを割り当てられる（未設定なら `batch`）。収集の worker は読み終えた source を `upsert --collected` で申告し、申告に加えて実行ログに MCP 呼び出しの成功が残っている source だけ、取得済みの範囲を進める。それ以外の source は次回に同じ範囲を読み直し、その回は失敗として扱う。見送った理由はログの `TASK_SYNC_HELD` に出る。
+
+### dreaming
+
+[Dream-RSI](https://www.dream-rsi.com/) の考え方に沿い、実行履歴の再生で起動ポリシーを選び直す。`dream_repo` を設定すると有効になり、`timezone` の `dream_hour`（既定 2 時）から 5 時間の間に 1 回動く。利用上限やスリープで逃した回は、その時間内に取り戻す。runner は `worker_commands.dream`（なければ `escalate`）で、手順は `skills/dream/SKILL.md` にある。
+
+1. **履歴**: `runs` テーブルの起動と終了を 1 日ずつの世界に分ける。モデルの振り分け（`tier_learned`）は `dream_repo` の有無によらず、このジョブが毎時更新する。
+2. **再生**: agent が起動ポリシー（`debounceMs`・`unchangedMs`・`burstRunsPerUrl`・`burstWindowMs` を kind ごと）の案を `dream.ts propose` に渡すと、`app/src/lib/replay.ts` が履歴を再生して採点する。worker は起動しない。点数は、片付いた件数から起動回数と遅れの費用を引いた値である。
+3. **配備**: `dream.ts` が全案を採点し直し、現行を含めて最も高いものを `run_policy` に書く。片付く件数が減る案は採らない。次の起動判定から効く。`config.toml` に書いた値は固定で、学習では変わらない。
+
+履歴にない起動の結果は分からないため、再生で分かるのは無駄な起動を減らす効果までである。レビューが片付いたかは「正常終了し、同じ入力で再起動されなかった」ことで近似する。
+
+ポリシーで直らない原因は次のように扱う。
+
+- 復旧は doctor の手順で行う。コードの修正は使い捨ての clone に commit する。
+- 公開は `dream.ts` が行う。社内の名前・ID・個人のパスの走査、typecheck、テストを通った変更だけを PR にし、auto-merge を設定する。走査対象は差分の追加行と commit message で、org・`internal_terms`・台帳にある repository 名や人の名前と照合する。
+- 結果と集計は `dreams` テーブルに残り、次の dream が前回の効果を確かめる。`bun app/src/dream.ts digest` で集計だけを見られる。
+- マージした変更は、インストール済みの serve には `scripts/install-launchd.sh` の再実行で届く。
 
 ## follow-up のタイマー
 

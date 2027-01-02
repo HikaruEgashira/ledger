@@ -188,3 +188,20 @@ export const parseLine = (line: string): RunnerEvent | null => {
 export function events(log: string): RunnerEvent[] {
   return log.split("\n").flatMap((line) => parseLine(line) ?? []);
 }
+
+/** MCP servers (lower case) that answered at least one call in a run's JSON log. */
+export function mcpServersUsed(output: string): string[] {
+  const asked = new Map<string, string>(), used = new Set<string>();
+  for (const line of output.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let e: any;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.type === "item.completed" && e.item?.type === "mcp_tool_call" && e.item.status === "completed" && !e.item.error && !(e.item.result?.isError ?? e.item.result?.is_error)) used.add(String(e.item.server).toLowerCase());
+    for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
+      const server = c.type === "tool_use" ? /^mcp__(.+?)__/.exec(c.name)?.[1] : undefined;
+      if (server) asked.set(c.id, server.toLowerCase());
+      if (c.type === "tool_result" && !c.is_error && asked.has(c.tool_use_id)) used.add(asked.get(c.tool_use_id)!);
+    }
+  }
+  return [...used];
+}

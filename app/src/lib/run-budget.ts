@@ -55,6 +55,36 @@ export function runPolicy(cfg: Record<string, any>): RunPolicy {
   };
 }
 
+/** Start policy learned by replay (dream.ts), per kind. */
+export type LearnedPolicy = Record<string, Partial<Pick<RunPolicy, "debounceMs" | "unchangedMs" | "burstRunsPerUrl" | "burstWindowMs">>>;
+/** Each learnable value: the config key that fixes it, and the range a learned one must stay in. */
+export const LEARNABLE = {
+  debounceMs: ["run_debounce_minutes", 0, 6 * 3_600_000],
+  unchangedMs: ["run_unchanged_minutes", 0, DAY],
+  burstRunsPerUrl: ["run_burst_per_url", 1, 50],
+  burstWindowMs: ["run_burst_hours", 3_600_000, DAY],
+} as const;
+export const POLICY_KINDS = ["review", "authored", "task", "judge"];
+/** Throws on anything but known kinds and in-range values. */
+export function parseLearned(v: unknown): LearnedPolicy {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("a policy is an object of kinds");
+  for (const [kind, o] of Object.entries(v)) {
+    if (!POLICY_KINDS.includes(kind) || !o || typeof o !== "object") throw new Error(`unknown kind: ${kind}`);
+    for (const [k, x] of Object.entries(o)) {
+      const rule = Object.hasOwn(LEARNABLE, k) ? LEARNABLE[k as keyof typeof LEARNABLE] : null;
+      if (!rule || !Number.isInteger(x) || (x as number) < rule[1] || (x as number) > rule[2]) throw new Error(`${kind}.${k} must be a known value in its range: ${x}`);
+    }
+  }
+  return v as LearnedPolicy;
+}
+export const learnedPolicyPath = (root: string) => join(root, "run_policy");
+export const readLearnedPolicy = (root: string): LearnedPolicy => store.doc<{ policy?: LearnedPolicy }>(learnedPolicyPath(root), {}).policy ?? {};
+/** The policy of each kind: a value set in config.toml, else the learned one, else the default. */
+export function policyFor(cfg: Record<string, any>, learned: LearnedPolicy = {}): (kind?: string) => RunPolicy {
+  const base = runPolicy(cfg);
+  return (kind = "review") => ({ ...base, ...Object.fromEntries(Object.entries(learned[kind] ?? {}).filter(([k]) => typeof cfg[LEARNABLE[k as keyof typeof LEARNABLE]?.[0]] !== "number")) });
+}
+
 export const runsPath = (root: string) => join(root, "runs");
 
 export function readRuns(root: string, now: number): RunRecord[] {
@@ -80,7 +110,7 @@ type GateJob = { url: string; head: string; updated: string; enqueued_at: string
 export type Brakes = { until: HoldUntil<RunBrake>; nudge: boolean; trigger: boolean };
 export const NO_HOLD: HoldUntil<StartHold> = { backoff: 0, delivery_backlog: 0, deny_list: 0, preflight: 0, provider_pause: 0, ci_pending: 0, burst_cap: 0, debounce: 0, unchanged: 0 };
 /** Why the job must not start now by its run brakes alone, or null. */
-export const runGate = (runs: RunRecord[], policy: RunPolicy, now: number) => {
+export const runGate = (runs: RunRecord[], policy: RunPolicy | ((kind?: string) => RunPolicy), now: number) => {
   const brakes = runBrakes(runs, policy, now);
   return (job: GateJob): StartHold | null => {
     const b = brakes(job);
@@ -89,7 +119,7 @@ export const runGate = (runs: RunRecord[], policy: RunPolicy, now: number) => {
 };
 
 /** Run brakes over the trailing 24 hours of starts. A nudge resume continues an existing run and is not a new start. */
-export function runBrakes(runs: RunRecord[], policy: RunPolicy, now: number): (job: GateJob) => Brakes {
+export function runBrakes(runs: RunRecord[], policies: RunPolicy | ((kind?: string) => RunPolicy), now: number): (job: GateJob) => Brakes {
   const byUrl = new Map<string, RunRecord[]>();
   const exitAt = new Map<string, number>();
   const exitClean = new Map<string, boolean>();
@@ -105,6 +135,7 @@ export function runBrakes(runs: RunRecord[], policy: RunPolicy, now: number): (j
     } else (byUrl.get(k) ?? byUrl.set(k, []).get(k)!).push(r);
   }
   return (job) => {
+    const policy = typeof policies === "function" ? policies(job.kind) : policies;
     const k = key(job.url, job.kind);
     const mine = byUrl.get(k) ?? [];
     const latest = mine.reduce<RunRecord | undefined>((a, r) => (!a || r.at > a.at ? r : a), undefined);

@@ -4,12 +4,12 @@ ledger は常駐する汎用の agent である。モデルの呼び出し、ロ
 
 ## port: `worker_command`
 
-`config/config.toml` の `worker_command` が runner port である。`[worker_commands]` で kind (review, authored, task, triage, security, judge, batch) ごとに上書きでき、指定のない kind は `worker_command` を使う。`escalate` を設定すると、各 job の最後の試行と、worker が人に上げようとした判断（`gate`）とレビューの `escalation` はその runner（opus などの強いモデル）に引き継がれる。レビューの `escalation` は escalate runner が approve か request-changes で決着させる。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
+`config/config.toml` の `worker_command` が runner port である。`[worker_commands]` で kind (review, authored, task, triage, security, judge, delivery, batch, sync, dream) ごとに上書きでき、指定のない kind は `worker_command` を使う。`escalate` を設定すると、各 job の最後の試行と、worker が人に上げようとした判断（`gate`）とレビューの `escalation` はその runner（opus などの強いモデル）に引き継がれる。レビューの `escalation` は escalate runner が approve か request-changes で決着させる。runner ごとの違いは `app/src/lib/runner.ts` の adapter に閉じ込め、ledger の他の部分は adapter の `RunnerEvent` だけを見る。
 
 - adapter は `worker_command` から選ばれる (`runnerFor`)。現在は Claude Code (`... -p <prompt>`, 既定) と Codex CLI (`codex exec --json ... <prompt>`)。
 - adapter が決めること: プロンプトの差し替え位置、tier 上書き (model/effort) の可否、セッションの固定または runner 自身による採番、再開、禁止ツールの指定、出力イベントの解釈 (開始・ターン終了・メッセージ・usage・利用上限)、起動前チェック。
 - セッション ID を runner 自身が採番する場合 (Codex)、queue はその実行の出力を `logs/review-poller/runs/<id>.log` にも tee し、終了時に ID と出力を読み取る。共有の worker log は従来どおり追記される。
-- 禁止ツールを強制できない runner では security 調査ワーカーを起動しない。
+- security と delivery の worker は、禁止ツールを強制できる runner だけで動く。割り当てた runner が強制できなければ `escalate` の runner を使い、それも強制できなければ起動しない。
 - Codex 自身の app connector (codex_apps: GitHub・Slack・Gmail など) は ChatGPT アカウントで動き ledger の資格情報経路の外にあるため、Codex の実行には常に `--disable apps` を付ける。GitHub は `gh`、Slack などは設定済みの MCP server を使う。
 - Codex は `shell_environment_policy` でコマンドに渡す環境変数を絞ることがある。引き継ぎの判定が worker を見分けられるように、`shellEnv` が `LEDGER_JOB`・`QUEUE_URL`・`QUEUE_ESCALATED` を `-c shell_environment_policy.set.*` で渡す。
 - push する job (authored・task・依存更新 bot の PR) には、`accessEnv` が常駐プロセスの `SSH_AUTH_SOCK` を実パスで渡す。macOS では socket のパスがログインごとに変わるため、Codex では `default_permissions` の profile にもその socket の許可を起動引数で足す。authored の job には `GHTKN_APP` として書き込み用のアプリ (`ghtkn_write_app`、未設定なら `<org>/write`) も渡す。
