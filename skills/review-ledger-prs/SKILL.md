@@ -8,6 +8,8 @@ description: Strictly review, approve, request changes on, withdraw an erroneous
 
 # Review ledger PRs
 
+During PR review, do not create GitHub Issues, even for follow-ups requested by repository guidance. Record out-of-scope findings in the review evidence. This also applies to dependency bot PRs. (User request, 2027-01-02: 「PR対応・レビューでissue起票しないようにできない？」)
+
 Keep access failures (re-authentication, a permission or SSO refusal, a sandbox denial) off the PR and out of author messages. Report the access error in the worker result so the queue can retry. Do not dispatch a review to a human.
 
 Keep the `pull_requests` table as the sole action-scope boundary. It is a SQLite table, not a file: find a row with
