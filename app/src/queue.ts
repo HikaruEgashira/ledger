@@ -21,7 +21,7 @@ import { shouldSummarize, summarize, withSessionId } from "./session-summary.ts"
 import { finalMessage, needsNudge, NUDGE } from "./wait-nudge.ts";
 import { settledReview } from "./task-reviews.ts";
 import type { PrStatus } from "../../packages/core/src/pr.ts";
-import { backlogHeld, deliveryArgs, deliveryTargets } from "./delivery-work.ts";
+import { backlogHeld, deliveryArgs, deliveryTargets, lunaDelivery } from "./delivery-work.ts";
 import { errorTargets, triagePrompt } from "./error-triage.ts";
 import { blockingChecks } from "../../packages/core/src/review-gate.ts";
 import { approvalGatedChecks, evaluate, hasConfirmedApproval, matchingChangeRequest, pendingHandoff, reviewAgents, selfApprovedHead } from "./reviewctl/core.ts";
@@ -376,6 +376,7 @@ const DENY_KINDS = new Set<string | undefined>(["delivery", "security"]);
 const enforcesDeny = (command: string[] | undefined) => !!command?.length && runnerFor(command).deny(command, []) !== null;
 export const jobCommand = (job: Job, cfg: Record<string, any>): string[] => {
   const command = commandFor(cfg, escalated(job, cfg) ? "escalate" : job.kind ?? "review");
+  if (job.kind === "delivery" && lunaDelivery(command)) return command;
   const fallback: string[] | undefined = cfg.worker_commands?.escalate;
   // Without this, the kind waits on deny_list forever while a runner that could take it is configured.
   return DENY_KINDS.has(job.kind) && !enforcesDeny(command) && enforcesDeny(fallback) ? fallback! : command;
@@ -799,7 +800,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         job.log_offset = fstatSync(log).size;
         mkdirSync(join(exit, ".."), { recursive: true });
         rmSync(exit, { force: true });
-        const resume = job.nudge_session;
+        const resume = job.kind === "delivery" ? undefined : job.nudge_session;
         const nudge = !job.kind ? VERDICT_NUDGE : job.nudge_unfinished ? UNFINISHED_NUDGE : NUDGE;
         job.nudge_session = job.nudge_unfinished = undefined;
         job.session_id = resume ?? crypto.randomUUID();
@@ -810,7 +811,8 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
             QUEUE_JUDGE_ALL: String(!!cfg.scopes?.some((s: Row) => s.name === job.scope && s.owned && s.all)) } : {}),
           ...(job.kind === "security" ? { QUEUE_SECURITY_HEAD: job.head } : {}), ...(escalated(job, cfg) ? { QUEUE_ESCALATED: "1" } : {}) };
         const access = accessEnv(job, cfg);
-        const args = runnerFor(command).shellEnv(command, { ...marks, ...access });
+        const isolated = job.kind === "delivery" && runnerFor(command).name === "codex";
+        const args = isolated ? command : runnerFor(command).shellEnv(command, { ...marks, ...access });
         const env: NodeJS.ProcessEnv = {
           ...(job.kind === "delivery" ? securityEnv(process.env, null) : job.kind === "security" ? securityEnv(process.env) : job.kind === "task" ? taskWorkerEnv(process.env) : process.env),
           ...todoEnv(job.session_id),
@@ -828,7 +830,10 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
         const runner = runnerFor(args);
         // A runner that assigns its own session id reports it in its stream: tee this run alone so the exit can read it back.
         if (runner.pin(args, job.session_id) === null) env.QUEUE_RUN_LOG = runLogPath(root, job.session_id);
-        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" || job.kind === "delivery" || resume ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...args], {
+        const launch = isolated
+          ? [process.execPath, join(codeRoot, "app/src/delivery-investigate.ts"), JSON.stringify(job.members ?? [job.url]), ...args]
+          : args;
+        const child = spawn("/bin/sh", ["-c", RUN + (job.kind === "authored" ? AUTHORED_SCRIPT : job.kind === "task" ? TASK_SCRIPT : job.kind === "security" ? SECURITY_SCRIPT : job.kind === "triage" || job.kind === "delivery" || resume ? SCRIPT : EVIDENCE_SCRIPT), "sh", ...launch], {
           cwd: codeRoot,
           stdio: ["ignore", log, log],
           detached: true,
@@ -842,7 +847,7 @@ export function tick(root: string, rows: Row[], now = Date.now(), authored: Targ
             if (job.kind === "judge") onJudged();
           }
           // The verdict's reason is on the row already; a summary would only add load.
-          if (job.kind === "judge") return;
+          if (job.kind === "judge" || isolated) return;
           // Prompt cache lives ~5 minutes: summarize right away, on the same account and flags.
           const ended = readQueue(root)[job.url];
           if (ended?.nudge_session) return; // the session goes on: a summary now would write to it at the same time

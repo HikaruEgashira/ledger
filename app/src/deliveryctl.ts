@@ -1521,3 +1521,23 @@ export const PROGRAM: Program<Args> = {
 export const main = (argv: string[]): number => runProgram(PROGRAM, argv, [ReviewCtlError]);
 
 if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+
+// Snapshot validation checks hashes, plan history, receipt identities and chronology
+// locally. An investigation is never a receipt or a completion verdict.
+export function investigationEvidence(row: Obj) {
+  const history = plans(row);
+  const [merge] = mergeInfo(row);
+  const receipts = loadValidReceipts(row, history, root, true);
+  const [missing] = completionGaps(receipts, history.current);
+  return { url: row.url, status: row.status, merge, release: history.current.release,
+    reason: row.delivery.investigation, receipts: receipts.map(receiptSummary), missing };
+}
+
+export function recordInvestigation(before: Obj, ledger = defaultLedger): boolean {
+  const evidence = investigationEvidence(before);
+  return updateDelivery(ledger, before, row => {
+    if (stableStringify(investigationEvidence(row)) !== stableStringify(evidence)) fail("delivery evidence changed");
+    row.delivery.investigation_check = { checked_at: timestamp(), evidence_sha256: sha256(stableStringify(evidence)),
+      missing: evidence.missing };
+  });
+}
