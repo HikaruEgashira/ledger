@@ -4,6 +4,7 @@ import { requireRecommendation } from "./lib/recommend.ts";
 import { gate } from "./escalation.ts";
 import * as store from "./lib/store.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CODE_ROOT, STATE_ROOT, stateEnv } from "./lib/paths.ts";
 import { parseArgs } from "node:util";
@@ -16,6 +17,9 @@ import { exec, stableStringify, withLedgerLock } from "./lib/util.ts";
 import { readMessages, threadMessages, upsertThread, type ThreadMessage } from "./threads.ts";
 import { skillRef } from "./lib/extensions.ts";
 import { mcpServersUsed, runnerFor } from "./lib/runner.ts";
+import { codexBinary, openMcp, type Mcp } from "./lib/mcp.ts";
+import { collectorOf, collectSources, judgeItems, type SourcePlan } from "./task-collect.ts";
+import type { CollectedItem, Collector, CollectIo } from "./lib/collector.ts";
 import { nextPace, readPace, writePace } from "./lib/sync-pace.ts";
 import { pauseProvider, providerPausedUntil, rateLimitUntil } from "./queue.ts";
 
@@ -737,7 +741,7 @@ export function openRecords(rows: TaskRow[], source: string): string[] {
 /** Keyword searches run in their own worker, so `via` is stamped by which run upserted, never by a model's judgment. */
 /** mention: the recent pass alone, run every minute so a request reaches the inbox fast. */
 export type SyncPhase = "main" | "keyword" | "mention";
-export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
+function syncPlan(path: string, sources: SourceDef[], now: number, phase: SyncPhase) {
   const state = store.doc<Record<string, string>>(keywordStatePath(path), {});
   const rows = phase === "main" ? readTasks(path) : [];
   const plan = sources.map((s) => ({
@@ -757,6 +761,14 @@ export function syncPrompt(path: string, sources = enabledSources(), now = Date.
     : phase === "mention"
     ? plan.map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, recent_from: p.recent_from }))
     : plan.filter((p) => p.keywords.length).map((p) => ({ source: p.source, connector: p.connector, mcp: p.mcp, keywords: p.keywords }));
+  return run;
+}
+/** What a collector is given for the phase, with every list present. */
+export function collectPlans(path: string, sources: SourceDef[], now: number, phase: SyncPhase): SourcePlan[] {
+  return syncPlan(path, sources, now, phase).map((p) => ({ keywords: [], alert_channels: [], people: [], watch: [], ...p, path: sources.find((s) => s.name === p.source)!.path }));
+}
+export function syncPrompt(path: string, sources = enabledSources(), now = Date.now(), phase: SyncPhase = "main"): string | null {
+  const run = syncPlan(path, sources, now, phase);
   if (!run.length) return null;
   return `Read ${skillRef(SYNC_SKILL)} and follow it exactly once, then exit. The task sync started you as its collector: call the MCP tools yourself, wait for a server that is still starting, and finish with the upsert the skill describes. ${SOURCES}${JSON.stringify(run)}`;
 }
@@ -876,7 +888,64 @@ export function syncHold(root: string, provider: string, phase: SyncPhase, now: 
 /** The phase's own runner (`sync_mention`), else `sync`, else `batch`. */
 export const syncCommand = (cfg: Record<string, any>, phase: SyncPhase): string[] =>
   commandFor(cfg, [`sync_${phase}`, "sync"].find((k) => cfg.worker_commands?.[k]) ?? "batch");
-function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
+const seenPath = (path: string) => join(dirname(path), "task_sync_seen");
+/** Long enough to outlast the collectors' overlap and a day-wide search window. */
+const SEEN_MS = 3 * 86_400_000;
+const upsertArgs = (path: string, args: string[], env: Record<string, string>, items: unknown[] = []): number => Bun.spawnSync([process.execPath, import.meta.path, "upsert", ...args],
+  { env: { ...process.env, TASK_LEDGER: path, ...env }, stdin: Buffer.from(items.map((i) => JSON.stringify(i)).join("\n")), stdout: "inherit", stderr: "inherit" }).exitCode ?? 1;
+
+/** Argv for a judgment: no user config, so no MCP servers, and nothing it can write. */
+export const sealed = (argv: string[]): string[] => {
+  const i = argv.indexOf("exec") + 1, flags = ["--ignore-user-config", "--ephemeral", "--sandbox", "read-only", ...(argv.includes("--skip-git-repo-check") ? [] : ["--skip-git-repo-check"])];
+  return [...argv.slice(0, i), ...flags, ...argv.slice(i)];
+};
+
+/** Collects the sources that have a collector. Returns the exit code. */
+async function scriptedSync(path: string, phase: SyncPhase, command: string[], sources: (SourceDef & { collect: Collector })[]): Promise<number> {
+  const started = new Date().toISOString(), root = dirname(path), provider = runnerFor(command).name;
+  const plans = collectPlans(path, sources, Date.now(), phase).map((p) => ({ ...p, collect: sources.find((s) => s.name === p.source)!.collect }));
+  if (!plans.length) return 0;
+  const seen = store.map<string>(seenPath(path)), tasks = new Map(readTasks(path).map((r) => [r.id, r])), excluded = scopeFilter();
+  let mcp: Promise<Mcp> | undefined;
+  const io = (p: SourcePlan): CollectIo => ({
+    call: async (tool, args) => (await (mcp ??= openMcp(codexBinary(command)!))).call(p.mcp, tool, args),
+    me: p.source === "slack" ? slackSelfIds() : [],
+    myName: [...selfAuthors()][0],
+    excluded,
+    seen: (key) => key in seen,
+    known: (url) => tasks.get(idFromUrl(url) ?? ""),
+  });
+  const results = await collectSources(plans, io);
+  (await mcp?.catch(() => undefined))?.close();
+  const memory = (() => { try { return readFileSync(join(root, "logs/decision-memory.md"), "utf8"); } catch { return ""; } })();
+  let code = 0, limited = 0;
+  for (const { source, collected, error } of results) {
+    if (!collected) { console.error(`error: ${phase} sync of ${source}: ${error}`); code = 1; continue; }
+    const items = await judgeItems(collected.items, memory, async (prompt) => {
+      const run = Bun.spawn(sealed(oneShot(command, prompt, BATCH)), { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+      const out = await new Response(run.stdout).text();
+      limited ||= rateLimitUntil(out, Date.now(), provider) ?? 0;
+      return out;
+    }, (i, why) => console.log(`skip\tnot_a_task\t${i.url}\t${i.title}\t${why}`));
+    // At the usage limit nothing was judged: keep the cursor, and the next run collects the same range.
+    if (limited) { pauseProvider(root, provider, limited, "provider_rate_limit"); return 1; }
+    const stored = items.map(({ judge: _, seen: __, must: ___, ...i }: CollectedItem) => ({ source, ...i }));
+    if (stored.length && upsertArgs(path, [], phase === "keyword" ? { TASK_SYNC_PHASE: phase } : {}, stored)) { code = 1; continue; }
+    store.updateMap<string>(seenPath(path), (m) => ({
+      ...Object.fromEntries(Object.entries(m).filter(([, at]) => Date.parse(at) > Date.now() - SEEN_MS)),
+      ...Object.fromEntries(collected.items.flatMap((i) => i.seen ?? []).map((k) => [k, started])),
+    }));
+    const plan = plans.find((p) => p.source === source)!;
+    const args = phase === "keyword"
+      ? ["--keywords-searched", `${source}=${JSON.stringify(plan.keywords.map((k) => k.q))}`]
+      : ["--recent-covered-until", `${source}=${started}`, ...(phase === "main" ? ["--covered-until", `${source}=${started}`] : []), ...(collected.ended?.length ? ["--ended", `${source}=${JSON.stringify(collected.ended)}`] : [])];
+    if (upsertArgs(path, ["--collected", source, ...args], {})) code = 1;
+    console.log(JSON.stringify({ event: "TASK_SYNC_COLLECTED", phase, source, found: collected.items.length, stored: stored.length, ms: Date.now() - Date.parse(started) }));
+  }
+  return code;
+}
+
+async function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): Promise<number> {
   // Work tools are reachable only through the worker's MCP connectors; the skill pipes results into `upsert`.
   // Main first, so a thread that involves me is recorded without `via` before a keyword hit could see it.
   let code = 0;
@@ -888,9 +957,15 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
       console.log(JSON.stringify({ event: "TASK_SYNC_HELD", phase, ...hold }));
       continue;
     }
-    const prompt = syncPrompt(path, enabledSources(), Date.now(), phase);
-    if (!prompt) continue;
-    const before = inboxKey(readTasks(path));
+    const before = inboxKey(readTasks(path)), sources = enabledSources(), scripted: (SourceDef & { collect: Collector })[] = [];
+    if (codexBinary(command)) for (const s of sources) { const collect = await collectorOf(s.path); if (collect) scripted.push({ ...s, collect }); }
+    const failed = await scriptedSync(path, phase, command, scripted);
+    code ||= failed;
+    const prompt = syncPrompt(path, sources.filter((s) => !scripted.some((x) => x.name === s.name)), Date.now(), phase);
+    if (!prompt) {
+      if (!failed) writePace(dirname(path), phase, nextPace(readPace(dirname(path))[phase], inboxKey(readTasks(path)) !== before, Date.now(), phase));
+      continue;
+    }
     store.updateMap<Claims>(claimsPath(path), (m) => ({ ...m, [phase]: {} }));
     const marks = { TASK_LEDGER: path, TASK_SYNC_PHASE: phase, ...stateEnv(STATE_ROOT) }, env = { ...process.env, ...marks };
     const r = Bun.spawnSync(runnerFor(command).shellEnv(oneShot(command, prompt, BATCH), marks), { cwd: CODE_ROOT, stdio: ["ignore", "pipe", "inherit"], env });
@@ -1139,7 +1214,7 @@ if (import.meta.main) {
   }
   if (v["verify-only"] && cmd !== "check") throw new Error("--verify-only requires check");
   if (cmd === "sync" && process.env.TASK_SYNC_PHASE) throw new Error("this is the sync run: collect with the MCP tools and pipe the items into `tasks.ts upsert`");
-  if (cmd === "sync") process.exit(sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
+  if (cmd === "sync") process.exit(await sync(path, v.phase === "mention" ? ["mention"] : ["main", "keyword"]));
   if (cmd === "sync-issues") process.exit(syncIssues(path));
   if (cmd === "upsert") {
     const now = new Date().toISOString();
