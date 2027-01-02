@@ -33,7 +33,13 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 
 ### 同期の間引き
 
-`mention-sync` と `task-sync` はモデルを起動する。runner が利用上限の間は起動を見送り、同期中に上限へ達したときはその runner の job も止める。受信箱が変わらない回が続くと間隔を倍に延ばし（`mention` は最大 15 分、`task-sync` は最大 30 分）、変化があれば元の間隔に戻す。収集は MCP の読み取りだけなので、`worker_commands.sync` に別のモデルを割り当てられる（未設定なら `batch`）。`sync_mention`・`sync_main`・`sync_keyword` で phase ごとにも変えられる。短い mention には軽いモデルで足り、読む量の多い main は途中で終わりやすい。収集の worker は読み終えた source を `upsert --collected` で申告し、申告に加えて実行ログに MCP 呼び出しの成功が残っている source だけ、取得済みの範囲を進める。それ以外の source は次回に同じ範囲を読み直し、その回は失敗として扱う。見送った理由はログの `TASK_SYNC_HELD` に出る。
+`mention-sync` と `task-sync` はモデルを起動する。runner が利用上限の間は起動を見送り、同期中に上限へ達したときはその runner の job も止める。受信箱が変わらない回が続くと間隔を倍に延ばし（`mention` は最大 15 分、`task-sync` は最大 30 分）、変化があれば元の間隔に戻す。
+
+収集は connector の `collect.ts`（`skills/sources/<name>/collect.ts`）が受け持つ。Codex にログイン済みの MCP 接続を `codex app-server` 経由で呼び、全ページと新しいスレッドを読む。対象外の scope と取り込み済みのメッセージは、スレッドを読む前に除く。モデルに渡すのは新しい会話だけで、要不要の判断と件名・要約を任せる。答えが返らなかった会話は、本文の1行目を件名にして取り込む。取得済みの範囲は、その source を最後まで読めた回だけ進み、読めなかった source は次回に同じ範囲を読み直す。モデルは `worker_commands.sync`（未設定なら `batch`）で決まり、`sync_mention`・`sync_main`・`sync_keyword` で phase ごとに変えられる。軽いモデルで足りる。
+
+`collect.ts` のない connector と、Codex 以外の runner では、worker が `skills/sync-tasks/SKILL.md` に沿って自分で集める。このとき取得済みの範囲が進むのは、`upsert --collected` の申告に加えて、実行ログに MCP 呼び出しの成功が残っている source だけである。
+
+見送った理由はログの `TASK_SYNC_HELD` に出る。
 
 ### dreaming
 

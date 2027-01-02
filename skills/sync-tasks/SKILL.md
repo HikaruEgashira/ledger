@@ -5,6 +5,8 @@ description: Collect items from work tools (Jira and any connector under skills/
 
 # Sync work-tool tasks (event inbox)
 
+A connector with a `collect.ts` is read by that script when the runner is Codex; this skill covers the other connectors and runners. Keep the script and the "Collect" section saying the same thing.
+
 This run only fills the inbox. Never post, comment, edit or act on a task.
 
 The prompt lists this run's sources: for each, its connector file (`skills/sources/<name>/SOURCE.md`), the MCP server that reaches it, its recent and backfill window starts, and any keyword searches. For each source in order:

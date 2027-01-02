@@ -1124,12 +1124,12 @@ export function handOffReview(row: Obj, reason: string, save: () => void, hand =
   }
 }
 
-/** A handed-off review on the current refs that no later verdict of mine has settled. */
+/** A handed-off review on the current refs that neither a later verdict of mine nor a later answer from the author has overtaken. */
 export function pendingHandoff(row: Obj): boolean {
   const { handoff, live, change_request: cr, approval } = row;
   if (!handoff || live?.state !== "OPEN" || handoff.head_sha !== live.headRefOid || handoff.base_sha !== live.baseRefOid) return false;
   const after = (at: unknown) => !isBlank(at) && parseTime(at) > parseTime(handoff.at);
-  return !(cr?.write_outcome === "confirmed" && after(cr.submitted_at)) && !after(approval?.approved_at);
+  return !(cr?.write_outcome === "confirmed" && after(cr.submitted_at)) && !after(approval?.approved_at) && !after(live.authorRepliedAt);
 }
 
 /** The author wrote after the evidence read the threads, so the verdict has not seen it. */
