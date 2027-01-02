@@ -236,16 +236,11 @@ function publish(dir: string, repo: string, branch: string, cfg: Row, env: Recor
     if (r.exitCode !== 0) return blocked(`${cmd.slice(-2).join(" ")}: ${(r.stdout.toString() + r.stderr.toString()).slice(-1500)}`);
   }
   const title = git(dir, "log", "-1", "--format=%s"), body = git(dir, "log", "-1", "--format=%b");
-  const record = ".github/local-runs/quality";
   const must = (cmd: string[]) => {
     const r = Bun.spawnSync(["/bin/sh", "-c", 'exec "$@"', "sh", ...cmd], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
     if (r.exitCode !== 0) throw new Error(`${cmd.slice(0, 3).join(" ")}: ${r.stderr.toString().trim().slice(-500)}`);
     return r.stdout.toString().trim();
   };
-  if (existsSync(join(dir, record))) {
-    must(["treewitness", "--revision", "HEAD", "--output", record]);
-    must(["git", "commit", "-q", "-m", "Record checks for the tested tree", "--", record]);
-  }
   must(["git", "push", "-q", `https://github.com/${repo}.git`, `HEAD:refs/heads/${branch}`]);
   const gh = typeof cfg.gh_path === "string" ? cfg.gh_path : "gh";
   const url = must([gh, "pr", "create", "-R", repo, "--head", branch, "--base", "main", "--title", title, "--body", body || title]).split("\n").at(-1)!;
