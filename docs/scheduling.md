@@ -33,7 +33,7 @@ ledger は人が書き込む時間帯に合わせて GitHub へのポーリン�
 
 ### 同期の間引き
 
-`mention-sync` と `task-sync` はモデルを起動する。runner が利用上限の間は起動を見送り、同期中に上限へ達したときはその runner の job も止める。受信箱が変わらない回が続くと間隔を倍に延ばし（`mention` は最大 15 分、`task-sync` は最大 30 分）、変化があれば元の間隔に戻す。収集は MCP の読み取りだけなので、`worker_commands.sync` に軽いモデルを割り当てられる（未設定なら `batch`）。収集の worker は読み終えた source を `upsert --collected` で申告し、申告に加えて実行ログに MCP 呼び出しの成功が残っている source だけ、取得済みの範囲を進める。それ以外の source は次回に同じ範囲を読み直し、その回は失敗として扱う。見送った理由はログの `TASK_SYNC_HELD` に出る。
+`mention-sync` と `task-sync` はモデルを起動する。runner が利用上限の間は起動を見送り、同期中に上限へ達したときはその runner の job も止める。受信箱が変わらない回が続くと間隔を倍に延ばし（`mention` は最大 15 分、`task-sync` は最大 30 分）、変化があれば元の間隔に戻す。収集は MCP の読み取りだけなので、`worker_commands.sync` に別のモデルを割り当てられる（未設定なら `batch`）。`sync_mention`・`sync_main`・`sync_keyword` で phase ごとにも変えられる。短い mention には軽いモデルで足り、読む量の多い main は途中で終わりやすい。収集の worker は読み終えた source を `upsert --collected` で申告し、申告に加えて実行ログに MCP 呼び出しの成功が残っている source だけ、取得済みの範囲を進める。それ以外の source は次回に同じ範囲を読み直し、その回は失敗として扱う。見送った理由はログの `TASK_SYNC_HELD` に出る。
 
 ### dreaming
 

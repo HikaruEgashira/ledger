@@ -852,14 +852,16 @@ function settleFromLedger(path: string): void {
 const inboxKey = (rows: TaskRow[]) => JSON.stringify(rows.map((r) => [r.id, r.activity]).sort());
 /** Upsert flags that say how far a source was read. Inside a sync they wait here, per phase, for the run's log to back them. */
 const CURSOR_FLAGS = ["collected", "keywords-searched", "ended", "recent-covered-until", "covered-until"] as const;
+/** A phase moves only the cursors of the searches it was given. */
+const PHASE_FLAGS: Record<SyncPhase, readonly string[]> = { main: CURSOR_FLAGS, keyword: ["collected", "keywords-searched"], mention: ["collected", "recent-covered-until"] };
 type Claims = Partial<Record<(typeof CURSOR_FLAGS)[number], string[]>>;
 const claimsPath = (path: string) => join(dirname(path), "task_sync_claims");
 /** Splits the run's sources by proof of reading: reported as collected, and its MCP server answered a call in the log. */
-export function backedClaims(claims: Claims, sources: { source: string; mcp: string }[], output: string): { args: string[]; missed: string[] } {
+export function backedClaims(claims: Claims, sources: { source: string; mcp: string }[], output: string, phase: SyncPhase = "main"): { args: string[]; missed: string[] } {
   const used = mcpServersUsed(output);
   const read = new Set(sources.filter((s) => claims.collected?.includes(s.source) && (s.mcp === "gh" || used.some((u) => u.includes(s.mcp.toLowerCase())))).map((s) => s.source));
   return {
-    args: CURSOR_FLAGS.flatMap((f) => (claims[f] ?? []).filter((x) => read.has(x.split("=")[0]!)).flatMap((x) => [`--${f}`, x])),
+    args: CURSOR_FLAGS.filter((f) => PHASE_FLAGS[phase].includes(f)).flatMap((f) => (claims[f] ?? []).filter((x) => read.has(x.split("=")[0]!)).flatMap((x) => [`--${f}`, x])),
     missed: sources.map((s) => s.source).filter((s) => !read.has(s)),
   };
 }
@@ -871,12 +873,16 @@ export function syncHold(root: string, provider: string, phase: SyncPhase, now: 
   return until > now ? { reason: limit > now ? "provider_pause" : "quiet", until: new Date(until).toISOString() } : null;
 }
 
+/** The phase's own runner (`sync_mention`), else `sync`, else `batch`. */
+export const syncCommand = (cfg: Record<string, any>, phase: SyncPhase): string[] =>
+  commandFor(cfg, [`sync_${phase}`, "sync"].find((k) => cfg.worker_commands?.[k]) ?? "batch");
 function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
   // Work tools are reachable only through the worker's MCP connectors; the skill pipes results into `upsert`.
   // Main first, so a thread that involves me is recorded without `via` before a keyword hit could see it.
   let code = 0;
-  const cfg = localConfig(), command = commandFor(cfg, cfg.worker_commands?.sync ? "sync" : "batch"), provider = runnerFor(command).name;
+  const cfg = localConfig();
   for (const phase of phases) {
+    const command = syncCommand(cfg, phase), provider = runnerFor(command).name;
     const hold = syncHold(dirname(path), provider, phase, Date.now());
     if (hold) {
       console.log(JSON.stringify({ event: "TASK_SYNC_HELD", phase, ...hold }));
@@ -894,7 +900,7 @@ function sync(path: string, phases: SyncPhase[] = ["main", "keyword"]): number {
     const limited = rateLimitUntil(output, Date.now(), provider);
     if (limited) pauseProvider(dirname(path), provider, limited, "provider_rate_limit");
     else if (r.exitCode === 0) {
-      const { args, missed } = backedClaims(store.map<Claims>(claimsPath(path))[phase] ?? {}, JSON.parse(prompt.slice(prompt.indexOf(SOURCES) + SOURCES.length)), output);
+      const { args, missed } = backedClaims(store.map<Claims>(claimsPath(path))[phase] ?? {}, JSON.parse(prompt.slice(prompt.indexOf(SOURCES) + SOURCES.length)), output, phase);
       if (args.length) {
         const { TASK_SYNC_PHASE: _, ...rest } = env;
         code ||= Bun.spawnSync([process.execPath, import.meta.path, "upsert", ...args], { env: rest, stdio: ["ignore", "inherit", "inherit"] }).exitCode ?? 1;
